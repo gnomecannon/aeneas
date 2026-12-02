@@ -5,6 +5,7 @@ import { db, type ChatMsg, type ChatSession } from "../sync/db";
 import { engine } from "../sync/engine";
 import { HubError, readSse, type AiSession, type AiWorking, type PendingAction, type SetupView } from "../sync/api";
 import { MODEL_STEP, noModelCard } from "../lib/setupModel";
+import { ASSISTANT_INTRO, ASSISTANT_STARTERS, chatPickerLabel, showsStarters, type AssistantStarter } from "../lib/assistantStarters";
 import { PROPOSAL_BUTTONS, PROPOSAL_TEXTS, proposalFace, proposalMoving, type ChatMailProposal, type MailProposal, type ProposalButton } from "../lib/mailProposal";
 import { openNewMail } from "./Mail";
 import { uuid } from "../sync/edits";
@@ -17,7 +18,7 @@ import { useDictation } from "../lib/useDictation";
 import { DictationNotice } from "../components/DictationNotice";
 import { useModules } from "../lib/modules";
 import { isWindowsApp } from "../tauri/bridge";
-import { showKeyboardHints } from "../lib/keyboardHints";
+import { enterShortcut, showKeyboardHints } from "../lib/keyboardHints";
 import { NO_LOCAL_VOICE, localVoiceAvailable, setSpeakVoiceReplies, speak, speakVoiceReplies, speechSupported, stopSpeaking, useSpeaking } from "../lib/speech";
 import { deriveHosts, detectHost, splitPreflight, type LedgerF, type SessionClose } from "../lib/memory";
 import type { Entity } from "@everythingapp/shared";
@@ -392,7 +393,7 @@ const chatCount = (n: number) => (n === 1 ? "the 1 chat" : `all ${n} chats`);
 const inFlight = new Set<string>();
 
 /** A small dropdown built on <details>; it closes when you click outside it. */
-function Dropdown({ label, title, children }: { label: string; title?: string; children: ReactNode }) {
+function Dropdown({ label, title, className, children }: { label: string; title?: string; className?: string; children: ReactNode }) {
   const ref = useRef<HTMLDetailsElement | null>(null);
   useEffect(() => {
     const close = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) ref.current.open = false; };
@@ -400,9 +401,10 @@ function Dropdown({ label, title, children }: { label: string; title?: string; c
     return () => document.removeEventListener("click", close);
   }, []);
   return (
-    <details ref={ref} className="dropdown">
+    <details ref={ref} className={className ? `dropdown ${className}` : "dropdown"}>
       <summary className="small" title={title}>{label}</summary>
-      <div className="dropdown-pop" onClick={(e) => { if ((e.target as HTMLElement).closest("button")) ref.current!.open = false; }}>{children}</div>
+      {/* A chat picked from the list is a link: it closes the menu as a button does. */}
+      <div className="dropdown-pop" onClick={(e) => { if ((e.target as HTMLElement).closest("button, a")) ref.current!.open = false; }}>{children}</div>
     </details>
   );
 }
@@ -448,6 +450,7 @@ export function Assistant({ id }: { id?: string }) {
   const [pending, setPending] = useState<PendingAction | null>(null);
   const abort = useRef<AbortController | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const boxRef = useRef<HTMLTextAreaElement | null>(null);
   /** Set when dictation put words in the box, so the reply to that message is read aloud. */
   const voiceTurn = useRef(false);
   const dictation = useDictation((t) => { voiceTurn.current = true; setInput((cur) => (cur.trim() ? `${cur.trimEnd()} ${t}` : t)); }, isWindowsApp);
@@ -641,8 +644,8 @@ export function Assistant({ id }: { id?: string }) {
     }
   };
 
-  const send = async () => {
-    const text = input.trim();
+  const send = async (typed = input) => {
+    const text = typed.trim();
     if (!session || (!text && !images.length) || busy) return;
     if (dictation.listening) dictation.stop();
     const spoken = voiceTurn.current;
@@ -655,6 +658,13 @@ export function Assistant({ id }: { id?: string }) {
     await run({ message: text, ...(imgs.length ? { images: imgs } : {}) }, { role: "user", content: text, at: new Date().toISOString() }, spoken);
   };
 
+  // A starter that asks goes at once, as if typed and sent; Add a task waits in the box, the cursor after it.
+  const startWith = (s: AssistantStarter) => {
+    if (s.sends) { void send(s.prompt); return; }
+    setInput(s.prompt);
+    requestAnimationFrame(() => { const box = boxRef.current; if (box) { box.focus(); box.setSelectionRange(s.prompt.length, s.prompt.length); } });
+  };
+
   const approve = (a: PendingAction) => run({ approve_action_id: a.id }, { role: "user", content: "Yes, run it.", at: new Date().toISOString(), approval: { action_id: a.id, host: a.host, command: a.command, status: "running" } });
 
   // A chat can have several ledgers (one closes when it worked, a new one opens if it breaks again): the open one, else
@@ -665,6 +675,27 @@ export function Assistant({ id }: { id?: string }) {
 
   const talks = sessions.filter((s) => !s.id.startsWith("capture-"));
   const filings = sessions.filter((s) => s.id.startsWith("capture-"));
+  const eraseAll = (
+    <details className="submenu">
+      <summary>Erase all chats</summary>
+      <button
+        className="small danger"
+        disabled={busy}
+        onClick={() => {
+          if (!confirm(`Erase ${chatCount(sessions.length)} on every device, with their images, command output and troubleshooting ledgers? Saved facts, runbooks and journal stay. This cannot be undone.`)) return;
+          void (async () => {
+            try {
+              await engine.client?.wipeAiSessions();
+              await db.sessions.clear();
+              replace("/assistant");
+            } catch (e) { setErr(plainError(e)); }
+          })();
+        }}
+      >
+        Erase {chatCount(sessions.length)}
+      </button>
+    </details>
+  );
 
   return (
     <div className={`assistant${wide ? " with-chats" : ""}${showLedger ? " with-ledger" : ""}`}>
@@ -685,53 +716,25 @@ export function Assistant({ id }: { id?: string }) {
       <div className="chat-main">
         <div className="row between" style={{ marginBottom: 10 }}>
           <div className="row">
-            <select value={id ?? ""} onChange={(e) => go(`/assistant/${e.target.value}`)} style={{ width: "auto", maxWidth: 260 }} aria-label="Chat" hidden={wide}>
-              {!session && <option value="">no chat</option>}
-              {/* Conversations first; each capture's filing chat under its own heading, so they do not crowd them out. */}
-              {sessions.filter((s) => !s.id.startsWith("capture-")).map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.title}
-                </option>
-              ))}
-              {sessions.some((s) => s.id.startsWith("capture-")) && (
-                <optgroup label="Captures">
-                  {sessions.filter((s) => s.id.startsWith("capture-")).map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.title.replace(/^Capture: /, "")}
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-            </select>
+            {/* A narrower window: one menu named after the open chat holds New chat and every chat, as the list beside a
+                wide window does. A chat list and a New chat button side by side both read "New chat" in a new chat. */}
             {!wide && (
-              <button className="small" onClick={() => void create()} disabled={busy}>
-                New chat
-              </button>
-            )}
-            {/* Erasing every chat sits two menus deep and asks again, well away from erasing the open one. */}
-            {sessions.length > 0 && (
-              <Dropdown label="All chats">
-                <details className="submenu">
-                  <summary>Erase all chats</summary>
-                  <button
-                    className="small danger"
-                    disabled={busy}
-                    onClick={() => {
-                      if (!confirm(`Erase ${chatCount(sessions.length)} on every device, with their images, command output and troubleshooting ledgers? Saved facts, runbooks and journal stay. This cannot be undone.`)) return;
-                      void (async () => {
-                        try {
-                          await engine.client?.wipeAiSessions();
-                          await db.sessions.clear();
-                          replace("/assistant");
-                        } catch (e) { setErr(plainError(e)); }
-                      })();
-                    }}
-                  >
-                    Erase {chatCount(sessions.length)}
-                  </button>
-                </details>
+              <Dropdown label={chatPickerLabel(session?.title)} title={session?.title} className="chat-picker">
+                <button className="small primary" onClick={() => void create()} disabled={busy}>New chat</button>
+                {/* Conversations first; each capture's filing chat under its own heading, so they do not crowd them out. */}
+                {talks.map((s) => (
+                  <a key={s.id} href={`#/assistant/${s.id}`} className={s.id === id ? "on" : ""} aria-current={s.id === id ? "page" : undefined} title={s.title}>{s.title}</a>
+                ))}
+                {filings.length > 0 && <h3>Captures</h3>}
+                {filings.map((s) => (
+                  <a key={s.id} href={`#/assistant/${s.id}`} className={s.id === id ? "on" : ""} aria-current={s.id === id ? "page" : undefined} title={s.title}>{s.title.replace(/^Capture: /, "")}</a>
+                ))}
+                {sessions.length > 0 && <hr />}
+                {sessions.length > 0 && eraseAll}
               </Dropdown>
             )}
+            {/* Erasing every chat sits two menus deep and asks again, well away from erasing the open one. */}
+            {wide && sessions.length > 0 && <Dropdown label="All chats">{eraseAll}</Dropdown>}
           </div>
           {session && (
             <div className="row">
@@ -838,6 +841,20 @@ export function Assistant({ id }: { id?: string }) {
                 ))}
               </div>
             )}
+            {/* As in the ChatGPT and Claude apps: in a new chat, one line on what it can do and four questions right
+                above the box, so a first message is one tap away. */}
+            {showsStarters(session, { busy, working: !!remote, noModel: !!modelCard }) && (
+              <div className="starters">
+                <p className="muted small">{ASSISTANT_INTRO}</p>
+                <div className="starter-grid">
+                  {ASSISTANT_STARTERS.map((s) => (
+                    <button key={s.label} type="button" className="starter" onClick={() => startWith(s)} title={s.sends ? "Sends it" : "Puts it in the message box"}>
+                      {s.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
             {/* The text box and its buttons share a row; notes go on their own lines under it, full width, so a long one
                 never widens the button column and squeezes the box. */}
             <form
@@ -851,6 +868,7 @@ export function Assistant({ id }: { id?: string }) {
             >
               <div className="row top chat-compose-row">
                 <textarea
+                  ref={boxRef}
                   className="grow"
                   rows={3}
                   value={dictation.listening && dictation.interim ? `${input}${input ? " " : ""}${dictation.interim}` : input}
@@ -862,7 +880,7 @@ export function Assistant({ id }: { id?: string }) {
                       void send();
                     }
                   }}
-                  placeholder={dictation.listening ? "Listening. Tap Stop when you are done." : showKeyboardHints() ? "Message. Ctrl+Enter sends. Paste or drop a screenshot to attach it." : "Message"}
+                  placeholder={dictation.listening ? "Listening. Tap Stop when you are done." : showKeyboardHints() ? `Message. ${enterShortcut()} sends. Paste or drop a screenshot to attach it.` : "Message"}
                   aria-label="Message"
                 />
                 <div className="col">

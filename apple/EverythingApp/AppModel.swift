@@ -215,6 +215,9 @@ final class AppModel: ObservableObject {
     @Published var captureRequested = false
     @Published var pendingSnoozeReminderId: String?
     @Published var started = false
+    /// When the app started: a screen it opened on by itself, rather than one the person chose, can tell (Capture
+    /// then keeps the keyboard down).
+    let launchedAt = Date()
     @Published var healthMessage: String?
     @Published var isConfigured = false
     /// The hub said this device was removed (Settings, Devices on another device): a plain screen asks to pair again.

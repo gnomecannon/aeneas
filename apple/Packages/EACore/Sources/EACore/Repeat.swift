@@ -190,6 +190,36 @@ public enum TaskDue {
         if calendar.isDate(d, inSameDayAs: now) { return d.formatted(date: .omitted, time: .shortened) }
         return d.formatted(date: .abbreviated, time: .shortened)
     }
+
+    /// How a deadline's label is colored on a task row: past due in the danger color, today in the accent, the rest
+    /// quiet.
+    public enum Tone: String, Sendable { case overdue, today, later }
+
+    /// A deadline as the short label on a task row, as Todoist and Things write one: "Yesterday", "Today",
+    /// "Tomorrow", a weekday for the next 6 days ("Friday"), else the date ("Dec 11", with the year when it is not this
+    /// year's). A date and time adds its time ("Today 3:00 PM"). The same rules as the web's `dueChip`. A finished
+    /// task's deadline is only a date, so it is never marked overdue or today.
+    public static func chip(_ due: String, done: Bool = false, now: Date = Date(), calendar: Calendar = .current,
+                            locale: Locale = .current) -> (text: String, tone: Tone)? {
+        let dateOnly = isDateOnly(due)
+        guard let when = dateOnly ? LocalPlanner.date(due, in: calendar) : ISO.date(due) else { return nil }
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: when)).day ?? 0
+        func style() -> Date.FormatStyle { Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone) }
+        let day: String
+        switch days {
+        case -1: day = "Yesterday"
+        case 0: day = "Today"
+        case 1: day = "Tomorrow"
+        case 2...6: day = when.formatted(style().weekday(.wide))
+        default:
+            let sameYear = calendar.component(.year, from: when) == calendar.component(.year, from: now)
+            day = when.formatted(sameYear ? style().month(.abbreviated).day() : style().month(.abbreviated).day().year())
+        }
+        let text = dateOnly ? day : "\(day) \(when.formatted(style().hour().minute()))"
+        if done { return (text, .later) }
+        if isOverdue(due, now: now, calendar: calendar) { return (text, .overdue) }
+        return (text, days == 0 ? .today : .later)
+    }
 }
 
 public enum ReminderMath {

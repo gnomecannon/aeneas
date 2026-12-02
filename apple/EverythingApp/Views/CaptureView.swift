@@ -37,42 +37,31 @@ struct CaptureView: View {
             .sorted { $0.created_at > $1.created_at }
     }
 
+    /// While dictating, the words are not in the box yet: Save takes them too.
+    private var canSave: Bool { !saving && (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || dictation.listening) }
+
     var body: some View {
-        // The form scrolls and the Save buttons stay pinned below it, so with the keyboard up nothing is pushed
-        // off screen and Save sits just above the keyboard.
-        // A wide window: the box keeps a width of 760 points (it was stretched across the window) and what was
-        // captured today is listed beside it with where each capture went, as the web app does.
+        // As in Drafts and Notes: the box takes the height the screen has, and the photo, voice and Save buttons sit in
+        // one row right under it. With the keyboard up the box shrinks and the row rides just above the keyboard,
+        // where the thumb is. Save used to be a wide pill on a band of its own color, far from the words.
+        // A wide window: the column keeps a width of 760 points and what was captured today is listed beside it with
+        // where each capture went, as the web app does.
         WideReader { wide in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    StatusBanner()
-                    // One arrangement for both widths, so the box keeps its words and its cursor when the window
-                    // is dragged across the width where the layout changes.
-                    let columns = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: 22)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
-                    columns {
-                        form.frame(maxWidth: wide ? 760 : .infinity, alignment: .leading)
-                        if wide { today }
-                    }
+            VStack(alignment: .leading, spacing: 12) {
+                StatusBanner()
+                // One arrangement for both widths, so the box keeps its words and its cursor when the window is
+                // dragged across the width where the layout changes.
+                let columns = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: 22)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+                columns {
+                    form.frame(maxWidth: wide ? 760 : .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    if wide { ScrollView { today } }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding()
             }
-            .scrollDismissesKeyboard(.interactively)
-            .safeAreaInset(edge: .bottom) {
-                HStack(spacing: 10) {
-                    BigButton(title: "Save", symbol: "wand.and.stars", prominent: true) { save() }
-                        .frame(maxWidth: wide ? 760 : .infinity)
-                    if wide { Spacer(minLength: 0) }
-                }
-                // While dictating, the words are not in the field yet: Save takes them too.
-                .disabled(saving || (text.trimmingCharacters(in: .whitespaces).isEmpty && !dictation.listening))
-                .padding(.horizontal)
-                .padding(.vertical, 8)
-                .background(.bar)
-            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .padding()
         }
         .navigationTitle("Capture")
-        .onAppear { consumePrefill() }
+        .onAppear { consumePrefill(); focusOnOpen() }
         .onChange(of: model.captureRequested) { _, _ in consumePrefill() }
         .onChange(of: photoItem) { _, item in loadPhoto(item) }
         // Read only: the first tap on the mic asks (release rule 2), never the screen appearing.
@@ -126,36 +115,26 @@ struct CaptureView: View {
         .frame(maxWidth: 640, alignment: .leading)
     }
 
-    /// The box, the photo and voice buttons, and what the last save said.
+    /// The box, what the last save said, and the row of buttons under it.
     private var form: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            TextField("What is on your mind", text: $text, axis: .vertical)
-                .font(.title2)
-                .lineLimit(4...12)
-                .textFieldStyle(.roundedBorder)
-                .focused($focused)
-                .submitLabel(.return)
-
-            HStack {
-                if !text.isEmpty {
-                    Text(suggestion == .none ? "Will be sorted later" : "Looks like a \(suggestion.rawValue)")
-                        .font(.subheadline).foregroundStyle(.secondary)
-                }
-                Spacer()
-                if let a = attachment {
-                    Label(a.name, systemImage: "photo").font(.subheadline).lineLimit(1)
-                    Button { attachment = nil; photoItem = nil } label: { Image(systemName: "xmark.circle") }.buttonStyle(.borderless)
-                        .accessibilityLabel("Remove photo")
-                } else {
-                    PhotosPicker(selection: $photoItem, matching: .images) { Label("Photo", systemImage: "photo") }
-                        .buttonStyle(.bordered)
+        VStack(alignment: .leading, spacing: 10) {
+            box
+            if !text.isEmpty || attachment != nil {
+                HStack(spacing: 8) {
+                    if !text.isEmpty {
+                        Text(suggestion == .none ? "Will be sorted later" : "Looks like a \(suggestion.rawValue)")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                    if let a = attachment {
+                        Label(a.name, systemImage: "photo").font(.footnote).lineLimit(1)
+                        Button { attachment = nil; photoItem = nil } label: { Image(systemName: "xmark.circle") }.buttonStyle(.borderless)
+                            .accessibilityLabel("Remove photo")
+                    }
                 }
             }
-
-            HStack(alignment: .top, spacing: 10) {
-                // Voice off (Settings, Modules): no microphone button for dictation.
-                if model.isOn(.voice) { talk }
-                if model.isOn(.music) { humButton }
+            if dictation.listening, !dictation.transcript.isEmpty {
+                Text(dictation.transcript).font(.body).foregroundStyle(.secondary).lineLimit(3)
             }
             if hum.recording {
                 HumRecordingPanel(recorder: hum)
@@ -181,28 +160,70 @@ struct CaptureView: View {
                     Text(m).font(.subheadline).foregroundStyle(.secondary)
                 }
             }
+            actions
         }
+    }
+
+    /// The words: as tall as the room left, so a long thought stays in sight while it is written.
+    private var box: some View {
+        TextEditor(text: $text)
+            .focused($focused)
+            .font(.title3)
+            .scrollContentBackground(.hidden)
+            .padding(8)
+            .frame(minHeight: 120, maxHeight: .infinity)
+            .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+            .overlay(alignment: .topLeading) {
+                if text.isEmpty {
+                    Text(dictation.listening ? "Listening. Tap Stop when you are done." : "What is on your mind")
+                        .font(.title3).foregroundStyle(.secondary)
+                        #if os(macOS)
+                        .padding(.horizontal, 13).padding(.vertical, 8)
+                        #else
+                        .padding(.horizontal, 13).padding(.vertical, 16)
+                        #endif
+                        .allowsHitTesting(false)
+                }
+            }
+            .accessibilityLabel("What is on your mind")
+    }
+
+    /// Photo, dictation and Hum Song as small buttons on the left, Save on the right. Where the row is too narrow for
+    /// their names (an iPhone), the buttons show their symbols alone.
+    private var actions: some View {
+        HStack(spacing: 8) {
+            ViewThatFits(in: .horizontal) {
+                tools(labeled: true)
+                tools(labeled: false)
+            }
+            Spacer(minLength: 8)
+            Button { save() } label: { Text("Save").fontWeight(.semibold).padding(.horizontal, 8) }
+                .buttonStyle(.themedProminent)
+                .controlSize(.large)
+                .disabled(!canSave)
+                .keyboardShortcut(.return, modifiers: .command)
+                .accessibilityHint("Writes it in today's diary, and the assistant files it")
+        }
+    }
+
+    private func tools(labeled: Bool) -> some View {
+        HStack(spacing: 8) {
+            PhotosPicker(selection: $photoItem, matching: .images) { Label("Photo", systemImage: "photo") }
+                .modifier(ToolButton(labeled: labeled))
+            // Voice off (Settings, Modules): no microphone button for dictation.
+            if model.isOn(.voice) { talk.modifier(ToolButton(labeled: labeled, tint: dictation.listening ? .red : nil)) }
+            if model.isOn(.music) { humButton.modifier(ToolButton(labeled: labeled, tint: hum.recording ? .red : nil)) }
+        }
+        .fixedSize()
     }
 
     /// Tap to start, tap to stop: no holding and no time limit, so a long thought is not cut off.
     private var talk: some View {
-        VStack(spacing: 6) {
-            Button { tapTalk() } label: {
-                VStack(spacing: 4) {
-                    Image(systemName: dictation.listening ? "stop.circle.fill" : "mic.fill").font(.system(size: 34))
-                    Text(dictation.listening ? "Listening. Tap when done." : "Tap to dictate").font(.subheadline)
-                }
-                .frame(maxWidth: .infinity, minHeight: 84)
-                .background(dictation.listening ? AnyShapeStyle(.tint.opacity(0.35)) : AnyShapeStyle(Color.secondary.opacity(0.15)), in: RoundedRectangle(cornerRadius: 16))
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(hum.recording)
-            .accessibilityLabel(dictation.listening ? "Stop dictation" : "Start dictation")
-            if dictation.listening, !dictation.transcript.isEmpty {
-                Text(dictation.transcript).font(.body).foregroundStyle(.secondary).lineLimit(3)
-            }
+        Button { tapTalk() } label: {
+            Label(dictation.listening ? "Stop" : "Dictate", systemImage: dictation.listening ? "stop.circle.fill" : "mic")
         }
+        .disabled(hum.recording)
+        .accessibilityLabel(dictation.listening ? "Stop dictation" : "Start dictation")
         // Not disabled once the microphone is turned down: a tap says why again, with the way to the system's settings
         // under it (a greyed button explained nothing).
     }
@@ -218,24 +239,18 @@ struct CaptureView: View {
                 Task { await hum.start() }
             }
         } label: {
-            VStack(spacing: 4) {
+            Label {
+                Text(hum.recording ? "Stop" : Hum.buttonTitle)
+            } icon: {
                 if humSending {
-                    ProgressView().frame(height: 40)
+                    ProgressView().controlSize(.small)
+                } else if hum.recording {
+                    Image(systemName: "stop.circle.fill")
                 } else {
-                    if hum.recording {
-                        Image(systemName: "stop.circle.fill").font(.system(size: 34))
-                    } else {
-                        HumSongGlyph().frame(width: 38, height: 38)
-                    }
+                    HumSongGlyph().frame(width: 18, height: 18)
                 }
-                Text(hum.recording ? "Stop" : Hum.buttonTitle).font(.subheadline)
             }
-            .frame(width: 96)
-            .frame(minHeight: 84)
-            .background(hum.recording ? Color.red.opacity(0.3) : Color.secondary.opacity(0.15), in: RoundedRectangle(cornerRadius: 16))
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
         .disabled(humSending)
         .accessibilityLabel(hum.recording ? "Stop and send the hum to Song ideas" : "Hum Song: hum, sing, tap or beatbox for Song ideas")
     }
@@ -331,6 +346,20 @@ struct CaptureView: View {
         focused = true
     }
 
+    /// The cursor waits in the box when Capture opens, as in Drafts and Notes, so typing can start at once. On an
+    /// iPhone or iPad not when the app itself opened on Capture: the keyboard would cover the screen before anyone
+    /// touched it. A capture asked for (a link, the Watch, a shortcut) still raises it, in consumePrefill.
+    private func focusOnOpen() {
+        #if os(iOS)
+        guard Date().timeIntervalSince(model.launchedAt) > 3 else { return }
+        #endif
+        // A moment after appearing: focus set while the screen is still being laid out is dropped.
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            focused = true
+        }
+    }
+
     private func loadPhoto(_ item: PhotosPickerItem?) {
         guard let item = item else { return }
         Task {
@@ -384,5 +413,23 @@ struct CaptureView: View {
                 message = "Nothing saved"
             }
         }
+    }
+}
+
+/// A small button in Capture's row: bordered, its name beside its symbol where there is room and the symbol alone
+/// where there is not, red while it is recording.
+private struct ToolButton: ViewModifier {
+    /// Otherwise the theme's accent, as every other button: on the Mac the system's tint is not the theme's.
+    @Environment(\.eaTheme) private var theme
+    var labeled: Bool
+    var tint: Color? = nil
+
+    func body(content: Content) -> some View {
+        Group {
+            if labeled { content.labelStyle(.titleAndIcon) } else { content.labelStyle(.iconOnly) }
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.large)
+        .tint(tint ?? theme?.accent)
     }
 }

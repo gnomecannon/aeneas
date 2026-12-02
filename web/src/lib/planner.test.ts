@@ -6,6 +6,7 @@ import {
   byStart,
   commitmentsFor,
   daysLeft,
+  dueChip,
   dueFromInput,
   dueInputValue,
   findConflict,
@@ -265,6 +266,32 @@ describe("due dates", () => {
     expect(dueFromInput("2026-11-18T09:30", "2026-11-17")).toBe(new Date(2026, 10, 18, 9, 30).toISOString());
     expect(dueFromInput("2026-11-18T00:00", new Date(2026, 10, 17, 15, 30).toISOString())).toBe(new Date(2026, 10, 18).toISOString());
     expect(dueFromInput("", "2026-11-17")).toBeNull();
+  });
+
+  // A task row's deadline label, as Todoist writes one; the Apple app's TaskDue.chip has the same cases.
+  it("labels a deadline Yesterday, Today, Tomorrow, a weekday within 6 days, else its date, with its tone", () => {
+    // Wednesday, December 2, 2026, 9 AM local.
+    const now = new Date(2026, 11, 2, 9);
+    const chip = (due: string, done = false) => {
+      const c = dueChip(due, { now, done, locale: "en-US" });
+      return c ? `${c.text}|${c.tone}` : "null";
+    };
+    expect(chip("2026-11-28")).toBe("Nov 28|overdue");
+    expect(chip("2026-12-01")).toBe("Yesterday|overdue");
+    expect(chip("2026-12-02")).toBe("Today|today");
+    expect(chip("2026-12-03")).toBe("Tomorrow|later");
+    expect(chip("2026-12-04")).toBe("Friday|later");
+    expect(chip("2026-12-08")).toBe("Tuesday|later");
+    expect(chip("2026-12-09")).toBe("Dec 9|later");
+    expect(chip("2027-01-05")).toBe("Jan 5, 2027|later");
+    // A finished task's deadline is only a date.
+    expect(chip("2026-11-28", true)).toBe("Nov 28|later");
+    expect(chip("2026-12-02", true)).toBe("Today|later");
+    expect(chip("not a date")).toBe("null");
+    // A date and time: its time after the day, and overdue once that moment has passed, on its own day too.
+    expect(chip(new Date(2026, 11, 2, 10).toISOString())).toMatch(/^Today 10:00\sAM\|today$/);
+    expect(chip(new Date(2026, 11, 2, 8).toISOString())).toMatch(/^Today 8:00\sAM\|overdue$/);
+    expect(chip(new Date(2026, 11, 3, 9).toISOString())).toMatch(/^Tomorrow 9:00\sAM\|later$/);
   });
 });
 

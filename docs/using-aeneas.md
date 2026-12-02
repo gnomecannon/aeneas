@@ -43,7 +43,7 @@ Today is the day as a status board, the same on every device. From the top, as i
 - **Needs you** lists only what waits on you, numbered in the order to take it, each with its buttons: reminders
   that have come due, renewals to renew, a medicine not logged today, and captures the assistant could not file. A charge on autopay is not on Today at all: it pays itself, and Renewals lists it.
 - **Schedule** names the all-day things first (events, and a plan rule for the whole day), then the day in time
-  order with Schedule here on free time, then the people in today's plans with what you have noted about them.
+  order with a small Schedule on free time, then the people in today's plans with what you have noted about them.
 - **To do** lists your open tasks: the circle finishes one, Start makes it the task you are doing. The task you
   started is at the top with its buttons: Done, Skip (back to the end of Next), Start block while no block of it is
   running, and Set aside where your device has it. A task first in Next is a suggestion; it is never taken to be what
@@ -116,6 +116,12 @@ Week is your calendar, laid out the way Apple's Calendar app does it:
 
 ## Tasks
 
+- **New task**, the last row of Next, adds a task at the end of Next: type it and press Return, and the row is ready
+  for the next one. The + at the top opens the full editor.
+- **The circle** checks a task off: it stays a second, crossed out, then moves to Done. Tap it again in that second
+  to keep it.
+- **Deadlines** read as short labels: Yesterday or a past date in red, Today in the accent color, then Tomorrow, a
+  weekday for the coming week, or a date.
 - **Set aside** takes a task out of Next, with a reason, until you bring it back; it waits under Set aside.
 - **Start** (on a task, or in its menu) makes it the task you are doing: it is on the Next line until you finish it,
   skip it or start another.
@@ -125,7 +131,8 @@ Week is your calendar, laid out the way Apple's Calendar app does it:
   from Apple Reminders is deleted there too, except one from a work account, which stays in that account.
 - **Personal and Work**: Work holds tasks you add under Work, tasks from work Reminders accounts (Exchange, or one
   named after your work email's domain) and captures that start with "work:". Everything else is Personal. Move to
-  Work or Move to Personal in a task's edit changes it; a task from a work Reminders account stays in Work.
+  Work or Move to Personal in a task's edit changes it; a task from a work Reminders account stays in Work. The ⓘ
+  beside the switch says this too.
 - **Groups**: beside Personal and Work you can make your own groups, like School. New group, beside the selector at
   the top of Tasks, asks for a name and which Reminders lists are in it (and No list, for tasks made in Aeneas). The
   group then shows the tasks of those lists, from Personal and Work alike. Edit group renames it, changes its lists or

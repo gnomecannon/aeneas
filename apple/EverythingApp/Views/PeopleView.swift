@@ -20,7 +20,15 @@ struct PeopleView: View {
         WideReader(macOnly: true) { wide in
             if wide { cards } else { list }
         }
-        .overlay { if shown.isEmpty { EmptyState(text: query.isEmpty ? "No people yet. Switch Contacts on in Settings, Accounts, or tap + to add someone." : "No matches") } }
+        .overlay {
+            if shown.isEmpty {
+                if query.isEmpty {
+                    EmptyState(text: "No people yet", symbol: "person.2", help: "Switch Contacts on in Settings, Accounts, or tap + to add someone.")
+                } else {
+                    EmptyState(text: "No matches", symbol: "magnifyingglass")
+                }
+            }
+        }
         .searchable(text: $query, prompt: "Search people")
         .navigationTitle("People")
         .toolbar { ToolbarItem(placement: .primaryAction) { Button { adding = true } label: { Label("Add", systemImage: "plus") } } }
@@ -29,12 +37,15 @@ struct PeopleView: View {
 }
 
 extension PeopleView {
-    /// One name with how you know them under it: a row of the list, and a card's words.
+    /// One name in its circle, as Contacts and Clay list people, with one line under it: how you know them, else a
+    /// birthday or anniversary coming within 30 days (`ListRows.subtitle`). A row of the list, and a card's words.
     private func name(_ p: Entity) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(p.str("name")).font(.body)
-            let sub = [p.str("relationship"), p.str("organization")].filter { !$0.isEmpty }.joined(separator: ", ")
-            if !sub.isEmpty { Text(sub).font(.caption).foregroundStyle(.secondary) }
+        HStack(spacing: 12) {
+            PersonAvatar(name: p.str("name"))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(p.str("name")).font(.body)
+                if let sub = ListRows.subtitle(p) { Text(StyleGuard.dashes(sub)).font(.subheadline).foregroundStyle(.secondary).lineLimit(1) }
+            }
         }
     }
 
@@ -432,5 +443,21 @@ struct PersonEditView: View {
             else { f = f.filter { $0.value != .null }; _ = await engine.create(kind: .person, fields: f) }
             dismiss()
         }
+    }
+}
+
+/// A person's initials in a circle of a color picked from their name, the same on every device (`ListRows`): white on
+/// each fill reads at 4.5:1 or more, and the circle grows with the text size.
+struct PersonAvatar: View {
+    var name: String
+    @ScaledMetric(relativeTo: .body) private var size: CGFloat = 36
+
+    var body: some View {
+        let hex = ListRows.avatarColors[ListRows.colorIndex(name)]
+        Circle()
+            .fill(FeelController.color(hex) ?? .gray)
+            .overlay(Text(verbatim: ListRows.initials(name)).font(.system(size: size * 0.4, weight: .semibold)).foregroundStyle(.white))
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
     }
 }

@@ -469,13 +469,20 @@ struct WeekGrid: View {
             }
             ForEach(d.free_slots) { s in
                 if let f = frame(s.start, s.end, day: day) {
+                    // Free time is quiet, as in Fantastical and Google Calendar: a faint dashed outline with a small
+                    // plus and its hours in a corner. A tinted box with a large plus in the middle stood out more
+                    // than the events beside it. The whole cell still takes the tap.
                     Button { onSchedule(s) } label: {
                         RoundedRectangle(cornerRadius: 6)
-                            .strokeBorder(.tint.opacity(0.5), style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
-                            .overlay(VStack(spacing: 2) {
-                                Image(systemName: "plus.circle").font(.title3)
-                                Text("\(s.hours.formatted()) h").font(.caption2)
-                            }.foregroundStyle(.tint))
+                            .strokeBorder(Color.secondary.opacity(0.3), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                            .overlay(alignment: .topLeading) {
+                                Label("\(s.hours.formatted()) h", systemImage: "plus")
+                                    .font(.caption2)
+                                    .labelStyle(.titleAndIcon)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .padding(.horizontal, 5).padding(.vertical, 3)
+                            }
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)

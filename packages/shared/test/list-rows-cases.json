@@ -1,0 +1,56 @@
+{
+  "about": "Rows of a list (packages/shared src/listRows.ts and EACore ListRows.swift read these cases): a fact's title from its key, a person's initials, the color their circle takes, and the line under their name on `today` (local dates).",
+  "factTitles": [
+    { "key": "weight:current", "title": "Current weight" },
+    { "key": "bp:latest", "title": "Latest blood pressure" },
+    { "key": "jamie:likes", "title": "Jamie, likes" },
+    { "key": "dog:name", "title": "Dog, name" },
+    { "key": "home_city", "title": "Home city" },
+    { "key": "favoriteColor", "title": "Favorite color" },
+    { "key": "coffee", "title": "Coffee" },
+    { "key": "calendar:work", "title": "Calendar, work" },
+    { "key": "car:tire_pressure:current", "title": "Current car, tire pressure" },
+    { "key": "VPN:provider", "title": "VPN, provider" },
+    { "key": "server:ip", "title": "Server, IP" },
+    { "key": "remember_that_my_dog_is_pepper", "title": "My dog is pepper" },
+    { "key": "fact_pepper_is_3", "title": "Pepper is 3" },
+    { "key": "like:sushi_from_luigi_s", "title": "Likes" },
+    { "key": "like:sushi_from_luigi_s", "person": "Jamie", "title": "Jamie, likes" },
+    { "key": "dislike:cilantro", "person": "Alex", "title": "Alex, dislikes" },
+    { "key": "gift:wool_scarf", "title": "Gift idea" },
+    { "key": "  allergy - peanuts  ", "title": "Allergy peanuts" },
+    { "key": "", "title": "Untitled" },
+    { "key": ":", "title": "Untitled" }
+  ],
+  "initials": [
+    { "name": "Jamie Hill", "initials": "JH" },
+    { "name": "Alex", "initials": "A" },
+    { "name": "Robin van der Berg", "initials": "RB" },
+    { "name": "  (Dr) Kim  Lee ", "initials": "DL" },
+    { "name": "émile zola", "initials": "ÉZ" },
+    { "name": "", "initials": "?" }
+  ],
+  "palette": ["#2b67c4", "#0f7c86", "#2f7d3a", "#836410", "#a6551a", "#c03a3a", "#a83e8e", "#7a50cc"],
+  "colors": [
+    { "name": "Jamie Hill", "index": 0 },
+    { "name": "jamie hill ", "index": 0 },
+    { "name": "Alex", "index": 5 },
+    { "name": "Robin", "index": 3 },
+    { "name": "Kim Lee", "index": 6 },
+    { "name": "", "index": 5 }
+  ],
+  "today": "2026-11-28",
+  "subtitles": [
+    { "name": "relationship first", "fields": { "relationship": "sister", "birthday": "1990-11-30" }, "subtitle": "Sister" },
+    { "name": "birthday soon", "fields": { "birthday": "1990-12-03" }, "subtitle": "Birthday in 5 days" },
+    { "name": "birthday today without a year", "fields": { "birthday": "--11-28" }, "subtitle": "Birthday today" },
+    { "name": "anniversary tomorrow", "fields": { "dates": [{ "label": "anniversary", "date": "2015-11-29" }] }, "subtitle": "Anniversary tomorrow" },
+    { "name": "the sooner of the two", "fields": { "birthday": "1990-12-20", "dates": [{ "label": "Anniversary", "date": "--12-10" }] }, "subtitle": "Anniversary in 12 days" },
+    { "name": "30 days is in", "fields": { "birthday": "--12-28" }, "subtitle": "Birthday in 30 days" },
+    { "name": "31 days is out", "fields": { "birthday": "--12-29" }, "subtitle": null },
+    { "name": "early January is more than 30 days off", "fields": { "birthday": "--01-02" }, "subtitle": null },
+    { "name": "another label is not said", "fields": { "dates": [{ "label": "graduation", "date": "--11-30" }] }, "subtitle": null },
+    { "name": "a blank relationship is nothing", "fields": { "relationship": "  " }, "subtitle": null },
+    { "name": "nothing known", "fields": {}, "subtitle": null }
+  ]
+}

@@ -1,5 +1,5 @@
 import { plainError } from "../lib/errors";
-import { useCallback, useEffect, useMemo, useState, type DragEvent, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
 import type { Entity, TaskGroup } from "@everythingapp/shared";
 import { NO_LIST as NO_LIST_KEY, completeTaskPatch, listChosen, reopenTaskPatch, restoreTaskPatch, taskAlertAt, taskInLists, undoPatch } from "@everythingapp/shared";
 import { useSourceLists, useTaskGroups } from "../lib/sources";
@@ -12,8 +12,9 @@ import { useEscape } from "../lib/keys";
 import { CsvButton } from "../components/CsvButton";
 import { LinkedItem } from "../components/LinkedItem";
 import { DraftInput, DraftTextarea } from "../components/DraftField";
+import { EmptyState } from "../components/EmptyState";
 import { snoozeReminder } from "../sync/actions";
-import { dueFromInput, dueInputValue, fmtDue, isOverdue } from "../lib/planner";
+import { dueChip, dueFromInput, dueInputValue } from "../lib/planner";
 
 const STATUSES = ["doing", "next", "inbox", "scheduled", "parked"] as const;
 const ALL = [...STATUSES, "done"] as const;
@@ -26,6 +27,9 @@ type TaskF = {
 const SECTION_TITLE: Record<string, string> = { doing: "Doing", next: "Next", inbox: "Inbox", scheduled: "Scheduled and reminders", parked: "Set aside" };
 /** Each status in words. "parked" is stored as it always was; on screen it is Set aside, which says what it does. */
 export const STATUS_LABEL: Record<Status, string> = { doing: "Doing", next: "Next", inbox: "Inbox", scheduled: "Scheduled", parked: "Set aside", done: "Done" };
+
+/** What goes in Work, behind the ⓘ beside the switch. The Apple apps say the same (TasksView.swift, TaskScopeText). */
+export const WORK_NOTE = 'Work holds tasks you add under Work, tasks from work Reminders accounts and captures that start with "work:". The rest are Personal. To move one, open it.';
 
 /** Tied to an Apple Reminders item (not only named for a list it is yet to be added to). */
 export function tiedToApple(t: Entity): boolean {
@@ -151,6 +155,21 @@ export function Tasks({ focus }: { focus?: string | null } = {}) {
   useEscape(useCallback(() => setOpen(null), []));
   // The last Done, Not done, Delete or move, for its Undo bar (gone after a few seconds, or with the next one).
   const [undo, setUndo] = useState<{ text: string; run: () => void } | null>(null);
+  const [aboutOpen, setAboutOpen] = useState(false);
+  // Checked and waiting to leave: a task stays a moment, checked, before Done moves it, as in Things. Tapped again
+  // meanwhile, it stays. Leaving the screen finishes the ones waiting.
+  const finishing = useRef(new Map<string, { timer: ReturnType<typeof setTimeout>; run: () => void }>());
+  const [, setFinishingCount] = useState(0);
+  useEffect(() => {
+    const waiting = finishing.current;
+    return () => {
+      for (const f of waiting.values()) {
+        clearTimeout(f.timer);
+        f.run();
+      }
+      waiting.clear();
+    };
+  }, []);
   useEffect(() => {
     if (!undo) return;
     const h = setTimeout(() => setUndo(null), 10_000);
@@ -234,6 +253,25 @@ export function Tasks({ focus }: { focus?: string | null } = {}) {
     setUndo({ text: `Deleted: ${named(t)}`, run: () => void updateEntity(t, restoreTaskPatch(t)) });
   };
 
+  /** The circle: checks a task and finishes it a second later (tapped again meanwhile, it stays); on a finished one it is Not done. */
+  const check = (t: Entity) => {
+    if (t.fields.status === "done") return reopen(t);
+    const waiting = finishing.current.get(t.id);
+    if (waiting) {
+      clearTimeout(waiting.timer);
+      finishing.current.delete(t.id);
+    } else {
+      const run = () => setStatus(t, "done");
+      const timer = setTimeout(() => {
+        finishing.current.delete(t.id);
+        setFinishingCount((n) => n + 1);
+        run();
+      }, 1000);
+      finishing.current.set(t.id, { timer, run });
+    }
+    setFinishingCount((n) => n + 1);
+  };
+
   /**
    * To the other space, keeping the task as it is. A list it was only named for goes (lists belong to one account);
    * a personal task in an Apple Reminders list leaves that list, as work tasks stay out of personal lists.
@@ -306,6 +344,8 @@ export function Tasks({ focus }: { focus?: string | null } = {}) {
       : {};
 
   const nextCount = tasks.filter((x) => x.fields.status === "next").length;
+  // What the ⓘ beside the switch says: what a group is, or what goes in Work.
+  const scopeNote = group ? TASK_GROUP_TEXT.note : workShown ? WORK_NOTE : null;
   // Personal, Work while it is on, and each group; New group once there are lists to put in one.
   const choices = 1 + (workShown ? 1 : 0) + taskGroups.length;
   const canGroup = taskGroups.length > 0 || sourceLists.some((l) => l.on);
@@ -317,8 +357,14 @@ export function Tasks({ focus }: { focus?: string | null } = {}) {
     const pos = nextSorted.findIndex((x) => x.id === t.id);
     const alert = taskAlertAt(f);
     const alertLate = !!alert && Date.parse(alert) <= Date.now();
+    const due = f.due ? dueChip(f.due, { done: f.status === "done" }) : null;
+    const leaving = finishing.current.has(t.id);
+    const checked = f.status === "done" || leaving;
     return (
-      <div key={t.id} id={`task-${t.id}`} className={`item ${drag === t.id ? "dragging" : ""} ${over === t.id ? "over" : ""}`} {...dnd(t)} onKeyDown={onItemKey(t)}>
+      <div key={t.id} id={`task-${t.id}`} className={`item task ${drag === t.id ? "dragging" : ""} ${over === t.id ? "over" : ""}${leaving ? " finishing" : ""}`} {...dnd(t)} onKeyDown={onItemKey(t)}>
+        <button type="button" className={`task-check${checked ? " on" : ""}`} aria-pressed={checked} aria-label={`${f.status === "done" ? "Not done" : "Done"}: ${f.title}`} title={f.status === "done" ? "Not done" : "Done"} onClick={() => check(t)}>
+          <span aria-hidden="true">{checked ? "\u2713" : ""}</span>
+        </button>
         {f.status === "next" && (
           <div className="reorder" role="group" aria-label={`Reorder ${f.title}`}>
             <span className="grip" aria-hidden="true" title="Drag to reorder, or Alt+Arrow keys">
@@ -342,7 +388,8 @@ export function Tasks({ focus }: { focus?: string | null } = {}) {
               </span>
             )}
             {f.repeat && <span>{repeatLabel(f.repeat)}</span>}
-            {f.due && <span className={f.status !== "done" && isOverdue(f.due) ? "error" : ""}>due {fmtDue(f.due)}</span>}
+            {/* A short label, as Todoist writes one: overdue in the danger color, Today in the accent. */}
+            {due && <span className={`due-chip ${due.tone}`} aria-label={`Due ${due.text}`}>{due.text}</span>}
             {f.linked_id && <LinkedItem id={f.linked_id} />}
             {!listFilter && f.apple?.list_title && f.apple.list_title !== "Reminders" && <span title="Apple Reminders list">{f.apple.list_title} list</span>}
             {f.block && <span>block {fmtDateTime(f.block.start)}</span>}
@@ -529,7 +576,42 @@ export function Tasks({ focus }: { focus?: string | null } = {}) {
 
   // Scheduled ones (reminders among them) read best by when they notify.
   const byAlert = (a: Entity, b: Entity) => (taskAlertAt(a.fields) ?? "9") < (taskAlertAt(b.fields) ?? "9") ? -1 : 1;
-  const groups = STATUSES.map((s) => ({ s, items: tasks.filter((t) => t.fields.status === s).sort(s === "scheduled" ? byAlert : byOrder) })).filter((g) => g.items.length);
+  // Next shows while empty too, for its New task row.
+  const groups = STATUSES.map((s) => ({ s, items: tasks.filter((t) => t.fields.status === s).sort(s === "scheduled" ? byAlert : byOrder) })).filter((g) => g.items.length || g.s === "next");
+  // The last row of Next, as in Reminders and Things: Enter adds the task and keeps the box for the next one; Escape
+  // empties it. With a reminder time it waits in Scheduled instead.
+  const newTaskRow = (
+    <form
+      className="item new-task"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void add();
+      }}
+    >
+      <span className="task-check add" aria-hidden="true">+</span>
+      <input
+        className="grow inline-edit"
+        placeholder={newList ? `New task in ${newList}` : "New task"}
+        value={title}
+        onChange={(e) => setTitle(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key !== "Escape") return;
+          setTitle("");
+          setRemindAt("");
+          e.currentTarget.blur();
+        }}
+        aria-label="New task"
+      />
+      {title.trim() && (
+        <>
+          <input type="datetime-local" value={remindAt} onChange={(e) => setRemindAt(e.target.value)} aria-label="Remind me at (optional)" title="Remind me at (optional)" />
+          <button className="primary small" type="submit">
+            Add
+          </button>
+        </>
+      )}
+    </form>
+  );
   const done = tasks.filter((t) => t.fields.status === "done").sort((a, b) => (String(a.fields.done_at) > String(b.fields.done_at) ? -1 : 1));
 
   return (
@@ -545,6 +627,12 @@ export function Tasks({ focus }: { focus?: string | null } = {}) {
                 {taskGroups.map((g) => <ScopeTab key={g.id} title={g.name} on={group?.id === g.id} onClick={() => chooseSpace(`group:${g.id}`)} />)}
               </div>
             )}
+            {/* What goes where, behind an ⓘ beside the switch: as a paragraph under it, gray lines stood over every list. */}
+            {choices > 1 && scopeNote && (
+              <button type="button" className="info-btn" aria-expanded={aboutOpen} aria-controls="tasks-scope-about" aria-label="About Personal and Work" onClick={() => setAboutOpen(!aboutOpen)}>
+                ⓘ
+              </button>
+            )}
             {canGroup && (
               <button type="button" className="small ghost" onClick={() => setEditingGroup({ group: null })} aria-expanded={editingGroup?.group === null}>
                 {TASK_GROUP_TEXT.newGroup}
@@ -557,6 +645,7 @@ export function Tasks({ focus }: { focus?: string | null } = {}) {
             )}
           </div>
         )}
+        {aboutOpen && choices > 1 && scopeNote && <div id="tasks-scope-about" className="muted small">{scopeNote}</div>}
         {editingGroup && (
           <TaskGroupEditor
             key={editingGroup.group?.id ?? "new"}
@@ -580,32 +669,19 @@ export function Tasks({ focus }: { focus?: string | null } = {}) {
           </div>
         )}
       </div>
-      {group ? (
-        <div className="muted small">{TASK_GROUP_TEXT.note}</div>
-      ) : workShown && (
-        <div className="muted small">Work holds tasks you add under Work, tasks from work Reminders accounts and captures that start with "work:". The rest are Personal. To move one, open it with edit.</div>
-      )}
-      <form
-        className="row"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void add();
-        }}
-      >
-        <input className="grow" placeholder={newList ? `New task in ${newList}` : "New task, goes to next"} value={title} onChange={(e) => setTitle(e.target.value)} aria-label="New task" />
-        <input type="datetime-local" value={remindAt} onChange={(e) => setRemindAt(e.target.value)} aria-label="Remind me at (optional)" title="Remind me at (optional)" />
-        <button className="primary" type="submit" disabled={!title.trim()}>
-          Add
-        </button>
-      </form>
-      {!tasks.length && <div className="empty">{group && !group.lists.length ? TASK_GROUP_TEXT.empty : "No tasks."}</div>}
-      {nextCount > 1 && <div className="muted small">Reorder next with the arrows, by dragging, or with Alt+Up and Alt+Down on a row.</div>}
+      {/* "No tasks." alone said nothing of how to add one. */}
+      {!tasks.length && (group && !group.lists.length
+        ? <EmptyState icon="tasks" title={TASK_GROUP_TEXT.empty} />
+        : <EmptyState icon="tasks" title="No tasks yet" help="Add one in New task, or capture it and the assistant files it here." />)}
       {groups.map((g) => (
         <section key={g.s} style={{ marginTop: 16 }}>
           <h3>
-            {SECTION_TITLE[g.s] ?? g.s} ({g.items.length})
+            {SECTION_TITLE[g.s] ?? g.s}{g.items.length > 0 && ` (${g.items.length})`}
           </h3>
-          <div className="list">{g.items.map(renderTask)}</div>
+          <div className="list">
+            {g.items.map(renderTask)}
+            {g.s === "next" && newTaskRow}
+          </div>
         </section>
       ))}
       {done.length > 0 && (

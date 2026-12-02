@@ -6,6 +6,7 @@ import { convertCapture, discardCapture } from "../sync/actions";
 import { fmtDateTime } from "../lib/time";
 import { engine } from "../sync/engine";
 import { captureSourceLabel } from "../lib/links";
+import { EmptyState } from "../components/EmptyState";
 
 const KINDS = ["task", "note", "reminder", "log", "fact"] as const;
 
@@ -47,7 +48,7 @@ export function Inbox() {
     <div>
       <h1>Unsorted Info</h1>
       {err && <div className="error">{err}</div>}
-      {!caps.length && !filed.length && <div className="empty">Nothing to sort.</div>}
+      {!caps.length && !filed.length && <EmptyState icon="inbox" title="Nothing to sort" help="What you capture and the assistant cannot file waits here." />}
       <div className="list">
         {caps.map((c) => {
           const f = c.fields as { text: string; source: string; suggested_kind?: string };

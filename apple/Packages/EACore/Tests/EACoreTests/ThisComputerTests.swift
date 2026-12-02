@@ -25,7 +25,7 @@ final class ThisComputerTests: XCTestCase {
     }
 
     func testNamesTheComputerAsTheHubTakesIt() {
-        XCTAssertEqual(ThisComputer.reportName("Taylors-MacBook-Pro.local"), "taylors-macbook-pro")
+        XCTAssertEqual(ThisComputer.reportName("Jamies-MacBook-Pro.local"), "jamies-macbook-pro")
         XCTAssertEqual(ThisComputer.reportName("Alex’s MacBook Air"), "alexsmacbookair")
         XCTAssertEqual(ThisComputer.reportName("Mac_Studio"), "mac_studio")
         XCTAssertEqual(ThisComputer.reportName("-_mini.lan"), "mini")
@@ -35,7 +35,7 @@ final class ThisComputerTests: XCTestCase {
         XCTAssertNil(ThisComputer.reportName("___"))
         let long = ThisComputer.reportName(String(repeating: "a", count: 80))
         XCTAssertEqual(long?.count, 63)
-        for host in ["Taylors-MacBook-Pro.local", "Alex’s MacBook Air", "-_mini.lan", String(repeating: "b", count: 90)] {
+        for host in ["Jamies-MacBook-Pro.local", "Alex’s MacBook Air", "-_mini.lan", String(repeating: "b", count: 90)] {
             XCTAssertTrue(hubTakes(ThisComputer.reportName(host) ?? ""), host)
         }
     }

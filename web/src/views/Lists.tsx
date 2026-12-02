@@ -7,6 +7,7 @@ import { createEntity, updateEntity } from "../sync/edits";
 import { instantiateChecklist, toggleChecklist } from "../sync/admin";
 import { checklistProgress, statesGrid, type ChecklistF } from "../lib/admin";
 import { go } from "../lib/router";
+import { EmptyState } from "../components/EmptyState";
 
 export function Lists({ id }: { id?: string }) {
   return id ? <ListPage id={id} /> : <ListIndex />;
@@ -77,9 +78,7 @@ function ListIndex() {
         </button>
       </form>
       {!open.length && (
-        <div className="muted small" style={{ marginTop: 10 }}>
-          Lists are for things to keep and tick off: groceries, packing, films to watch. The assistant can keep one for you too: say &quot;add milk to my grocery list&quot;.
-        </div>
+        <EmptyState icon="lists" title="No open lists" help={<>Lists are for things to keep and tick off: groceries, packing, films to watch. The assistant can keep one for you too: say &quot;add milk to my grocery list&quot;.</>} />
       )}
       <div className="list" style={{ marginTop: 10 }}>
         {open.map((e) => (

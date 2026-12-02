@@ -7,8 +7,9 @@ import { engine } from "../sync/engine";
 import type { Related } from "../sync/api";
 import { go } from "../lib/router";
 import { useDraftSave } from "../lib/useDraftSave";
-import { fmtDateTime } from "../lib/time";
+import { agoWords, fmtDateTime } from "../lib/time";
 import { Markdown } from "../components/Markdown";
+import { EmptyState } from "../components/EmptyState";
 import { saveBlob } from "../lib/download";
 import { localDate } from "../lib/planner";
 
@@ -77,6 +78,20 @@ export function ideaGroups(notes: Entity[]): Array<[string, string, Entity[]]> {
   return out;
 }
 
+/** The `limit` notes edited last, newest first: the Recent section above the folders, as Apple Notes and Bear open with. */
+export function recentNotes(notes: Entity[], limit = 5): Entity[] {
+  return [...notes].sort((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, limit);
+}
+
+/** The folder a note is filed in, as its path names it ("Writing/Comedy"), or Notes for one outside any folder. */
+export function folderName(path: string): string {
+  const dir = folderOf(path);
+  return dir === "/" ? "Notes" : dir;
+}
+
+/** A tag, drawn on the 24 by 24 grid the screen icons use. */
+const TAG_ICON = <><path d="M3.5 12.2V4.5a1 1 0 0 1 1-1h7.7l8.3 8.3a1.4 1.4 0 0 1 0 2l-6.4 6.4a1.4 1.4 0 0 1-2 0z" /><circle cx="8" cy="8" r="1.4" /></>;
+
 function readOpen(): Set<string> {
   try { return new Set(JSON.parse(localStorage.getItem(OPEN_KEY) ?? "[]") as string[]); } catch { return new Set(); }
 }
@@ -95,6 +110,8 @@ export function Notes({ id }: { id?: string }) {
   }, [notes, q]);
   const tree = useMemo(() => folderTree(filtered), [filtered]);
   const ideas = useMemo(() => ideaGroups(filtered), [filtered]);
+  // A filter shows its own matches instead.
+  const recent = useMemo(() => (filtering ? [] : recentNotes(notes)), [notes, filtering]);
   const [allDiary, setAllDiary] = useState(false);
   // Tags and links come from the model, which runs only when asked (Tag notes), so the GPU stays free for games.
   const [linking, setLinking] = useState<{ waiting: number; running: boolean } | null>(null);
@@ -178,13 +195,35 @@ export function Notes({ id }: { id?: string }) {
           <button className="small ghost" disabled={!engine.client} onClick={() => void exportAll()} title="Download every note as markdown files">
             Export all
           </button>
+          {/* A tag with how many changed notes wait for tags: "Tag 4" read as four tags, not as tagging four notes. */}
           {linking && (linking.waiting > 0 || linking.running) && (
-            <button className="small" disabled={linking.running} onClick={() => void engine.client?.notesLinkNow().then(setLinking)} title="The model reads the changed notes and gives them tags and links; it stops for any chat">
-              {linking.running ? `Tagging ${linking.waiting}` : `Tag ${linking.waiting} ${linking.waiting === 1 ? "note" : "notes"}`}
+            <button
+              className="small tag-btn"
+              disabled={linking.running}
+              onClick={() => void engine.client?.notesLinkNow().then(setLinking)}
+              aria-label={`${linking.running ? "Tagging" : "Tag"} ${linking.waiting} ${linking.waiting === 1 ? "note" : "notes"}`}
+              title={`${linking.waiting} changed ${linking.waiting === 1 ? "note waits" : "notes wait"} for tags and links. The model reads them; it stops for any chat`}
+            >
+              <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{TAG_ICON}</svg>
+              <span className="badge muted">{linking.waiting}</span>
             </button>
           )}
         </div>
-        {!notes.length && <div className="empty">No notes.</div>}
+        {!notes.length && <EmptyState icon="notes" title="No notes" help="Write one here, or capture a thought and the assistant files it." action={{ label: "New note", onClick: () => void create() }} />}
+        {recent.length > 0 && (
+          <section className="notes-recent" aria-label="Recent">
+            <h3>Recent</h3>
+            <div className="list rows">
+              {recent.map((n) => (
+                <a key={n.id} href={`#/notes/${n.id}`} className="item" style={{ fontWeight: n.id === id ? 600 : 400 }}>
+                  <div className="t">{String(n.fields.title) || "(untitled)"}</div>
+                  <div className="meta"><span>{folderName(String((n.fields as NoteF).path ?? ""))}</span><span>{agoWords(n.updated_at)}</span></div>
+                </a>
+              ))}
+            </div>
+          </section>
+        )}
+        {recent.length > 0 && <h3 className="notes-folders-h">Folders</h3>}
         <div className="tree">
           {ideas.length > 0 && (
             <details open={filtering || open.has("ideas")} onToggle={(e) => toggle("ideas", (e.currentTarget as HTMLDetailsElement).open)}>

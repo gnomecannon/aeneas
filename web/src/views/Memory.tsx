@@ -1,12 +1,13 @@
 import { plainError } from "../lib/errors";
 import { useEffect, useMemo, useState } from "react";
-import type { Entity } from "@everythingapp/shared";
+import { categoryLabel, factTitle, type Entity } from "@everythingapp/shared";
 import { useEntities } from "../sync/hooks";
 import { createEntity, updateEntity, softDelete } from "../sync/edits";
 import { engine } from "../sync/engine";
 import type { LedgerF } from "../lib/memory";
 import { fmtDateTime } from "../lib/time";
 import { DraftInput } from "../components/DraftField";
+import { EmptyState } from "../components/EmptyState";
 
 type FactF = { category: string; key: string; value: string; source?: string; confidence?: number; private?: boolean };
 type RuleF = { text: string; enforce: string; pattern?: string; active: boolean };
@@ -79,6 +80,11 @@ function Ledgers({ query }: { query: string }) {
 export function Memory() {
   const facts = useEntities("fact");
   const rules = useEntities("rule");
+  const people = useEntities("person");
+  // Who a like, dislike or gift idea is about, for its title: the person it is linked to by their first name, else
+  // the name it was kept with.
+  const firstNames = useMemo(() => new Map(people.map((p) => [p.id, String(p.fields.given_name || p.fields.name || "")])), [people]);
+  const titleOf = (f: Entity) => factTitle(String(f.fields.key ?? ""), firstNames.get(String(f.fields.person_id ?? "")) || String(f.fields.person ?? "") || undefined);
   const [seen, setSeen] = useState<{ facts: Entity[]; rules: Entity[] } | null>(null);
   const [seenErr, setSeenErr] = useState("");
   const [nf, setNf] = useState({ category: "preference", key: "", value: "" });
@@ -111,14 +117,18 @@ export function Memory() {
   }, [facts.length, rules.length]);
 
   const grouped = useMemo(() => {
-    const m = new Map<string, Entity[]>();
+    const m = new Map<string, { f: Entity; title: string }[]>();
     for (const f of facts) {
       const x = f.fields as FactF;
-      if (!memoryMatch(query, x.category, x.key, x.value)) continue;
-      m.set(x.category, [...(m.get(x.category) ?? []), f]);
+      // The title shown is searched too: "current weight" finds weight:current.
+      const title = titleOf(f);
+      if (!memoryMatch(query, x.category, x.key, title, x.value)) continue;
+      m.set(x.category, [...(m.get(x.category) ?? []), { f, title }]);
     }
-    return CATS.filter((c) => m.has(c)).map((c) => [c, m.get(c)!.sort((a, b) => String(a.fields.key).localeCompare(String(b.fields.key)))] as const);
-  }, [facts, query]);
+    // By the title shown, which is what a row reads.
+    return CATS.filter((c) => m.has(c)).map((c) => [c, m.get(c)!.sort((a, b) => a.title.localeCompare(b.title)).map((r) => r.f)] as const);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [facts, query, firstNames]);
   const shownRules = useMemo(() => rules.filter((r) => memoryMatch(query, (r.fields as RuleF).text, (r.fields as RuleF).pattern)), [rules, query]);
   const factCount = grouped.reduce((n, [, items]) => n + items.length, 0);
 
@@ -162,7 +172,7 @@ export function Memory() {
         >
           <select value={nf.category} onChange={(e) => setNf({ ...nf, category: e.target.value })} style={{ width: "auto" }} aria-label="Category">
             {CATS.map((c) => (
-              <option key={c}>{c}</option>
+              <option key={c} value={c}>{categoryLabel(c)}</option>
             ))}
           </select>
           <input placeholder="key" value={nf.key} onChange={(e) => setNf({ ...nf, key: e.target.value })} style={{ width: 160 }} aria-label="Key" />
@@ -171,7 +181,7 @@ export function Memory() {
             Add
           </button>
         </form>
-        {!facts.length && <div className="empty">No facts.</div>}
+        {!facts.length && <EmptyState icon="memory" title="No facts yet" help="Tell the assistant about yourself and what it learns shows here." />}
         {facts.length > 0 && searching && !grouped.length && <div className="muted small">No facts match.</div>}
         {grouped.map(([cat, items]) => {
           // A search shows every category it finds something in, folded or not.
@@ -180,7 +190,7 @@ export function Memory() {
           <div key={cat} className="card">
             <h3 style={{ margin: 0 }}>
               <button className="fold-head" onClick={() => toggle(cat)} aria-expanded={open} disabled={searching}>
-                <span aria-hidden="true">{open ? "▾" : "▸"}</span> {cat} <span className="muted small">{items.length}</span>
+                <span aria-hidden="true">{open ? "▾" : "▸"}</span> {categoryLabel(cat)} <span className="muted small">{items.length}</span>
               </button>
             </h3>
             {open && (
@@ -189,7 +199,11 @@ export function Memory() {
                 const x = f.fields as FactF;
                 return (
                   <div key={f.id} className="kv">
-                    <DraftInput item={f} field="key" className="inline-edit mono" aria-label="Key" />
+                    {/* A title in words ("Current weight"); the key it is kept under stays below it, small, to edit. */}
+                    <div className="fact-name">
+                      <div className="fact-title">{titleOf(f)}</div>
+                      <DraftInput item={f} field="key" className="inline-edit mono fact-key" aria-label="Key" title="The key the assistant keeps it under" />
+                    </div>
                     <DraftInput item={f} field="value" className="inline-edit" aria-label="Value" />
                     <div className="row" style={{ flexWrap: "nowrap" }}>
                       <label className="small" style={{ margin: 0, whiteSpace: "nowrap" }}>
@@ -224,7 +238,7 @@ export function Memory() {
             Add
           </button>
         </form>
-        {!rules.length && <div className="empty">No rules.</div>}
+        {!rules.length && <EmptyState icon="procedures" title="No rules" help="A rule is something the assistant always follows. Type one above." />}
         {rules.length > 0 && searching && !shownRules.length && <div className="muted small">No rules match.</div>}
         <div className="list">
           {shownRules.map((r) => {

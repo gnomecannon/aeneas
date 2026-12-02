@@ -349,29 +349,39 @@ struct TimelineList: View {
                 Button("Done") { Task { await engine.ack(r.id) } }
             }
         case .free(let f):
+            // Free time is quiet, as in Fantastical and Google Calendar: gray words beside a thin dashed line where an
+            // event has its color bar, and a small Schedule. A dashed box with a large Schedule here button said more
+            // than the events around it.
             let time = Text(timeRange(f.start, f.end)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             // In hours and minutes, as the line at the top says it: "6.45 h" read as a decimal of hours.
-            let free = Text("Free, \(TodayBoard.durationWords(f.hours * 3600))").font(.body.weight(.medium))
-            let schedule = Button { onSchedule(f) } label: { Label("Schedule here", systemImage: "plus") }
-                .buttonStyle(.bordered)
-            // On a narrow phone the button goes under the words: squeezed beside them, "Schedule" broke in two. Where
-            // that is still too wide (the largest text sizes) the time, the words and the button each take a line and
-            // the button's words wrap: held to one line, it was wider than the screen and Today and Week scrolled
+            let words = "Free, \(TodayBoard.durationWords(f.hours * 3600))"
+            let free = Text(words).font(.subheadline).foregroundStyle(.secondary)
+            let schedule = Button { onSchedule(f) } label: { Label("Schedule", systemImage: "plus").font(.subheadline) }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Schedule here, \(words)")
+            let bar = DashedLine().stroke(Color.secondary.opacity(0.5), style: StrokeStyle(lineWidth: 1.5, dash: [3, 3]))
+                .frame(width: 4).frame(maxHeight: .infinity)
+            // On a narrow phone the button goes under the words. At the largest text sizes the time, the words and the
+            // button each take a line: held to one line, a row was wider than the screen and Today and Week scrolled
             // sideways.
             ViewThatFits(in: .horizontal) {
                 if !stacked {
-                    HStack(spacing: 12) { time.frame(width: timeWidth, alignment: .leading); free; Spacer(); schedule.fixedSize() }
+                    HStack(spacing: 12) { time.frame(width: timeWidth, alignment: .leading); bar; free; Spacer(); schedule.fixedSize() }
                     HStack(spacing: 12) {
                         time.frame(width: timeWidth, alignment: .leading)
-                        VStack(alignment: .leading, spacing: 6) { free; schedule.fixedSize() }
+                        bar
+                        VStack(alignment: .leading, spacing: 2) { free; schedule.fixedSize() }
                         Spacer(minLength: 0)
                     }
                 }
-                VStack(alignment: .leading, spacing: 6) { time; free; schedule }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: 12) {
+                    bar
+                    VStack(alignment: .leading, spacing: 2) { time; free; schedule }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(10)
-            .background(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.secondary.opacity(0.3), style: StrokeStyle(lineWidth: 1, dash: [5, 4])))
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 10).padding(.vertical, 4)
         }
     }
 
@@ -397,6 +407,16 @@ struct TimelineList: View {
         .padding(10)
         .background(color.opacity(dim ? 0.05 : 0.10), in: RoundedRectangle(cornerRadius: 10))
         .contextMenu { menu() }
+    }
+}
+
+/// A line down the middle of its frame, for free time's dashed mark.
+struct DashedLine: Shape {
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: rect.midX, y: rect.minY))
+        p.addLine(to: CGPoint(x: rect.midX, y: rect.maxY))
+        return p
     }
 }
 

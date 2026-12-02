@@ -136,6 +136,8 @@ struct AssistantView: View {
     @StateObject private var store = ChatStore()
     @StateObject private var dictation = DictationController()
     @State private var input = ""
+    /// Add a task puts its start in the box and the cursor after it, for the task to be typed.
+    @FocusState private var inputFocused: Bool
     @State private var images: [PendingImage] = []
     @State private var photoItems: [PhotosPickerItem] = []
     @State private var creatingImage = false
@@ -208,6 +210,7 @@ struct AssistantView: View {
                         .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
                     }
                     messages
+                    if showsStarters { starters }
                     composer
                 }
                 .padding()
@@ -352,10 +355,6 @@ struct AssistantView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
                     if let s = store.current {
-                        if s.messages.isEmpty && !busy {
-                            Text("Ask anything. It can check and change your data, look things up on the web, read screenshots, make images (or tap +), and run commands on your machines (changes wait for your OK).")
-                                .font(.callout).foregroundStyle(.secondary).padding(.top, 8)
-                        }
                         ForEach(Array(s.messages.enumerated()), id: \.offset) { i, m in
                             ChatBubble(message: m, styled: engine.styled, speakId: "\(s.session_id):\(i)").id(i)
                         }
@@ -392,6 +391,56 @@ struct AssistantView: View {
             }
             .onChange(of: pending) { _, p in if p != nil { proxy.scrollTo("approval", anchor: .bottom) } }
         }
+    }
+
+    /// A new chat with nothing in it yet, and a model to answer: the starters show. With no model, the card that
+    /// says to set one up is all there is, since every starter would fail.
+    private var showsStarters: Bool {
+        guard let s = store.current else { return false }
+        return s.messages.isEmpty && !busy && s.working == nil && ai?.model_set != false
+    }
+
+    /// As in the ChatGPT and Claude apps: one line on what it can do and four questions right above the box, so a
+    /// first message is one tap away. A paragraph listing everything it could do used to sit here.
+    private var starters: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(AssistantStarter.intro).font(.callout).foregroundStyle(.secondary)
+            // A Grid, not a lazy one: its rows take the taller card's height for both cards.
+            let all = AssistantStarter.all
+            Grid(horizontalSpacing: 10, verticalSpacing: 10) {
+                ForEach(Array(stride(from: 0, to: all.count, by: 2)), id: \.self) { i in
+                    GridRow {
+                        starterCard(all[i])
+                        if i + 1 < all.count { starterCard(all[i + 1]) }
+                    }
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func starterCard(_ s: AssistantStarter) -> some View {
+        Button { start(s) } label: {
+            HStack(spacing: 8) {
+                Image(systemName: s.symbol).foregroundStyle(.tint)
+                Text(s.label).font(.subheadline).multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+            }
+            .padding(12)
+            // Both cards in a row as tall as the taller one, so the grid reads as one block.
+            .frame(maxWidth: .infinity, minHeight: 52, maxHeight: .infinity, alignment: .leading)
+            .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+            .contentShape(RoundedRectangle(cornerRadius: 12))
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint(s.sends ? "Sends it" : "Puts it in the message box")
+    }
+
+    /// A starter that asks goes at once, as if typed and sent; Add a task waits in the box for the task.
+    private func start(_ s: AssistantStarter) {
+        input = s.prompt
+        if s.sends, engine.client != nil { send() } else { inputFocused = true }
     }
 
     private var composer: some View {
@@ -437,6 +486,7 @@ struct AssistantView: View {
                 .disabled(busy)
                 .accessibilityLabel("Pictures")
                 TextField("Message", text: $input, axis: .vertical).textFieldStyle(.roundedBorder).font(.title3).lineLimit(1...6)
+                    .focused($inputFocused)
                 // Voice off (Settings, Modules): no microphone button.
                 if model.isOn(.voice) {
                     Button { tapMic() } label: {

@@ -64,7 +64,16 @@ struct NotesView: View {
                 list(shown)
             }
         }
-        .overlay { if shown.isEmpty { EmptyState(text: query.isEmpty ? "No notes" : "No matches") } }
+        .overlay {
+            if shown.isEmpty {
+                if query.isEmpty {
+                    EmptyState(text: "No notes", symbol: "note.text", help: "Write one here, or capture a thought and the assistant files it.",
+                               actionTitle: "New note") { creating = true }
+                } else {
+                    EmptyState(text: "No matches", symbol: "magnifyingglass")
+                }
+            }
+        }
         .searchable(text: $query, prompt: "Search notes")
         .navigationTitle("Notes")
         // A note asked for by a link or Spotlight opens straight away.
@@ -78,11 +87,19 @@ struct NotesView: View {
             }
             if let l = linking, l.waiting > 0 || l.running {
                 ToolbarItem(placement: .primaryAction) {
-                    Button(l.running ? "Tagging \(l.waiting)" : "Tag \(l.waiting)") {
+                    // A tag with how many notes wait for tags: "Tag 4" read as four tags, not as tagging four notes.
+                    Button {
                         Task { if let c = engine.client { linking = try? await c.notesLinkNow() } }
+                    } label: {
+                        // The badge sits inside the button's own bounds: the toolbar cut off one drawn outside them.
+                        ZStack(alignment: .topTrailing) {
+                            Image(systemName: l.running ? "tag.fill" : "tag").padding(.top, 7).padding(.trailing, 9)
+                            CountBadge(count: l.waiting)
+                        }
                     }
                     .disabled(l.running)
-                    .help("The model reads the changed notes and gives them tags and links; it stops for any chat")
+                    .accessibilityLabel(l.running ? "Tagging \(l.waiting) \(l.waiting == 1 ? "note" : "notes")" : "Tag \(l.waiting) \(l.waiting == 1 ? "note" : "notes")")
+                    .help("\(l.waiting) changed \(l.waiting == 1 ? "note waits" : "notes wait") for tags and links. The model reads them; it stops for any chat")
                 }
             }
         }
@@ -107,22 +124,39 @@ struct NotesView: View {
     private func list(_ notes: [Entity]) -> some View {
         let tree = NoteFolder.tree(notes)
         let ideas = NoteFolder.ideas(notes)
+        // The notes last written in, as Apple Notes and Bear open with: a search shows its own matches instead.
+        let recent = query.isEmpty ? NoteFolder.recent(notes) : []
         return List {
-            if !ideas.isEmpty {
-                DisclosureGroup(isExpanded: isOpen("ideas")) {
-                    ForEach(ideas, id: \.form) { g in
-                        DisclosureGroup(isExpanded: isOpen("ideas/\(g.form)")) {
-                            ForEach(g.notes) { n in NoteRow(note: n) }
-                        } label: { FolderLabel(name: g.label, count: g.notes.count) }
-                    }
-                } label: { FolderLabel(name: "Ideas", count: ideas.reduce(0) { $0 + $1.notes.count }, symbol: "lightbulb") }
+            if !recent.isEmpty {
+                SwiftUI.Section {
+                    ForEach(recent) { n in NoteRow(note: n, recent: true) }
+                } header: {
+                    Text("Recent").pinnedHeader()
+                }
             }
-            ForEach(tree.children) { f in
-                FolderSection(folder: f, isOpen: isOpen, searching: !query.isEmpty, allDiary: $allDiary)
+            SwiftUI.Section {
+                folders(tree, ideas)
+            } header: {
+                if !recent.isEmpty { Text("Folders").pinnedHeader() }
             }
-            ForEach(tree.notes) { n in NoteRow(note: n) }
         }
         .listStyle(.plain)
+    }
+
+    @ViewBuilder private func folders(_ tree: NoteFolder, _ ideas: [(form: String, label: String, notes: [Entity])]) -> some View {
+        if !ideas.isEmpty {
+            DisclosureGroup(isExpanded: isOpen("ideas")) {
+                ForEach(ideas, id: \.form) { g in
+                    DisclosureGroup(isExpanded: isOpen("ideas/\(g.form)")) {
+                        ForEach(g.notes) { n in NoteRow(note: n) }
+                    } label: { FolderLabel(name: g.label, count: g.notes.count) }
+                }
+            } label: { FolderLabel(name: "Ideas", count: ideas.reduce(0) { $0 + $1.notes.count }, symbol: "lightbulb") }
+        }
+        ForEach(tree.children) { f in
+            FolderSection(folder: f, isOpen: isOpen, searching: !query.isEmpty, allDiary: $allDiary)
+        }
+        ForEach(tree.notes) { n in NoteRow(note: n) }
     }
 
     private func takeFocus() {
@@ -177,6 +211,17 @@ struct NoteFolder: Identifiable {
         for i in children.indices { total += children[i].finish() }
         count = total
         return total
+    }
+
+    /// The `limit` notes edited last, newest first: the Recent section above the folders.
+    static func recent(_ notes: [Entity], limit: Int = 5) -> [Entity] {
+        Array(notes.sorted { $0.updated_at > $1.updated_at }.prefix(limit))
+    }
+
+    /// The folder a note is filed in, as its path names it ("Writing/Comedy"), or Notes for one outside any folder.
+    static func folderName(_ note: Entity) -> String {
+        let dir = (note.str("path") as NSString).deletingLastPathComponent
+        return dir.isEmpty ? "Notes" : dir
     }
 
     /// Forms an idea can take (its tags besides `idea`), in the order the Ideas group lists them.
@@ -250,12 +295,20 @@ extension EnvironmentValues {
 private struct NoteRow: View {
     @Environment(\.noteOpener) private var opener
     let note: Entity
+    /// In Recent: the folder it is in and when it was last edited under its title, in place of its tags.
+    var recent = false
 
     private var words: some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(StyleGuard.dashes(note.str("title"))).font(.title3)
-            let tags = note.stringArray("tags")
-            if !tags.isEmpty { Text(tags.map { "#" + $0 }.joined(separator: " ")).font(.caption).foregroundStyle(.secondary) }
+            if recent {
+                let edited = ISO.date(note.updated_at).map { MusicTaste.ago($0) } ?? ""
+                Text([NoteFolder.folderName(note), edited].filter { !$0.isEmpty }.joined(separator: "  ·  "))
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            } else {
+                let tags = note.stringArray("tags")
+                if !tags.isEmpty { Text(tags.map { "#" + $0 }.joined(separator: " ")).font(.caption).foregroundStyle(.secondary) }
+            }
         }
     }
 

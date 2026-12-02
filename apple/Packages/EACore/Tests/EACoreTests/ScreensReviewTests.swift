@@ -316,6 +316,36 @@ final class ScreensReviewHelperTests: XCTestCase {
         XCTAssertTrue(TaskDue.isOverdue(at, now: morning.addingTimeInterval(7200), calendar: ny))
     }
 
+    // A task row's deadline label, as Todoist writes one; the web's dueChip has the same cases (planner.test.ts).
+    func testDueChipWordsAndTones() {
+        var ny = Calendar(identifier: .gregorian); ny.timeZone = TimeZone(identifier: "America/New_York")!
+        let us = Locale(identifier: "en_US")
+        // Wednesday, December 2, 2026, 9 AM.
+        let now = ny.date(from: DateComponents(year: 2026, month: 12, day: 2, hour: 9))!
+        func chip(_ due: String, done: Bool = false) -> String {
+            guard let c = TaskDue.chip(due, done: done, now: now, calendar: ny, locale: us) else { return "nil" }
+            return "\(c.text)|\(c.tone.rawValue)"
+        }
+        XCTAssertEqual(chip("2026-11-28"), "Nov 28|overdue")
+        XCTAssertEqual(chip("2026-12-01"), "Yesterday|overdue")
+        XCTAssertEqual(chip("2026-12-02"), "Today|today")
+        XCTAssertEqual(chip("2026-12-03"), "Tomorrow|later")
+        XCTAssertEqual(chip("2026-12-04"), "Friday|later")
+        XCTAssertEqual(chip("2026-12-08"), "Tuesday|later")
+        XCTAssertEqual(chip("2026-12-09"), "Dec 9|later")
+        XCTAssertEqual(chip("2027-01-05"), "Jan 5, 2027|later")
+        // A finished task's deadline is only a date.
+        XCTAssertEqual(chip("2026-11-28", done: true), "Nov 28|later")
+        XCTAssertEqual(chip("2026-12-02", done: true), "Today|later")
+        XCTAssertEqual(chip("not a date"), "nil")
+        // A date and time: its time after the day, and overdue once that moment has passed, on its own day too.
+        let later = TaskDue.chip(ISO.string(now.addingTimeInterval(3600)), now: now, calendar: ny, locale: us)
+        XCTAssertTrue(later?.text.hasPrefix("Today 10:00") ?? false, later?.text ?? "nil")
+        XCTAssertEqual(later?.tone, .today)
+        XCTAssertEqual(TaskDue.chip(ISO.string(now.addingTimeInterval(-3600)), now: now, calendar: ny, locale: us)?.tone, .overdue)
+        XCTAssertTrue(TaskDue.chip(ISO.string(now.addingTimeInterval(86400)), now: now, calendar: ny, locale: us)?.text.hasPrefix("Tomorrow 9:00") ?? false)
+    }
+
     // Text typed while a capture saved was wiped when the save returned; only what was sent is cleared.
     func testCaptureBoxKeepsWordsTypedWhileSaving() {
         XCTAssertEqual(CaptureDraft.remainder(after: "buy milk", now: "buy milk").text, "")

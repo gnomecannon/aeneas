@@ -43,8 +43,7 @@ struct ListsView: View {
         List {
             SwiftUI.Section("Open lists") {
                 if open.isEmpty {
-                    Text(templates.isEmpty ? "No open lists. Tap + to start one." : "No open lists. Tap Use on a template below, or tap + for a blank list.")
-                        .foregroundStyle(.secondary)
+                    noneOpen
                 }
                 ForEach(open) { e in
                     PageLink { AdminListDetail(id: e.id) } label: { AdminListRow(list: e) }
@@ -108,8 +107,7 @@ struct ListsView: View {
         WidePage {
             WideSection("Open lists") {
                 if open.isEmpty {
-                    Text(templates.isEmpty ? "No open lists. Tap + to start one." : "No open lists. Tap Use on a template below, or tap + for a blank list.")
-                        .foregroundStyle(.secondary)
+                    noneOpen
                 }
                 CardGrid {
                     ForEach(open) { e in
@@ -165,6 +163,12 @@ struct ListsView: View {
                 }
             }
         }
+    }
+
+    /// No open lists: the same words as before, in the shared empty look.
+    private var noneOpen: some View {
+        EmptyState(text: "No open lists", symbol: "checklist",
+                   help: templates.isEmpty ? "Tap + to start one." : "Tap Use on a template below, or tap + for a blank list.", fill: false)
     }
 
     private func itemsLabel(_ n: Int) -> String { "\(n) item\(n == 1 ? "" : "s")" }

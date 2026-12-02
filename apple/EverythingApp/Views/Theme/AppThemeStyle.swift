@@ -39,6 +39,39 @@ extension ShapeStyle where Self == OnAccentStyle {
     static var onAccent: OnAccentStyle { OnAccentStyle() }
 }
 
+/// The accent as words (a task due today): moved toward the theme's text color until it reads at 4.5:1 on its
+/// background and cards, as the web's `--link`. The accent itself is too light for words on some themes, and Classic's
+/// blue reads at about 4:1 on dark.
+struct AccentTextStyle: ShapeStyle {
+    func resolve(in environment: EnvironmentValues) -> Color {
+        AccentText.color(theme: environment.eaTheme?.spec, dark: environment.colorScheme == .dark)
+    }
+}
+
+extension ShapeStyle where Self == AccentTextStyle {
+    static var accentText: AccentTextStyle { AccentTextStyle() }
+}
+
+enum AccentText {
+    private struct Key: Hashable { var theme: AppTheme?; var dark: Bool }
+    nonisolated(unsafe) private static var cache: [Key: Color] = [:]
+    private static let lock = NSLock()
+    /// Classic's accent (Assets, AccentColor).
+    private static let classic = "#296BC2"
+
+    static func color(theme: AppTheme?, dark: Bool) -> Color {
+        let key = Key(theme: theme, dark: dark)
+        lock.lock(); defer { lock.unlock() }
+        if let c = cache[key] { return c }
+        // Classic's backgrounds: the system's plain and grouped ones in light or dark.
+        let hex = theme.map { FeelColor.readable($0.accent, text: $0.text, on: [$0.background, $0.surface]) }
+            ?? FeelColor.readable(classic, text: dark ? "#FFFFFF" : "#000000", on: dark ? ["#000000", "#1C1C1E", "#2C2C2E"] : ["#FFFFFF", "#F2F2F7"])
+        let c = FeelController.color(hex) ?? .accentColor
+        cache[key] = c
+        return c
+    }
+}
+
 /// `.borderedProminent` with its words in the theme's color for words on the accent. The system draws them white on
 /// any tint, which on a light accent (Forest, Ocean, Sunset, Neon) left light words on a light fill. Classic is left
 /// to the system.

@@ -7,10 +7,10 @@ import { eventColorStyle } from "../lib/eventColor";
 
 /**
  * One day as a vertical list in time order: blocks, commitments (blackouts hatched), events,
- * reminders inline at their times, free slots as faint rows with a schedule button, and the
+ * reminders inline at their times, free slots as quiet rows with a small Schedule, and the
  * current time marker. Used by Today and by Week on phones.
  */
-export function Timeline({ items, onSchedule, onUnschedule, scheduleLabel = "Schedule here" }: { items: TimelineItem[]; onSchedule?: (start: string, hours: number) => void; onUnschedule?: (taskId: string) => void; scheduleLabel?: string }) {
+export function Timeline({ items, onSchedule, onUnschedule, scheduleLabel = "Schedule" }: { items: TimelineItem[]; onSchedule?: (start: string, hours: number) => void; onUnschedule?: (taskId: string) => void; scheduleLabel?: string }) {
   const feel = useFeel();
   if (!items.length) return <div className="muted small">Nothing planned.</div>;
   // Only a day that holds now has a past: on another day (Week on a phone) nothing is marked as over.
@@ -97,6 +97,7 @@ export function Timeline({ items, onSchedule, onUnschedule, scheduleLabel = "Sch
               </div>
             );
           case "free":
+            // Quiet, as in Fantastical and Google Calendar: gray words and a small Schedule, never louder than an event.
             return (
               <div key={it.key} className="tl-item free">
                 <span className="time">
@@ -105,9 +106,10 @@ export function Timeline({ items, onSchedule, onUnschedule, scheduleLabel = "Sch
                   {fmtTime(it.end)}
                 </span>
                 <span className="body row between">
-                  <span className="muted">free, {durationWords(it.hours * 3_600_000)}</span>
+                  <span className="muted small">Free, {durationWords(it.hours * 3_600_000)}</span>
                   {onSchedule && (
-                    <button className="small" onClick={() => onSchedule(it.start, 3)} aria-label={`${scheduleLabel}, ${fmtTime(it.start)}`}>
+                    <button className="ghost small schedule" onClick={() => onSchedule(it.start, 3)} aria-label={`Schedule here, ${fmtTime(it.start)}`}>
+                      <span aria-hidden="true">+ </span>
                       {scheduleLabel}
                     </button>
                   )}

@@ -47,6 +47,20 @@ export function relative(iso: string, from = new Date()): string {
   return diff > 0 ? `in ${unit}` : `${unit} ago`;
 }
 
+/** "just now", "5 minutes ago", "an hour ago", "3 hours ago", "yesterday", "4 days ago": the same words as EACore
+ * `MusicTaste.ago`, so a note's Recent row reads the same on every device. A time ahead of the clock is "just now". */
+export function agoWords(iso: string, from = new Date()): string {
+  const s = Math.max(0, (from.getTime() - new Date(iso).getTime()) / 1000);
+  if (!Number.isFinite(s)) return "";
+  if (s < 60) return "just now";
+  if (s < 120) return "a minute ago";
+  if (s < 3600) return `${Math.floor(s / 60)} minutes ago`;
+  if (s < 7200) return "an hour ago";
+  if (s < 86_400) return `${Math.floor(s / 3600)} hours ago`;
+  if (s < 172_800) return "yesterday";
+  return `${Math.floor(s / 86_400)} days ago`;
+}
+
 /** For times that are always in the past (checked, acknowledged, last reading): a clock behind the hub's says "now", not "in 1m". */
 export function relativePast(iso: string, from = new Date()): string {
   const r = relative(iso, from);

@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import type { Entity } from "@everythingapp/shared";
 import { capture, type CaptureResult } from "../sync/actions";
 import { hideCurrentWindow, isTauri } from "../tauri/bridge";
-import { showKeyboardHints } from "../lib/keyboardHints";
+import { enterShortcut, showKeyboardHints } from "../lib/keyboardHints";
 import { fmtDateTime } from "../lib/time";
 import { useDictation } from "../lib/useDictation";
 import { useEntities, useEntity } from "../sync/hooks";
@@ -102,32 +102,34 @@ export function Capture({ mini = false }: { mini?: boolean }) {
         value={dictation.listening && dictation.interim ? `${text}${text ? " " : ""}${dictation.interim}` : text}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={onKey}
-        placeholder={dictation.listening ? "Listening. Tap Stop when you are done." : "Anything. It gets filed for you."}
+        placeholder={dictation.listening ? "Listening. Tap Stop when you are done." : "What is on your mind"}
         rows={mini ? 5 : 8}
         aria-label="Capture text"
         data-capture=""
+        className={mini ? undefined : "capture-box"}
       />
-      <div className="actions">
-        <button className="primary" onClick={() => save()} disabled={busy || !text.trim()}>
-          Save
-        </button>
+      {/* As in Drafts and Notes: the voice buttons small on the left, Save on the right, right under the words. */}
+      <div className="actions capture-actions">
         {dictation.supported && on("voice") && (
-          <button type="button" className={dictation.listening ? "danger" : ""} onClick={dictation.toggle} aria-pressed={dictation.listening}>
-            {dictation.listening ? "Stop" : "Talk"}
+          <button type="button" className={`small${dictation.listening ? " danger" : ""}`} onClick={dictation.toggle} aria-pressed={dictation.listening}>
+            {dictation.listening ? "Stop" : "Dictate"}
           </button>
         )}
         {on("music") && engine.client && (
-          <button type="button" className={humming ? "on" : ""} aria-pressed={humming} onClick={() => { setHumming(!humming); setHummed(null); }}>
+          <button type="button" className={`small${humming ? " on" : ""}`} aria-pressed={humming} onClick={() => { setHumming(!humming); setHummed(null); }}>
             <HumSongIcon /> Hum Song
           </button>
         )}
         {mini && isTauri && (
-          <button className="ghost" onClick={() => hideCurrentWindow()}>
+          <button className="small ghost" onClick={() => hideCurrentWindow()}>
             Close
           </button>
         )}
-        <span className="muted small">Save writes it in today's diary and the assistant files it: calendar, tasks and reminders, people, memory, logs, notes and ideas.{showKeyboardHints() ? " Ctrl+Enter saves." : ""}</span>
+        <button className="primary capture-save" onClick={() => save()} disabled={busy || !text.trim()}>
+          Save
+        </button>
       </div>
+      <p className="muted small capture-note">Saved to today's diary, then filed for you.{showKeyboardHints() ? ` ${enterShortcut()} saves.` : ""}</p>
       {humming && (
         <div className="card" style={{ marginTop: 12 }}>
           <HumRecorder fromCapture onDone={(idea) => { setHumming(false); setHummed(idea); }} />

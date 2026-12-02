@@ -32,7 +32,12 @@ struct MemoryView: View {
 
     private var factsByCategory: [(FactCategory, [Entity])] {
         FactCategory.allCases.compactMap { c in
-            let f = engine.facts.filter { $0.str("category") == c.rawValue && matches(c.rawValue, $0.str("key"), $0.str("value")) }.sorted { $0.str("key") < $1.str("key") }
+            // By the title shown, which is searched too: "current weight" finds weight:current.
+            let f = engine.facts.filter { $0.str("category") == c.rawValue }
+                .map { (fact: $0, title: ListRows.factTitle($0.str("key"), person: about($0))) }
+                .filter { matches(c.rawValue, $0.fact.str("key"), $0.title, $0.fact.str("value")) }
+                .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+                .map(\.fact)
             return f.isEmpty ? nil : (c, f)
         }
     }
@@ -66,11 +71,31 @@ extension MemoryView {
         Text("Nothing in memory matches \u{201C}\(query)\u{201D}.").foregroundStyle(.secondary)
     }
 
-    /// One fact's words: its key, a lock when it is private, how sure the hub is, and what it says.
+    /// No facts at all: what fills this, since a blank page said nothing.
+    private var noFacts: some View {
+        EmptyState(text: "No facts yet", symbol: "brain", help: "Tell the assistant about yourself and what it learns shows here.", fill: false)
+    }
+
+    /// No rules: what one is, since "No rules" alone said nothing.
+    private var noRules: some View {
+        EmptyState(text: "No rules", symbol: "list.bullet.rectangle", help: "A rule is something the assistant always follows. Tap + to add one.", fill: false)
+    }
+
+    /// Who a like, dislike or gift idea is about, for its title: the person it is linked to by their first name, else
+    /// the name it was kept with.
+    private func about(_ f: Entity) -> String? {
+        if let id = f.string("person_id"), let p = engine.get(id), !p.isDeleted {
+            return p.str("given_name").isEmpty ? p.str("name") : p.str("given_name")
+        }
+        return f.string("person")
+    }
+
+    /// One fact's words: its title made from its key ("Current weight", not weight:current; the key itself is in Edit),
+    /// a lock when it is private, how sure the hub is, and what it says.
     private func factWords(_ f: Entity) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack {
-                Text(f.str("key")).font(.subheadline.weight(.semibold))
+                Text(ListRows.factTitle(f.str("key"), person: about(f))).font(.subheadline.weight(.semibold))
                 if f.bool("private") == true { Image(systemName: "lock").font(.caption) }
                 Spacer()
                 if let c = f.number("confidence") { Text(String(format: "%.0f%%", c * 100)).font(.caption).foregroundStyle(.secondary) }
@@ -134,6 +159,7 @@ extension MemoryView {
     private var list: some View {
         List {
             if searching && factsByCategory.isEmpty && shownRules.isEmpty { nothingFound }
+            if !searching && engine.facts.isEmpty { noFacts.listRowSeparator(.hidden) }
             ForEach(factsByCategory, id: \.0) { cat, facts in
                 // A search shows every category it finds something in, folded or not.
                 let open = searching || !folded.contains(cat.rawValue)
@@ -149,7 +175,7 @@ extension MemoryView {
             if !searching || !shownRules.isEmpty {
             SwiftUI.Section(header: Text("Rules").font(.headline).pinnedHeader()) {
                 ForEach(shownRules) { r in rule(r, card: false) }
-                if engine.rules.isEmpty { Text("No rules").foregroundStyle(.secondary) }
+                if engine.rules.isEmpty { noRules.listRowSeparator(.hidden) }
             }
             }
         }
@@ -161,6 +187,7 @@ extension MemoryView {
     private var cards: some View {
         WidePage {
             if searching && factsByCategory.isEmpty && shownRules.isEmpty { nothingFound }
+            if !searching && engine.facts.isEmpty { noFacts }
             ForEach(factsByCategory, id: \.0) { cat, facts in
                 let open = searching || !folded.contains(cat.rawValue)
                 WideSection {
@@ -174,7 +201,7 @@ extension MemoryView {
             if !searching || !shownRules.isEmpty {
                 WideSection("Rules") {
                     CardGrid { ForEach(shownRules) { r in rule(r, card: true) } }
-                    if engine.rules.isEmpty { Text("No rules").foregroundStyle(.secondary) }
+                    if engine.rules.isEmpty { noRules }
                 }
             }
         }

@@ -121,6 +121,35 @@ export function fmtDue(due: string, opts: { now?: Date; day?: boolean } = {}): s
   return today ? fmtTime(iso) : `${fmtDate(iso)} ${fmtTime(iso)}`;
 }
 
+/** How a deadline's label is colored on a task row: past due in the danger color, today in the accent, the rest quiet. */
+export type DueTone = "overdue" | "today" | "later";
+
+/**
+ * A deadline as the short label on a task row, as Todoist and Things write one: "Yesterday", "Today", "Tomorrow", a
+ * weekday for the next 6 days ("Friday"), else the date ("Dec 11", with the year when it is not this year's). A date
+ * and time adds its time ("Today 3:00 PM"). The same rules as the Apple app's `TaskDue.chip`. A finished task's
+ * deadline is only a date, so it is never marked overdue or today. Null for a deadline that is not a date.
+ */
+export function dueChip(due: string, opts: { now?: Date; done?: boolean; locale?: string } = {}): { text: string; tone: DueTone } | null {
+  const when = parseDue(due);
+  if (Number.isNaN(when.getTime())) return null;
+  const now = opts.now ?? new Date();
+  const startOf = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  // Rounded: a day across a change of clocks is 23 or 25 hours.
+  const days = Math.round((startOf(when).getTime() - startOf(now).getTime()) / 86_400_000);
+  const loc = opts.locale ?? [];
+  let day: string;
+  if (days === -1) day = "Yesterday";
+  else if (days === 0) day = "Today";
+  else if (days === 1) day = "Tomorrow";
+  else if (days >= 2 && days <= 6) day = when.toLocaleDateString(loc, { weekday: "long" });
+  else day = when.toLocaleDateString(loc, when.getFullYear() === now.getFullYear() ? { month: "short", day: "numeric" } : { month: "short", day: "numeric", year: "numeric" });
+  const text = isDateOnly(due) ? day : `${day} ${when.toLocaleTimeString(loc, { hour: "numeric", minute: "2-digit" })}`;
+  if (opts.done) return { text, tone: "later" };
+  if (isOverdue(due, now)) return { text, tone: "overdue" };
+  return { text, tone: days === 0 ? "today" : "later" };
+}
+
 /** The date and time box's value for a deadline: a date alone opens on its own local day (at 00:00), not the UTC one. */
 export function dueInputValue(due?: string): string {
   if (!due) return "";

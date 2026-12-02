@@ -131,16 +131,70 @@ struct CheckinBanner: View {
     }
 }
 
+/// A screen or section with nothing in it yet. With a symbol it is drawn as Things and Todoist draw theirs: a quiet
+/// symbol, a one-line title, an optional line of help and an optional button, centered. Without one it is the plain
+/// gray line screens had before, so those not moved to the new look are unchanged.
 struct EmptyState: View {
     var text: String
+    var symbol: String? = nil
+    var help: String? = nil
+    var actionTitle: String? = nil
+    var action: (() -> Void)? = nil
+    /// Fills the space it is given (a screen's overlay); false inside a list's section, where it is one row.
+    var fill = true
+    /// The symbol grows with the text size, as the words around it do.
+    @ScaledMetric(relativeTo: .largeTitle) private var symbolSize: CGFloat = 40
+
     var body: some View {
-        VStack {
-            Spacer()
-            Text(text).font(.title2).foregroundStyle(.secondary).multilineTextAlignment(.center)
-            Spacer()
+        if let symbol {
+            VStack(spacing: 8) {
+                // The words are read as one: the title, then the help.
+                VStack(spacing: 8) {
+                    Image(systemName: symbol)
+                        .font(.system(size: symbolSize, weight: .light))
+                        .foregroundStyle(.secondary)
+                        .padding(.bottom, 4)
+                        .accessibilityHidden(true)
+                    Text(text).font(.headline)
+                    if let help { Text(help).font(.subheadline).foregroundStyle(.secondary) }
+                }
+                .accessibilityElement(children: .combine)
+                if let actionTitle, let action {
+                    Button(actionTitle, action: action)
+                        .buttonStyle(.themedProminent)
+                        .padding(.top, 6)
+                }
+            }
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: 360)
+            .padding(.horizontal, 24)
+            .padding(.vertical, fill ? 0 : 20)
+            .frame(maxWidth: .infinity, maxHeight: fill ? .infinity : nil)
+        } else {
+            VStack {
+                Spacer()
+                Text(text).font(.title2).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                Spacer()
+            }
+            .frame(maxWidth: .infinity)
+            .padding()
         }
-        .frame(maxWidth: .infinity)
-        .padding()
+    }
+}
+
+/// A small count on a symbol, as a badge on an app icon: white on a fixed red that carries it at 5.4:1 under any
+/// theme, light or dark. Fixed colors, since a toolbar's glass grays out the words' own color.
+struct CountBadge: View {
+    var count: Int
+    var body: some View {
+        Text(verbatim: "\(count)")
+            .font(.caption2.weight(.bold).monospacedDigit())
+            .foregroundStyle(Color.white)
+            .padding(.horizontal, 4)
+            .frame(minWidth: 16, minHeight: 16)
+            .background(Color(red: 0xc0 / 255, green: 0x3a / 255, blue: 0x3a / 255), in: Capsule())
+            .fixedSize()
+            .accessibilityHidden(true)
     }
 }
 

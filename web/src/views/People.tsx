@@ -1,8 +1,19 @@
 import { useState } from "react";
-import { factsAbout, personFactGroups, personFactKey, type Entity, type PersonFactGroup } from "@everythingapp/shared";
+import { AVATAR_COLORS, avatarColorIndex, factsAbout, personFactGroups, personFactKey, personInitials, personSubtitle, type Entity, type PersonFactGroup } from "@everythingapp/shared";
 import { useEntities, useEntity } from "../sync/hooks";
 import { createEntity, softDelete, updateEntity } from "../sync/edits";
 import { DraftTextarea } from "../components/DraftField";
+import { EmptyState } from "../components/EmptyState";
+
+/** A person's initials in a circle of a color picked from their name, the same on every device: white on each fill
+ * reads at 4.5:1 or more (lib/contrast.test.ts). */
+function PersonAvatar({ name }: { name: string }) {
+  return (
+    <span className="avatar" aria-hidden="true" style={{ background: AVATAR_COLORS[avatarColorIndex(name)] }}>
+      {personInitials(name)}
+    </span>
+  );
+}
 import { localDate, parseLocalDate } from "../lib/planner";
 import { Related } from "./Item";
 
@@ -176,15 +187,14 @@ function AddFirstPerson() {
     } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
   };
   return (
-    <div className="empty col">
-      <div>No people yet. Add someone by name, or tell the assistant about them, like &quot;Jamie is my sister, her birthday is May 3&quot;.</div>
+    <EmptyState icon="people" title="No people yet" help={<>Add someone by name, or tell the assistant about them, like &quot;Jamie is my sister, her birthday is May 3&quot;.</>}>
       <form className="row" onSubmit={(e) => { e.preventDefault(); void add(); }}>
         <input className="grow" value={name} onChange={(e) => setName(e.target.value)} placeholder="Name" aria-label="New person's name" />
         <button type="submit" className="primary" disabled={!name.trim()}>Add</button>
       </form>
       {err && <div className="error small">{err}</div>}
       <div className="muted small">With Contacts switched on in Settings, Accounts on an iPhone, iPad or Mac, your contacts come in too.</div>
-    </div>
+    </EmptyState>
   );
 }
 
@@ -192,6 +202,7 @@ function AddFirstPerson() {
 export function People({ id }: { id?: string }) {
   const people = useEntities("person").sort((a, b) => String(a.fields.name).localeCompare(String(b.fields.name)));
   const [q, setQ] = useState("");
+  const now = new Date();
   if (id) return <Person id={id} />;
   const shown = people.filter((p) => !q || [p.fields.name, p.fields.nickname, p.fields.organization, p.fields.relationship].some((v) => norm(v).includes(norm(q))));
   return (
@@ -200,15 +211,23 @@ export function People({ id }: { id?: string }) {
       <input type="search" placeholder="Search people" value={q} onChange={(e) => setQ(e.target.value)} style={{ width: "100%", marginBottom: 12 }} />
       {/* The switch moved to Settings, Accounts, From this iPhone (iPad, Mac), Contacts with Accounts, part 2. */}
       {!people.length && <AddFirstPerson />}
+      {people.length > 0 && !shown.length && <EmptyState icon="search" title="No matches" />}
+      {/* As Contacts and Clay list people: each name in its circle, with one line under it, how you know them, else a
+          birthday or anniversary coming within 30 days (packages/shared personSubtitle). */}
       <div className="list">
-        {shown.map((p) => (
-          <a key={p.id} className="item" href={`#/people/${p.id}`}>
-            <div className="body">
-              <div className="t">{String(p.fields.name)}</div>
-              <div className="meta">{[p.fields.nickname, p.fields.relationship, p.fields.organization].filter(Boolean).map(String).join("  ·  ")}</div>
-            </div>
-          </a>
-        ))}
+        {shown.map((p) => {
+          const name = String(p.fields.name ?? "");
+          const sub = personSubtitle(p, now);
+          return (
+            <a key={p.id} className="item person-row" href={`#/people/${p.id}`}>
+              <PersonAvatar name={name} />
+              <div className="body">
+                <div className="t">{name}</div>
+                {sub && <div className="meta">{sub}</div>}
+              </div>
+            </a>
+          );
+        })}
       </div>
     </div>
   );

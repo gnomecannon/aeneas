@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { MAIL_HOVER, MAIL_WORDS, themeVars } from "../feel/appTheme";
 import { APP_THEMES } from "../feel/prefs";
 import { OWN_COLORS } from "./mail";
+import { AVATAR_COLORS } from "@everythingapp/shared";
 
 /** WCAG relative luminance from a #rrggbb string. */
 function luminance(hex: string): number {
@@ -93,6 +94,12 @@ describe("design token contrast", () => {
     const pointedAt = over(MAIL_HOVER[name].veil, MAIL_HOVER[name].part, t["mail-item"]);
     it(`${name}: Mail's colors carry white (the bar's words, a bundle's icon, a sender's initials)`, () => {
       for (const id of MAIL) expect(contrast("#ffffff", t[`b-${id}`]), `white on ${id}`).toBeGreaterThanOrEqual(4.5);
+    });
+    it(`${name}: People's circles carry white initials, and stand out from the page and a row`, () => {
+      AVATAR_COLORS.forEach((c, i) => {
+        expect(contrast("#ffffff", c), `white on circle ${i}`).toBeGreaterThanOrEqual(4.5);
+        for (const bg of [t.bg, t.surface]) expect(contrast(c, bg), `circle ${i} on ${bg}`).toBeGreaterThanOrEqual(2.8);
+      });
     });
     it(`${name}: the owner's own bundle colors carry white, and are the ones styles.css draws`, () => {
       const css = readFileSync(new URL("../styles.css", import.meta.url), "utf8");

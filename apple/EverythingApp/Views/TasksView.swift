@@ -79,6 +79,7 @@ extension Entity {
 /// The Undo bar at the bottom of Tasks.
 struct TaskUndoBar: View {
     @ObservedObject var undo: TaskUndo
+    @Environment(\.colorScheme) private var scheme
     var body: some View {
         if let u = undo.offer {
             HStack(spacing: 14) {
@@ -89,7 +90,11 @@ struct TaskUndoBar: View {
                     .buttonStyle(.plain)
             }
             .padding(.horizontal, 18).padding(.vertical, 12)
-            .background(Capsule().fill(Color.black.opacity(0.85)))
+            // Solid and lifted off the list: a black capsule at 85 percent vanished into a dark screen, and the rows'
+            // words showed through it.
+            .background(Capsule().fill(scheme == .dark ? Color(white: 0.22) : Color.black.opacity(0.9)))
+            .overlay(Capsule().strokeBorder(Color.white.opacity(scheme == .dark ? 0.12 : 0)))
+            .shadow(color: .black.opacity(0.35), radius: 12, y: 4)
             .padding(.bottom, 16)
             .padding(.horizontal)
             .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -104,6 +109,20 @@ extension SyncEngine {
         var names = Set(RemindersSync.shared.lists.filter { $0.isWork == (space == .work) }.map(\.title))
         for t in tasks where t.space == space { if let l = t.reminderList { names.insert(l) } }
         return names.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+    }
+
+    /// A new task, the one way Tasks makes one: the editor's Save (the + in the bar) and the New task row at the end
+    /// of Next. Named for a Reminders list, the iPhone adds it to that list; `extra` is what the editor sets besides
+    /// (a project, a reminder). Made as done, it is finished as the checkmark finishes one, with its done_at.
+    @MainActor @discardableResult
+    func addTask(title: String, notes: String = "", status: TaskStatus, due: String? = nil, space: Space, list: String?,
+                 extra: [String: JSONValue] = [:]) async -> Entity? {
+        var more = extra
+        if let l = list { more["apple"] = .object(["id": "", "list": "", "list_title": .string(l)]) }
+        guard let made = await createTask(title: title, notes: notes, status: status == .done ? .inbox : status, due: due, space: space) else { return nil }
+        if !more.isEmpty { _ = await update(made.id, fields: more) }
+        if status == .done { await markDone(made.id) }
+        return made
     }
 }
 
@@ -241,7 +260,10 @@ struct TasksView: View {
         .refreshable { await engine.sync() }
         .overlay {
             if !engine.tasks.contains(where: inScope) {
-                EmptyState(text: group?.lists.isEmpty == true ? TaskGroupText.empty : listFilter.isEmpty ? "No tasks yet" : "Nothing in this list")
+                // "No tasks yet" alone said nothing of how to add one.
+                let none = group?.lists.isEmpty != true && listFilter.isEmpty
+                EmptyState(text: group?.lists.isEmpty == true ? TaskGroupText.empty : listFilter.isEmpty ? "No tasks yet" : "Nothing in this list",
+                           symbol: "checkmark.circle", help: none ? "Add one in New task, or capture it and the assistant files it here." : nil)
             }
         }
         .overlay(alignment: .bottom) { TaskUndoBar(undo: undo) }
@@ -275,8 +297,9 @@ struct TasksView: View {
     /// statuses hold nothing is left out and the others share its width. Each column scrolls by itself.
     private var board: some View {
         GeometryReader { geo in
+            // The column with Next stays for its New task row.
             let columns = Self.boardColumns(Int(geo.size.width / Self.columnWidth))
-                .filter { column in column.contains { status in engine.tasks(status: status).contains(where: inScope) } }
+                .filter { column in column.contains(.next) || column.contains { status in engine.tasks(status: status).contains(where: inScope) } }
             HStack(alignment: .top, spacing: 0) {
                 ForEach(columns, id: \.self) { column in
                     if column != columns.first { Divider() }
@@ -299,7 +322,8 @@ struct TasksView: View {
     /// One status. Done is a drawer: one row while closed (it takes drops too), newest first when open.
     @ViewBuilder private func section(_ status: TaskStatus) -> some View {
         let all = engine.tasks(status: status).filter(inScope)
-        if !all.isEmpty {
+        // Next shows while empty too, for its New task row.
+        if !all.isEmpty || status == .next {
             SwiftUI.Section(header: header(status)) {
                 if status == .done && !showDone {
                     ForEach(["drawer"], id: \.self) { _ in
@@ -317,6 +341,12 @@ struct TasksView: View {
                     .onMove { from, to in reorder(items, status: status, from: from, to: to) }
                     .onInsert(of: [.plainText]) { index, providers in dropInto(items, status: status, providers: providers, index: index) }
                     .moveDisabled(status != .next)
+                    if status == .next {
+                        NewTaskRow { title in
+                            let to = newTarget
+                            Task { _ = await engine.addTask(title: title, status: .next, space: to.space, list: to.list) }
+                        }
+                    }
                 }
             }
         }
@@ -376,24 +406,17 @@ struct TasksView: View {
                             scopePicker.pickerStyle(.segmented).fixedSize()
                             scopePicker.pickerStyle(.menu)
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .layoutPriority(1)
+                        // What goes where, behind a small button beside the switch: as a paragraph under it, three
+                        // gray lines stood over every list, read once and then only in the way.
+                        if let about = scopeNote { ScopeInfoButton(text: about) }
+                        Spacer(minLength: 0)
                     } else {
                         Spacer(minLength: 0)
                     }
                     if canGroup { groupMenu }
                 }
                 .padding(.horizontal)
-                if group != nil {
-                    Text(TaskGroupText.note)
-                        .font(.caption).foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal)
-                } else if hasWork {
-                    Text(verbatim: "Work holds tasks you add under Work, tasks from work Reminders accounts and captures that start with \"work:\". The rest are Personal. To move one, open it.")
-                        .font(.caption).foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal)
-                }
             }
             let titles = chipTitles
             let loose = openCount { $0.reminderList == nil }
@@ -416,6 +439,12 @@ struct TasksView: View {
         // Only behind the bar itself: by default a style background reaches up through the top safe area, and there it
         // covered the large title, so the iPhone showed a blank band where "Tasks" belongs.
         .background(.bar, ignoresSafeAreaEdges: [])
+    }
+
+    /// What the info button beside the switch says: what a group is, or what goes in Work.
+    private var scopeNote: String? {
+        if group != nil { return TaskGroupText.note }
+        return hasWork ? TaskScopeText.work : nil
     }
 
     private var scopePicker: some View {
@@ -558,6 +587,75 @@ struct TaskGroupEditor: View {
     }
 }
 
+enum TaskScopeText {
+    /// The web's Tasks says the same (views/Tasks.tsx).
+    static let work = "Work holds tasks you add under Work, tasks from work Reminders accounts and captures that start with \"work:\". The rest are Personal. To move one, open it."
+    static let newTask = "New task"
+}
+
+/// An ⓘ beside the Personal and Work switch that shows what goes where in a small popover (a popover on the iPhone
+/// too, not a sheet over the whole list).
+struct ScopeInfoButton: View {
+    var text: String
+    @State private var shown = false
+
+    var body: some View {
+        Button { shown = true } label: {
+            Image(systemName: "info.circle")
+                .font(.body)
+                .foregroundStyle(.secondary)
+                .frame(minWidth: 32, minHeight: 32)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("About Personal and Work")
+        .popover(isPresented: $shown, arrowEdge: .top) {
+            Text(text)
+                .font(.callout)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(idealWidth: 300, maxWidth: 320, alignment: .leading)
+                .padding()
+                .presentationCompactAdaptation(.popover)
+        }
+    }
+}
+
+/// The last row of Next, as in Reminders and Things: type a task and press Return to add it to the end of Next, and
+/// the field stays for the next one. Escape, or leaving it empty, puts it away.
+struct NewTaskRow: View {
+    var add: (String) -> Void
+    @State private var text = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 12) {
+            // Where the circle of a task is, so the words line up with the titles above.
+            Image(systemName: "plus.circle").font(.title2).foregroundStyle(.tint)
+                .accessibilityHidden(true)
+                .onTapGesture { focused = true }
+            TextField(TaskScopeText.newTask, text: $text)
+                .font(.title3)
+                .textFieldStyle(.plain)
+                .focused($focused)
+                .submitLabel(.done)
+                .onSubmit(submit)
+                .onKeyPress(.escape) { text = ""; focused = false; return .handled }
+                .accessibilityLabel(TaskScopeText.newTask)
+        }
+        .padding(.vertical, 2)
+        .moveDisabled(true)
+    }
+
+    private func submit() {
+        let title = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { text = ""; focused = false; return }
+        add(title)
+        text = ""
+        // Return takes the focus away first; given back on the next turn, the keyboard stays up for the next task.
+        DispatchQueue.main.async { focused = true }
+    }
+}
+
 /// One list in the Tasks bar: its name and open count.
 struct ListChip: View {
     var title: String
@@ -590,20 +688,42 @@ struct TaskRow: View {
     var onPark: () -> Void
     /// Off while the screen shows one list, which would only repeat its name on every row.
     var showsList = true
+    /// Checked and waiting to leave: the row stays a moment, checked, before Done moves it, as in Things. It went the
+    /// instant the circle was tapped, so it was hard to see which task had gone. Tapped again meanwhile, it stays.
+    @State private var finishing: Task<Void, Never>?
 
     var body: some View {
         let f = task.decoded(TaskFields.self)
+        let checked = f?.status == .done || finishing != nil
         HStack(spacing: 12) {
             // The circle finishes a task; on a finished one it is Not done. Both offer Undo.
             Button {
-                Task { if f?.status == .done { await undo.reopen(task, engine: engine) } else { await undo.done(task, engine: engine) } }
+                if f?.status == .done {
+                    Task { await undo.reopen(task, engine: engine) }
+                } else if let pending = finishing {
+                    pending.cancel()
+                    finishing = nil
+                } else {
+                    let t = task, u = undo, e = engine
+                    finishing = Task {
+                        try? await Task.sleep(for: .seconds(1))
+                        guard !Task.isCancelled else { return }
+                        await u.done(t, engine: e)
+                        finishing = nil
+                    }
+                }
             } label: {
-                Image(systemName: f?.status == .done ? "checkmark.circle.fill" : "circle").font(.title2)
+                Image(systemName: checked ? "checkmark.circle.fill" : "circle").font(.title2)
+                    .contentTransition(.symbolEffect(.replace))
             }
             .buttonStyle(.borderless)
-            .accessibilityLabel(f?.status == .done ? "Not done" : "Done")
+            .accessibilityLabel(checked ? "Not done" : "Done")
+            // A light tap as it is checked, on the iPhone.
+            .sensoryFeedback(.impact(weight: .light), trigger: finishing != nil) { _, now in now }
             VStack(alignment: .leading, spacing: 3) {
                 Text(StyleGuard.dashes(task.str("title"))).font(.title3)
+                    .strikethrough(finishing != nil)
+                    .foregroundStyle(finishing != nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
                 // When: the reminder, repeat, deadline and block. Then what it belongs to.
                 HStack(spacing: 8) {
                     if let at = task.alertDate {
@@ -611,10 +731,12 @@ struct TaskRow: View {
                             .foregroundStyle(at <= Date() ? AnyShapeStyle(.warnText) : AnyShapeStyle(.secondary))
                     }
                     if let r = f?.repeat, !r.isEmpty { Image(systemName: "repeat").accessibilityLabel(r) }
-                    if let d = f?.due, !d.isEmpty, let dd = ISO.date(d) {
-                        Text("Due \(dd.formatted(.dateTime.month(.abbreviated).day()))")
-                            // A date alone is overdue once its day is over, not from its own midnight.
-                            .foregroundStyle(TaskDue.isOverdue(d) && f?.status != .done ? AnyShapeStyle(.dangerText) : AnyShapeStyle(.secondary))
+                    // A short label, as Todoist writes one: "Yesterday" and older in the danger color, "Today" in the
+                    // accent, then "Tomorrow", a weekday, a date. A date alone is overdue once its day is over.
+                    if let d = f?.due, !d.isEmpty, let chip = TaskDue.chip(d, done: f?.status == .done) {
+                        Label(chip.text, systemImage: "calendar")
+                            .foregroundStyle(chip.tone == .overdue ? AnyShapeStyle(.dangerText) : chip.tone == .today ? AnyShapeStyle(.accentText) : AnyShapeStyle(.secondary))
+                            .accessibilityLabel("Due \(chip.text)")
                     }
                     if let b = f?.block { Text("Block \(dateLabel(b.start))") }
                     if let r = f?.parked_reason, !r.isEmpty { Text(r) }
@@ -874,16 +996,16 @@ struct TaskEditView: View {
             link["list_title"] = .string(l)
             fields["apple"] = .object(link)
         }
-        let extra = fields.filter { ["project_id", "remind_at", "repeat", "friction", "snoozed_until", "apple"].contains($0.key) && $0.value != .null }
+        // The list goes by name through addTask, as the New task row's does.
+        let extra = fields.filter { ["project_id", "remind_at", "repeat", "friction", "snoozed_until"].contains($0.key) && $0.value != .null }
         // A new task with a reminder waits in Scheduled instead of Inbox.
         let newStatus: TaskStatus = task == nil && hasReminder && status == .inbox ? .scheduled : status
+        let list = listTitle
         Task {
             if let t = task {
                 _ = await engine.update(t.id, fields: fields)
-            } else if let made = await engine.createTask(title: title, notes: notes, status: newStatus == .done ? .inbox : newStatus, due: hasDue ? ISO.string(due) : nil, space: space) {
-                if !extra.isEmpty { _ = await engine.update(made.id, fields: extra) }
-                // Made as done: finished the same way as the checkmark, with its done_at.
-                if newStatus == .done { await engine.markDone(made.id) }
+            } else {
+                await engine.addTask(title: title, notes: notes, status: newStatus, due: hasDue ? ISO.string(due) : nil, space: space, list: list, extra: extra)
             }
         }
         dismiss()

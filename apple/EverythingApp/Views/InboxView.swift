@@ -20,7 +20,7 @@ struct InboxView: View {
         let done = filed
         Group {
             if items.isEmpty && done.isEmpty {
-                EmptyState(text: "Nothing to sort")
+                EmptyState(text: "Nothing to sort", symbol: "tray", help: "What you capture and the assistant cannot file waits here.")
             } else {
                 // The rows are swiped to discard a capture, so the cards are for the Mac only (WideReader).
                 WideReader(macOnly: true) { wide in

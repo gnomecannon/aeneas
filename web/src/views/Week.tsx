@@ -753,7 +753,7 @@ export function Week() {
                       ))}
                     </div>
                   )}
-                  <Timeline items={phoneItems} onSchedule={(s, h) => setPicker({ start: s, hours: h })} onUnschedule={(id) => void unschedule(id)} scheduleLabel="Schedule" />
+                  <Timeline items={phoneItems} onSchedule={(s, h) => setPicker({ start: s, hours: h })} onUnschedule={(id) => void unschedule(id)} />
                 </>
               )}
             </>

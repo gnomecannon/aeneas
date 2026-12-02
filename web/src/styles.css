@@ -310,6 +310,27 @@ button.back.link { background: none; border: 0; color: var(--link); cursor: poin
   border-radius: var(--radius); background: var(--surface); margin-bottom: 12px;
 }
 .empty { color: var(--muted); padding: 24px 0; }
+/* A screen with nothing in it yet (components/EmptyState.tsx): a quiet drawing, a title, a line of help, centered in a
+   column that reads, as Things and Todoist show theirs. The title is the page's text color and the help the muted one,
+   so both keep their contrast under every theme. */
+.empty-state { display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; max-width: 380px; margin: 0 auto; padding: 40px 16px; }
+.empty-state .empty-icon { color: var(--muted); margin-bottom: 6px; }
+.empty-state .empty-title { font-size: 17px; font-weight: 600; color: var(--text); }
+.empty-state .empty-help { font-size: 14px; color: var(--muted); }
+.empty-state > button, .empty-state > form { margin-top: 8px; }
+.empty-state > form { width: 100%; flex-wrap: nowrap; }
+/* People: a person's initials in a circle (People.tsx PersonAvatar); its color comes from their name, and white reads
+   on each of the colors at 4.5:1. */
+.avatar { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 2.4em; height: 2.4em; border-radius: 50%; color: #ffffff; font-size: 15px; font-weight: 600; line-height: 1; letter-spacing: 0.02em; }
+.item.person-row { align-items: center; gap: 12px; color: inherit; }
+.item.person-row .meta { font-size: 13px; }
+/* Notes: the Tag button is a tag with how many changed notes wait for tags, so it is not read as "four tags". */
+.tag-btn { display: inline-flex; align-items: center; gap: 4px; }
+.tag-btn svg { flex: none; }
+/* Notes: the notes edited last, above the folders. */
+.notes-recent { margin-bottom: 10px; }
+.notes-recent h3, .notes-folders-h { margin: 6px 0; }
+.notes-recent .item { display: block; color: inherit; }
 .error { color: var(--danger-text); font-size: 13px; }
 .ok { color: var(--ok-text); font-size: 13px; }
 
@@ -320,7 +341,11 @@ button.back.link { background: none; border: 0; color: var(--link); cursor: poin
 .main .card.big { max-width: 760px; }
 .form-page { max-width: 920px; }
 .fact-rows { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 760px), 1fr)); gap: 6px 28px; }
-.fact-rows .kv { max-width: 920px; }
+.fact-rows .kv { max-width: 920px; grid-template-columns: minmax(120px, 220px) 1fr auto; }
+/* A fact's title in words, with the key it is kept under small and muted below it, still there to edit. */
+.fact-name { min-width: 0; }
+.fact-title { font-weight: 600; font-size: 14px; overflow-wrap: anywhere; }
+.fact-rows .kv input.fact-key { font-size: 11px; color: var(--muted); }
 /* On a phone the key, the value and the buttons do not fit on one line: the value was cut to two letters. The key and
    the buttons share the first line, and the value has the whole second. */
 @media (max-width: 480px) {
@@ -373,6 +398,22 @@ details[open] > summary::before { content: "- "; }
 .item .body { flex: 1; min-width: 0; }
 .item .body .t { overflow-wrap: anywhere; }
 .item .meta { font-size: 12px; color: var(--muted); display: flex; gap: 10px; flex-wrap: wrap; }
+/* Tasks: the circle that finishes a task, as in Things and Todoist. A checked task stays a moment, crossed out, before
+   it moves to Done. */
+.task-check {
+  flex: none; width: 22px; height: 22px; min-height: 0; padding: 0; margin-top: 3px; border-radius: 50%;
+  border: 1.5px solid var(--muted); background: transparent; color: var(--accent-text);
+  display: inline-flex; align-items: center; justify-content: center; font-size: 13px; line-height: 1;
+}
+.task-check:hover { border-color: var(--accent); }
+.task-check.on { background: var(--accent); border-color: var(--accent); }
+.task-check.add { border-style: dashed; color: var(--link); font-size: 16px; }
+.item.finishing .body .t { text-decoration: line-through; color: var(--muted); }
+.item.new-task { align-items: center; background: transparent; border-style: dashed; }
+.item.new-task input[type="datetime-local"] { width: auto; }
+/* A deadline's short label: past due in the danger color, today in the accent as words (both at 4.5:1). */
+.due-chip.overdue { color: var(--danger-text); }
+.due-chip.today { color: var(--link); font-weight: 600; }
 .inline-edit { background: transparent; border-color: transparent; padding: 2px 4px; min-height: 0; }
 .inline-edit:hover, .inline-edit:focus { border-color: var(--border); background: var(--surface); }
 
@@ -421,6 +462,21 @@ details[open] > summary::before { content: "- "; }
   .assistant > .side { position: static; max-height: none; }
 }
 .chat { display: flex; flex-direction: column; gap: 10px; min-height: 40vh; }
+/* A new chat's starters sit at the foot of the empty chat, right above the box, two across (four on a wide one). */
+.starters { display: flex; flex-direction: column; gap: 8px; margin-top: auto; }
+.starters p { margin: 0; }
+.starter-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+@media (min-width: 900px) { .starter-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+button.starter { text-align: left; min-height: 48px; padding: 10px 12px; font-size: 14px; background: var(--surface); }
+button.starter:hover { background: var(--surface-2); }
+/* The chat picker of a narrower window: New chat first, then every chat, scrolling when there are many. */
+.chat-picker .dropdown-pop { min-width: 240px; max-width: min(360px, calc(100vw - 32px)); max-height: min(60vh, 440px); overflow-y: auto; gap: 2px; }
+.chat-picker .dropdown-pop > button.primary { align-self: flex-start; margin-bottom: 6px; }
+.chat-picker .dropdown-pop a { display: block; padding: 6px 8px; border-radius: var(--radius); color: var(--text); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chat-picker .dropdown-pop a:hover { background: var(--surface-2); text-decoration: none; }
+.chat-picker .dropdown-pop a.on { background: var(--surface-2); font-weight: 600; }
+.chat-picker .dropdown-pop h3 { margin: 8px 8px 2px; font-size: 12px; }
+.chat-picker .dropdown-pop hr { width: 100%; margin: 6px 0; border: 0; border-top: 1px solid var(--border); }
 /* The message box and its buttons stay on one row at every width; notes under them take the full width. */
 .chat-compose-row { flex-wrap: nowrap; }
 .msg { padding: 10px 12px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--surface); max-width: 100%; }
@@ -509,7 +565,9 @@ table.proof .narrow { display: none; }
 .tl-item.event { border-left: 3px solid var(--cal, var(--accent)); }
 .tl-item.reminder { padding: 4px 10px; font-size: 13px; background: transparent; border-color: transparent; }
 .tl-item.reminder .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--warn); margin-right: 2px; }
-.tl-item.free { border-style: dashed; background: transparent; }
+/* Free time is quiet: a thin dashed line where an event has its color bar, no box. */
+.tl-item.free { border-width: 0 0 0 2px; border-style: dashed; border-color: var(--border); border-radius: 0; background: transparent; padding-top: 4px; padding-bottom: 4px; }
+.tl-item.free .schedule { color: var(--link); }
 /* Something already over is quieter, as on the Apple app's day. */
 .tl-item.past .t, .tl-item.past a { color: var(--text-2); }
 .tl-item.past.reminder .dot { background: var(--muted); }
@@ -587,7 +645,7 @@ table.proof .narrow { display: none; }
 .today .tl-item.block.doing { border-left-color: var(--ok); }
 .today .tl-item.commitment { background: transparent; }
 .today .tl-item.reminder { padding: 7px 0 7px 8px; font-size: inherit; }
-.today .tl-item.free { border-style: solid; color: var(--muted); }
+.today .tl-item.free { border-style: dashed; border-color: var(--border); color: var(--muted); }
 /* The accent is for what can be pressed to act: a reminder's name in the day's list reads as words, and opens it. */
 .today .tl-item a { color: inherit; }
 .today .tl-now { padding: 2px 0 2px 11px; grid-template-columns: 62px minmax(0, 1fr); }
@@ -1165,6 +1223,12 @@ table.amort th:first-child, table.amort td:first-child { text-align: left; }
 /* Capture: the box, and beside it (under it on a phone) what was captured today so far. */
 .capture-cols { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
 .capture-cols > * { min-width: 0; }
+/* The box grows with what is typed (where the browser can size a field to its content), up to most of the window, so a
+   long thought stays in sight; Save sits at the right end of the row under it, the small voice buttons at the left. */
+textarea.capture-box { field-sizing: content; min-height: 9.5em; max-height: 60vh; font-size: 17px; }
+.capture-actions { align-items: center; }
+.capture-actions .capture-save { margin-left: auto; min-width: 96px; }
+.capture-note { margin: 6px 0 0; }
 .capture-today { margin: 0; }
 .capture-today h2 { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin: 0 0 8px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-2); }
 .capture-today h2 a { text-transform: none; letter-spacing: 0; font-weight: 400; }
@@ -2124,6 +2188,9 @@ table.compare tbody th { color: var(--muted); font-weight: 600; width: 22%; }
   .theme-actions button, .palette-actions button, .swatch-tools button { min-height: 44px; }
   .gear { width: 44px; height: 44px; }
   .info-btn { min-width: 44px; min-height: 44px; }
+  /* The task circle stays round: its 44 px to tap reach past it. */
+  .task-check { min-height: 0; position: relative; }
+  .task-check::after { content: ""; position: absolute; inset: -11px; }
   .tabs a { min-height: 44px; }
   .topbar .back { display: inline-flex; align-items: center; min-height: 44px; }
   .music .to-projects, details.music-project > summary { min-height: 44px; }
