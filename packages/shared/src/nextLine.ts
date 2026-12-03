@@ -54,7 +54,7 @@ const orderOf = (t: LineTask) => (typeof t.fields.order === "number" ? t.fields.
 
 /**
  * The task you started: one with status `doing`, the most recently started first. Null when there is none. Never a
- * task you have not started, however high it is in Next.
+ * task you have not started, however high it is in To do.
  */
 export function startedTask<T extends LineTask>(tasks: readonly T[]): T | null {
   let best: T | null = null;

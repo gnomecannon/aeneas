@@ -223,7 +223,7 @@ struct StartedCard: View {
                 .buttonStyle(.themedProminent)
             Button { Task { await engine.skip(task.id) } } label: { label("Skip", "forward") }
                 .buttonStyle(.bordered)
-                .help("Back to the end of Next")
+                .help("Back to the end of To do")
             if starts {
                 Button { Task { await engine.startBlock(task.id, hours: 3) } } label: { label("Start 3 h", "timer") }
                     .buttonStyle(.bordered)
@@ -442,7 +442,7 @@ func daysLeftColor(_ due: Date?) -> AnyShapeStyle {
     return AnyShapeStyle(.secondary)
 }
 
-/// Pick a `next` task for a free slot. One tap schedules a 3 h block from the slot's start.
+/// Pick a To do (`next`) task for a free slot. One tap schedules a 3 h block from the slot's start.
 struct SchedulePicker: View {
     @EnvironmentObject var engine: SyncEngine
     @Environment(\.dismiss) private var dismiss
@@ -456,8 +456,9 @@ struct SchedulePicker: View {
     @State private var busy = false
 
     private var candidates: [Entity] {
-        var out = next.filter { $0.str("status") == "next" || $0.str("status") == "inbox" }
-        if out.isEmpty { out = engine.tasks(status: .next) + engine.tasks(status: .inbox) }
+        // To do, a task left in the old Inbox among them (one list since 2026-12-03).
+        var out = next.filter { $0.taskStatus == "next" }
+        if out.isEmpty { out = engine.tasks(status: .next) }
         return out
     }
 
@@ -468,8 +469,8 @@ struct SchedulePicker: View {
                     Text("\(hours.formatted()) h from \(ISO.date(slot.start)?.formatted(date: .abbreviated, time: .shortened) ?? "")").foregroundStyle(.secondary)
                     if let e = error { Text(e).font(.caption).foregroundStyle(.dangerText) }
                 }
-                SwiftUI.Section("Next tasks") {
-                    if candidates.isEmpty { Text("No tasks in Next").foregroundStyle(.secondary) }
+                SwiftUI.Section("To do") {
+                    if candidates.isEmpty { Text("Nothing in To do").foregroundStyle(.secondary) }
                     ForEach(candidates) { t in
                         Button { schedule(t.id, force: false) } label: {
                             HStack {

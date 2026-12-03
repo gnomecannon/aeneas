@@ -9,8 +9,8 @@
  * above Needs you (lib/tech.ts `techLight`), never a row of Needs you. That is the default order: Theme, Today changes
  * it and hides parts (`today` in the feel setting), and `todayColumns` fills the columns in the order chosen.
  */
-import type { Entity, LineWords, NextLine, TodayCard } from "@everythingapp/shared";
-import { durationWords, freeTime, lineWords, nextLine } from "@everythingapp/shared";
+import type { Entity, LineWords, NextLine, TodayCard, TodoScope } from "@everythingapp/shared";
+import { durationWords, freeTime, isTodoScope, lineWords, nextLine } from "@everythingapp/shared";
 import type { TimelineItem } from "./planner";
 import type { DueReminder } from "./reminders";
 import type { ConnectionProblem } from "./connectionProblems";
@@ -128,16 +128,59 @@ export function daysUntil(due: string, now: Date): number {
 // ---------- to do ----------
 
 /**
- * Open tasks in the order to offer them: the one being done, then Next in its order, then the rest (the Inbox, which
- * is where tasks from Reminders and captures arrive) in theirs. Tasks that are only a reminder for later (scheduled)
- * and parked ones are not offered: the first shows at its time, the second was set aside on purpose.
+ * Open tasks in the order to offer them: the one being done, then To do in its order. Tasks that are only a reminder
+ * for later (scheduled) and parked ones are not offered: the first shows at its time, the second was set aside on
+ * purpose. Until 2026-12-03 the Inbox came after Next; it is part of To do now, so a task the hub has not yet moved
+ * out of it takes its place by order among the others.
  */
 export function openTasks(tasks: Entity[]): Entity[] {
-  const rank: Record<string, number> = { doing: 0, next: 1, inbox: 2 };
+  const rank: Record<string, number> = { doing: 0, next: 1, inbox: 1 };
   const order = (e: Entity) => (typeof e.fields.order === "number" ? e.fields.order : Number.MAX_SAFE_INTEGER);
   return tasks
     .filter((t) => !t.deleted_at && String(t.fields.status) in rank)
     .sort((a, b) => rank[String(a.fields.status)] - rank[String(b.fields.status)] || order(a) - order(b) || a.created_at.localeCompare(b.created_at));
+}
+
+/** Where this device keeps the To do card's last choice of All, Personal or Work. */
+export const TODO_SCOPE_KEY = "ea.today.todo";
+
+/** What a remembered choice is kept in: localStorage in the app, a stand-in in tests. */
+export type ScopeStore = Pick<Storage, "getItem" | "setItem">;
+
+function localStore(): ScopeStore | null {
+  try {
+    return typeof localStorage === "undefined" ? null : localStorage;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The choice of All, Personal or Work last made on this device, or null when there is none (or storage is closed, as in
+ * a private window). `todoScope` in packages/shared turns it into what the card shows.
+ */
+export function rememberedTodoScope(store: ScopeStore | null = localStore()): TodoScope | null {
+  try {
+    const v = store?.getItem(TODO_SCOPE_KEY);
+    return isTodoScope(v) ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Keep a choice for the next time Today opens on this device. */
+export function rememberTodoScope(scope: TodoScope, store: ScopeStore | null = localStore()): void {
+  try {
+    store?.setItem(TODO_SCOPE_KEY, scope);
+  } catch {
+    /* private mode: the choice lasts while the screen is open */
+  }
+}
+
+/** What the To do card says when it has no open task: "No open tasks.", or which space has none. */
+export function todoClear(scope: TodoScope, offered: boolean): string {
+  if (!offered || scope === "all") return "No open tasks.";
+  return `Nothing to do in ${scope === "work" ? "Work" : "Personal"}.`;
 }
 
 // ---------- today so far ----------

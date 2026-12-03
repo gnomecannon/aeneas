@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_TODAY, startedTask, todayCards, type Entity } from "@everythingapp/shared";
+import { DEFAULT_TODAY, inTodoScope, startedTask, todayCards, todoScope, type Entity } from "@everythingapp/shared";
 import { takesTime, timeline, wholeDay, type RuleType, type TimelineItem } from "./planner";
-import { cameDue, daysUntil, durationWords, freeLine, needsYou, nowLine, nowWords, openTasks, soFar, todayColumnCount, todayColumns, todayNumbers, todaySlots, tomorrowLines } from "./todayBoard";
+import { TODO_SCOPE_KEY, cameDue, daysUntil, durationWords, freeLine, needsYou, nowLine, nowWords, openTasks, rememberTodoScope, rememberedTodoScope, soFar, todayColumnCount, todayColumns, todayNumbers, todaySlots, todoClear, tomorrowLines } from "./todayBoard";
 
 let n = 0;
 function e(kind: string, fields: Record<string, unknown>, over: Partial<Entity> = {}): Entity {
@@ -152,7 +152,7 @@ describe("needsYou", () => {
 });
 
 describe("openTasks", () => {
-  it("offers the one being done, then Next in its order, then the Inbox in its order; never done, parked or reminder-only tasks", () => {
+  it("offers the one being done, then To do in its order (a task left in the old Inbox among them); never done, parked or reminder-only tasks", () => {
     const tasks = [
       e("task", { title: "inbox b", status: "inbox", order: 2 }),
       e("task", { title: "next b", status: "next", order: 5 }),
@@ -164,7 +164,55 @@ describe("openTasks", () => {
       e("task", { title: "next a", status: "next", order: 3 }),
       e("task", { title: "gone", status: "inbox", order: 0 }, { deleted_at: "2026-11-01T00:00:00Z" }),
     ];
-    expect(openTasks(tasks).map((t) => t.fields.title)).toEqual(["doing", "next a", "next b", "inbox a", "inbox b"]);
+    expect(openTasks(tasks).map((t) => t.fields.title)).toEqual(["doing", "inbox a", "inbox b", "next a", "next b"]);
+  });
+});
+
+describe("To do's All, Personal and Work", () => {
+  /** A stand-in for localStorage. */
+  const store = () => {
+    const kept = new Map<string, string>();
+    return { kept, getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) };
+  };
+
+  it("remembers the last choice on this device, and starts on All", () => {
+    const s = store();
+    expect(rememberedTodoScope(s)).toBeNull();
+    expect(todoScope(rememberedTodoScope(s), true)).toBe("all");
+    rememberTodoScope("personal", s);
+    expect(s.kept.get(TODO_SCOPE_KEY)).toBe("personal");
+    // The next time Today opens, Personal is what it shows.
+    expect(todoScope(rememberedTodoScope(s), true)).toBe("personal");
+    rememberTodoScope("work", s);
+    expect(todoScope(rememberedTodoScope(s), true)).toBe("work");
+    // Without the buttons (no work set up, or switched off) the card is Personal whatever was chosen.
+    expect(todoScope(rememberedTodoScope(s), false)).toBe("personal");
+    s.kept.set(TODO_SCOPE_KEY, "everything");
+    expect(rememberedTodoScope(s)).toBeNull();
+  });
+
+  it("goes on without storage, as in a private window", () => {
+    const closed = { getItem: () => { throw new Error("closed"); }, setItem: () => { throw new Error("closed"); } };
+    expect(rememberedTodoScope(closed)).toBeNull();
+    expect(() => rememberTodoScope("work", closed)).not.toThrow();
+    expect(rememberedTodoScope(null)).toBeNull();
+  });
+
+  it("counts and lists only the tasks of the choice, and says which space has none", () => {
+    const tasks = [
+      e("task", { title: "Call Jamie", status: "next", order: 1 }),
+      e("task", { title: "Review Alex's draft", status: "next", order: 2 }, { space: "work" }),
+      e("task", { title: "Book Robin's flight", status: "doing", order: 3 }),
+    ];
+    const card = (scope: "all" | "personal" | "work") => openTasks(tasks.filter((t) => inTodoScope(t.space, scope))).map((t) => t.fields.title);
+    expect(card("all")).toEqual(["Book Robin's flight", "Call Jamie", "Review Alex's draft"]);
+    expect(card("personal")).toEqual(["Book Robin's flight", "Call Jamie"]);
+    expect(card("work")).toEqual(["Review Alex's draft"]);
+    expect(startedTask(tasks.filter((t) => inTodoScope(t.space, "work")))).toBeNull();
+    expect(todoClear("work", true)).toBe("Nothing to do in Work.");
+    expect(todoClear("personal", true)).toBe("Nothing to do in Personal.");
+    expect(todoClear("all", true)).toBe("No open tasks.");
+    expect(todoClear("personal", false)).toBe("No open tasks.");
   });
 });
 

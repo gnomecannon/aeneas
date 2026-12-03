@@ -40,7 +40,13 @@ public enum Source: String, Codable, CaseIterable, Sendable {
     }
 }
 
-public enum TaskStatus: String, Codable, CaseIterable, Sendable { case inbox, next, scheduled, doing, done, parked }
+/// `inbox` is the old Inbox: since 2026-12-03 Inbox and Next are one list, To do (`next`). It stays so older data and
+/// apps still parse; the hub turns every task written with it into `next` at the end of To do, and `shown` leaves it out.
+public enum TaskStatus: String, Codable, CaseIterable, Sendable {
+    case inbox, next, scheduled, doing, done, parked
+    /// The statuses a person can pick, in the order the apps list them.
+    public static let shown: [TaskStatus] = [.doing, .next, .scheduled, .parked, .done]
+}
 public enum Friction: String, Codable, CaseIterable, Sendable {
     case none, reason
     /// "witness" was removed on 2026-10-28; a reminder still carrying it keeps the typed reason.
@@ -144,6 +150,9 @@ public struct Entity: Codable, Equatable, Hashable, Identifiable, Sendable {
     // Typed accessors
     public func string(_ key: String) -> String? { fields[key]?.stringValue }
     public func str(_ key: String, _ fallback: String = "") -> String { fields[key]?.stringValue ?? fallback }
+    /// A task's status as the apps show it: a stray `inbox` (the hub has not moved it yet) is To do, so nothing
+    /// disappears (packages/shared `shownTaskStatus`).
+    public var taskStatus: String { let s = str("status"); return s == "inbox" ? "next" : s }
     public func number(_ key: String) -> Double? { fields[key]?.doubleValue }
     public func bool(_ key: String) -> Bool? { fields[key]?.boolValue }
     public func stringArray(_ key: String) -> [String] { fields[key]?.arrayValue?.compactMap { $0.stringValue } ?? [] }

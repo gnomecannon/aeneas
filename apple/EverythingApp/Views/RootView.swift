@@ -233,6 +233,9 @@ struct SplitRoot: View {
     @AppStorage(LibraryOpen.key) private var openRaw = ""
     /// The area holding the open screen, when you closed it while on that screen.
     @State private var shut: String?
+    /// The areas are in the owner's order (the feel setting), as on the iPhone's Library; a header's menu moves one.
+    @ObservedObject private var feel = FeelController.shared
+    @StateObject private var drag = AreaDrag()
 
     /// The Library area holding the screen you are on (the change journal and snippets count as the Overview).
     private var here: String? { model.libraryAreas.first { $0.sections.contains(model.section.libraryRow) }?.title }
@@ -257,7 +260,9 @@ struct SplitRoot: View {
         NavigationSplitView {
             List(selection: Binding(get: { Optional(chosen) }, set: { if let s = $0 { model.section = s } })) {
                 ForEach(Section.primary) { s in SidebarRow(section: s, chosen: s == chosen).tag(s).contextMenu { popOut(s) } }
-                ForEach(model.libraryAreas) { area in
+                let areas = model.libraryAreas(in: drag.order)
+                let shown = areas.map(\.id)
+                ForEach(areas) { area in
                     let open = expanded(area.title)
                     SwiftUI.Section(isExpanded: open) {
                         ForEach(area.sections) { s in SidebarRow(section: s, chosen: s == chosen).tag(s).contextMenu { popOut(s) } }
@@ -270,6 +275,8 @@ struct SplitRoot: View {
                                     .accessibilityLabel("\(engine.unprocessedCaptures.count) to sort")
                             }
                         }
+                        .contentShape(Rectangle())
+                        .libraryAreaHandle(area, shown: shown, drag: drag, dragging: false)
                     }
                 }
             }

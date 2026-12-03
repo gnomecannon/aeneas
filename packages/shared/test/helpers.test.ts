@@ -32,7 +32,7 @@ test("classifyCapture routes the common phrasings", () => {
   assert.equal(classifyCapture("call the vet").kind, "task");
   assert.equal(classifyCapture("todo: fix the e1000e hang on pve2").fields.title, "fix the e1000e hang on pve2");
   assert.equal(classifyCapture("todo: fix the e1000e hang on pve2").fields.status, "next");
-  assert.equal(classifyCapture("call the vet").fields.status, "inbox");
+  assert.equal(classifyCapture("call the vet").fields.status, "next", "To do: the old Inbox is part of it since 2026-12-03");
   assert.equal(classifyCapture("idea: a lamp that dims with the music").kind, "note");
   assert.equal(classifyCapture("a long paragraph of musing about nothing in particular that goes on and on and on past eighty characters").kind, "none");
 });

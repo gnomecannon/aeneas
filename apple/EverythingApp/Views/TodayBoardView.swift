@@ -34,6 +34,10 @@ struct TodayBoardView: View {
     /// Tech's card is folded each time Today opens: the screen's own state, never saved.
     @State private var techOpen = false
     @State private var showInvitations = false
+    /// Whether the hub's work space is on; nil until it answers (then: whether any work task or list is here).
+    @State private var workOn: Bool?
+    /// All, Personal or Work on To do: the last choice on this device, kept for the next time Today opens.
+    @AppStorage(TodoScope.key) private var scopeRaw = TodoScope.all.rawValue
 
     private var setting: TodaySetting { feel.settings.shownToday }
 
@@ -76,6 +80,11 @@ struct TodayBoardView: View {
         // Tech folds again when Today is left (another tab, a page opened over it), so Today always opens with it
         // folded: the iPhone keeps a tab's screen, and its state, while another tab shows.
         .onDisappear { techOpen = false }
+        // Whether work is set up, for To do's All, Personal and Work: the same answer Tasks goes by.
+        .task(id: engine.client == nil) {
+            guard let c = engine.client, let w = try? await withDeadline(15, { try await c.workSpace() }) else { return }
+            workOn = w.enabled
+        }
         // Tech's board once a minute while the screen can be seen; a window put away stops asking the hub.
         .task(id: scenePhase.refreshes) {
             guard scenePhase.refreshes, model.isOn(.homelab) else { return }
@@ -142,24 +151,39 @@ struct TodayBoardView: View {
         }
     }
 
-    /// One card of the board: its name, a count beside it, and what it holds.
-    private func card<Content: View>(_ title: String, count: String? = nil, waiting: Bool = false, @ViewBuilder content: () -> Content) -> some View {
+    /// One card of the board: its name, a count beside it, and what it holds. `accessory` (To do's All, Personal and
+    /// Work) sits at the end of the name's line, or under it when the line has no room (a narrow column, large text).
+    private func card<Content: View>(_ title: String, count: String? = nil, waiting: Bool = false, accessory: AnyView? = nil, @ViewBuilder content: () -> Content) -> some View {
         box {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(title).font(.headline)
-                if let count {
-                    Text(count)
-                        .font(.caption.weight(.semibold)).monospacedDigit()
-                        .foregroundStyle(waiting ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
-                        .padding(.horizontal, 7).padding(.vertical, 2)
-                        .background(Color.secondary.opacity(waiting ? 0.3 : 0.12), in: Capsule())
+            if let accessory {
+                ViewThatFits(in: .horizontal) {
+                    // The name and count at their full width ("5 open" broke over two lines), so a line too narrow
+                    // for all three takes the layout below.
+                    HStack(alignment: .center, spacing: 8) { heading(title, count: count, waiting: waiting).fixedSize(horizontal: true, vertical: false); accessory }
+                    VStack(alignment: .leading, spacing: 8) { heading(title, count: count, waiting: waiting); accessory }
                 }
-                Spacer(minLength: 0)
+            } else {
+                heading(title, count: count, waiting: waiting)
             }
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isHeader)
             content()
         }
+    }
+
+    /// A card's name with its count, read as one heading.
+    private func heading(_ title: String, count: String?, waiting: Bool) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(title).font(.headline)
+            if let count {
+                Text(count)
+                    .font(.caption.weight(.semibold)).monospacedDigit()
+                    .foregroundStyle(waiting ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
+                    .padding(.horizontal, 7).padding(.vertical, 2)
+                    .background(Color.secondary.opacity(waiting ? 0.3 : 0.12), in: Capsule())
+            }
+            Spacer(minLength: 0)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
     }
 
     /// The box every card is drawn in.
@@ -186,7 +210,7 @@ struct TodayBoardView: View {
     // MARK: the top: the Next line and free time
 
     private func head(_ spans: [TodayBoard.Span], now: Date) -> some View {
-        // The task you started leads it (never the first task in Next), whatever list it is in.
+        // The task you started leads it (never the first task in To do), whatever list it is in.
         let line = TodayBoard.nowLine(spans, now: now, started: engine.startedTask.map(TodayBoard.StartedTask.init))
         return VStack(alignment: .leading, spacing: 4) {
             nowLine(TodayBoard.lineWords(line, free: nil))
@@ -462,14 +486,26 @@ struct TodayBoardView: View {
     // MARK: to do
 
     private func todoCard() -> some View {
-        // The tasks of the lists chosen for To do (Theme, Today, Lists in To do), or of every list.
+        // The tasks of the lists chosen for To do (Theme, Today, Lists in To do), or of every list. Then All, Personal
+        // or Work on top: offered while work is set up (Tasks' rule) and Work tasks on Today is on, else Personal.
         let match = setting.todoMatch(engine.sources?.lists ?? [])
+        let offered = setting.todoScopesShown(workSetUp: todayWorkSetUp(engine, workOn: workOn))
+        let scope = TodoScope.current(remembered: scopeRaw, offered: offered)
+        func inCard(_ t: Entity) -> Bool { scope.contains(t.space) && (match?.contains(t) ?? true) }
         let tasks = engine.list(.task)
-        let open = TodayBoard.openTasks(match.map { m in tasks.filter { m.contains($0) } } ?? tasks)
-        // The task you started, among To do's lists, with its buttons; never the first task in Next.
-        let current = match.map { m in engine.startedTask(where: { m.contains($0) }) } ?? engine.startedTask
+        let open = TodayBoard.openTasks(match == nil && scope == .all ? tasks : tasks.filter(inCard))
+        // The task you started, among To do's lists and in the space chosen, with its buttons; never the first task in
+        // To do.
+        let current = match == nil && scope == .all ? engine.startedTask : engine.startedTask(where: inCard)
         let rest = open.filter { $0.id != current?.id }
-        return card("To do", count: open.isEmpty ? nil : "\(open.count) open") {
+        let picker = Picker(TodayText.todoShow, selection: Binding(get: { scope }, set: { scopeRaw = $0.rawValue })) {
+            ForEach(TodoScope.allCases) { Text($0.label).tag($0) }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .controlSize(.small)
+        .fixedSize()
+        return card("To do", count: open.isEmpty ? nil : "\(open.count) open", accessory: offered ? AnyView(picker) : nil) {
             if let current { StartedCard(task: current, inCard: true) }
             ForEach(rest.prefix(Self.todoShown)) { task in todoRow(task) }
             if open.isEmpty {
@@ -477,7 +513,7 @@ struct TodayBoardView: View {
                     Text(TodayText.noneChosen).font(.subheadline).foregroundStyle(.secondary)
                     editLink.font(.subheadline)
                 } else {
-                    clear("No open tasks.")
+                    clear(scope.clear(offered: offered))
                 }
             }
             if rest.count > Self.todoShown {
@@ -609,4 +645,15 @@ struct TodayBoardView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
     }
+}
+
+/// Whether work is set up, by the rule Tasks offers Work by (`TodoScope.workSetUp`): the hub's work space switch once it
+/// has answered, else whether any work task or Reminders list is here. Today's To do and Theme, Today go by it.
+@MainActor func todayWorkSetUp(_ engine: SyncEngine, workOn: Bool?) -> Bool {
+    if let workOn { return workOn }
+    return TodoScope.workSetUp(
+        workOn: nil,
+        anyWorkTask: engine.kept("tasks.anyWork", kinds: [.task]) { engine.tasks.contains { $0.space == .work } },
+        anyWorkList: RemindersSync.shared.lists.contains(where: \.isWork)
+    )
 }

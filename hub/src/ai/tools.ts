@@ -12,7 +12,7 @@ import { addressKey, factsAbout, findPeople, mergeList, resolvePerson } from "..
 import { relatedItems } from "../related.js";
 import { diaryDay, readDiary } from "../diary.js";
 import type { Entity } from "@everythingapp/shared";
-import { completeTaskPatch, FactCategory, FieldsByKind, GONE_KINDS, invitationList, MUSIC_PROFILE_ID, musicCountsLine, nowIso, organizerName, personFactGroups, personFactKey, readMusicProfile, replyLine, type MusicProfile } from "@everythingapp/shared";
+import { completeTaskPatch, FactCategory, FieldsByKind, GONE_KINDS, invitationList, MUSIC_PROFILE_ID, musicCountsLine, nowIso, organizerName, personFactGroups, personFactKey, readMusicProfile, replyLine, shownTaskStatus, type MusicProfile } from "@everythingapp/shared";
 import type { z } from "zod";
 import type { Config } from "../config.js";
 import type { Store } from "../store.js";
@@ -484,7 +484,7 @@ export const TOOLS: ToolDef[] = [
   // ---------- read ----------
   {
     name: "get_today", writes: false,
-    description: "Today's plan: line (what {{owner}} is on: the task they started, else what is on now or next with a time today, else the free time), now (the task they started, or null; only a task they pressed Start on), next (tasks in Next, in order: suggestions, not started), scheduled blocks, calendar events including work meetings, fixed commitments such as the Work blackout, reminders due today, renewals due soon, free slots and the digest.",
+    description: "Today's plan: line (what {{owner}} is on: the task they started, else what is on now or next with a time today, else the free time), now (the task they started, or null; only a task they pressed Start on), next (tasks in To do, in order: suggestions, not started), scheduled blocks, calendar events including work meetings, fixed commitments such as the Work blackout, reminders due today, renewals due soon, free slots and the digest.",
     parameters: { type: "object", properties: {} },
     run: async (api) => {
       const t = await call(api, "GET", "/planner/today") as Record<string, unknown>;
@@ -518,18 +518,20 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: "list_items", writes: false,
-    description: `List saved items of one kind, newest first. Kinds: ${READ_KINDS.join(", ")}. Tasks can be filtered by status (inbox, next, scheduled, doing, done, parked; the app calls parked "Set aside") and by list (an Apple Reminders list by name, e.g. Groceries; "what's on my grocery list"). Notes can be filtered by tag and folder: ideas are notes tagged idea plus their form ("my skit ideas": tag idea and sketch; "movie ideas": idea and film), in folders like Writing/Sketches.`,
+    description: `List saved items of one kind, newest first. Kinds: ${READ_KINDS.join(", ")}. Tasks can be filtered by status (next, scheduled, doing, done, parked; the app calls next "To do" and parked "Set aside") and by list (an Apple Reminders list by name, e.g. Groceries; "what's on my grocery list"). Notes can be filtered by tag and folder: ideas are notes tagged idea plus their form ("my skit ideas": tag idea and sketch; "movie ideas": idea and film), in folders like Writing/Sketches.`,
     parameters: { type: "object", properties: { kind: { type: "string", enum: [...READ_KINDS] }, status: { type: "string" }, list: { type: "string" }, tag: { type: "string", description: "notes: one or more tags, comma separated, all must match" }, folder: { type: "string", description: "notes: a folder and the folders inside it" }, limit: { type: "number" } }, required: ["kind"] },
     run: async (api, a, ctx) => {
       const kind = str(a.kind);
       if (!kind || !(READ_KINDS as readonly string[]).includes(kind)) return { error: `unknown kind; use one of ${READ_KINDS.join(", ")}` };
       const owner = moduleOfKind(kind);
       if (owner && ctx.moduleOn && !ctx.moduleOn(owner)) return { error: `${kind} belongs to ${moduleDef(owner).title}, which is switched off` };
+      // The old Inbox is part of To do since 2026-12-03: a model that still asks for it gets To do.
+      const status = kind === "task" && (str(a.status) === "inbox" || /^to ?do$/i.test(str(a.status) ?? "")) ? "next" : str(a.status);
       if (kind === "task" && str(a.list)) {
         const title = matchList(str(a.list)!, taskLists(ctx.store), ctx.owner);
         if (!title) return { error: `no Reminders list named ${str(a.list)}`, lists: taskLists(ctx.store) };
         const tasks = ctx.store.list({ kind: "task", limit: 100000, shown: true })
-          .filter((t) => listOf(t) === title && (!str(a.status) || t.fields.status === str(a.status)))
+          .filter((t) => listOf(t) === title && (!status || shownTaskStatus(t.fields.status) === status))
           .map((t) => ({ id: t.id, title: t.fields.title, status: t.fields.status, ...(t.fields.due ? { due: t.fields.due } : {}), ...(t.fields.remind_at ? { remind_at: t.fields.remind_at } : {}), ...(t.space === "work" ? { work: true } : {}) }));
         return { list: title, open: tasks.filter((t) => t.status !== "done"), done: tasks.filter((t) => t.status === "done").length };
       }
@@ -544,7 +546,7 @@ export const TOOLS: ToolDef[] = [
           .slice(0, Math.min(num(a.limit) ?? 40, 100));
         return { notes: notes.map((n) => ({ id: n.id, title: n.fields.title, path: n.fields.path, tags: n.fields.tags, ...(Array.isArray(n.fields.related) && n.fields.related.length ? { related: n.fields.related } : {}), preview: String(n.fields.body ?? "").replace(/\s+/g, " ").slice(0, 160) })), count: notes.length };
       }
-      return call(api, "GET", `/entities${q({ kind, status: str(a.status), limit: Math.min(num(a.limit) ?? 25, 100) })}`);
+      return call(api, "GET", `/entities${q({ kind, status, limit: Math.min(num(a.limit) ?? 25, 100) })}`);
     },
   },
   {
@@ -865,8 +867,8 @@ export const TOOLS: ToolDef[] = [
   // ---------- write ----------
   {
     name: "create_task", writes: true,
-    description: "Add a NEW task. status: next (do soon, default), inbox (unsorted), doing (now). list puts it in an Apple Reminders list by name (\"add milk to the grocery list\": list Groceries); the iPhone adds it there. Set work=true only for a work task. If {{owner}} names a task that may already exist (to schedule, finish or change it), look it up with list_items kind=task first and use its id instead of creating a duplicate.",
-    parameters: { type: "object", properties: { title: { type: "string" }, notes: { type: "string" }, status: { type: "string", enum: ["inbox", "next", "doing"] }, due: { type: "string", description: "ISO date or datetime: the day {{owner}} named for it (\"tomorrow morning\" is tomorrow's date), never left in notes" }, project_id: { type: "string" }, list: { type: "string", description: "an Apple Reminders list name" }, work: { type: "boolean" }, again: { type: "boolean", description: "true only when {{owner}} wants a second task like an open one" } }, required: ["title"] },
+    description: "Add a NEW task. status: next (To do, the default; it goes at the end) or doing (started now). list puts it in an Apple Reminders list by name (\"add milk to the grocery list\": list Groceries); the iPhone adds it there. Set work=true only for a work task. If {{owner}} names a task that may already exist (to schedule, finish or change it), look it up with list_items kind=task first and use its id instead of creating a duplicate.",
+    parameters: { type: "object", properties: { title: { type: "string" }, notes: { type: "string" }, status: { type: "string", enum: ["next", "doing"] }, due: { type: "string", description: "ISO date or datetime: the day {{owner}} named for it (\"tomorrow morning\" is tomorrow's date), never left in notes" }, project_id: { type: "string" }, list: { type: "string", description: "an Apple Reminders list name" }, work: { type: "boolean" }, again: { type: "boolean", description: "true only when {{owner}} wants a second task like an open one" } }, required: ["title"] },
     run: (api, a, ctx) => {
       const space = a.work === true ? "work" : "personal";
       let list: string | null = null;
@@ -876,16 +878,17 @@ export const TOOLS: ToolDef[] = [
       }
       const same = a.again === true ? null : sameOpenTask(ctx.store, str(a.title) ?? "", space);
       if (same) return Promise.resolve({ error: "already an open task for this", task: { id: same.id, title: same.fields.title, status: same.fields.status, ...(listOf(same) ? { list: listOf(same) } : {}) }, next: "Use this task (update_item to change its list or due date). Call create_task again with again=true only if {{owner}} wants a second one." });
-      return call(api, "POST", "/entities", { kind: "task", space, fields: { title: str(a.title), status: str(a.status) ?? "next", order: 9999, ...(str(a.notes) ? { notes: str(a.notes) } : {}), ...(str(a.due) ? { due: str(a.due) } : {}), ...(str(a.project_id) ? { project_id: str(a.project_id) } : {}), ...(list ? { apple: { id: "", list: "", list_title: list } } : {}) } });
+      return call(api, "POST", "/entities", { kind: "task", space, fields: { title: str(a.title), status: str(a.status) === "doing" ? "doing" : "next", order: ctx.store.endOfToDo(), ...(str(a.notes) ? { notes: str(a.notes) } : {}), ...(str(a.due) ? { due: str(a.due) } : {}), ...(str(a.project_id) ? { project_id: str(a.project_id) } : {}), ...(list ? { apple: { id: "", list: "", list_title: list } } : {}) } });
     },
   },
   {
     name: "update_task", writes: true,
-    description: "Change a task: mark it done, start it (doing), set it aside with a reason (status parked, which the app shows as Set aside; say set aside to {{owner}}), rename it, or set its due date. Find the id with get_today or list_items. A renewal's reminder (\"Renew: ...\") is finished with record_done what=renewal, which also moves the renewal to its next due date.",
-    parameters: { type: "object", properties: { id: { type: "string" }, status: { type: "string", enum: ["inbox", "next", "doing", "done", "parked"] }, title: { type: "string" }, due: { type: "string" }, parked_reason: { type: "string" } }, required: ["id"] },
+    description: "Change a task: mark it done, start it (doing), put it back in To do (next), set it aside with a reason (status parked, which the app shows as Set aside; say set aside to {{owner}}), rename it, or set its due date. Find the id with get_today or list_items. A renewal's reminder (\"Renew: ...\") is finished with record_done what=renewal, which also moves the renewal to its next due date.",
+    parameters: { type: "object", properties: { id: { type: "string" }, status: { type: "string", enum: ["next", "doing", "done", "parked"] }, title: { type: "string" }, due: { type: "string" }, parked_reason: { type: "string" } }, required: ["id"] },
     run: (api, a, ctx) => {
       const fields: Record<string, unknown> = {};
-      const status = str(a.status);
+      // inbox is the old Inbox, part of To do (next) since 2026-12-03.
+      const status = str(a.status) === "inbox" ? "next" : str(a.status);
       if (status) fields.status = status;
       if (status === "done") {
         // As finishing it anywhere else: a repeating task moves to its next time instead of ending for good.
@@ -1904,7 +1907,7 @@ export function toolGuide(on: ModuleCheck = () => true, opts: { voiceModel?: boo
   return [
     "The date and time are in the context note at the top of {{owner}}'s newest message. Every time in tool results is already local time with its offset; say times as {{owner}}'s local time (for example 9:00 AM). Write every time you pass to a tool as ISO 8601 with that offset. Never work out a weekday yourself: use the weekdays given in tool results and the context note, and write a date without one when none is given.",
     "You are {{owner}}'s assistant for everything: their own data and modules, their machines, the web, and general questions. You have tools; use them instead of guessing or telling them to do things themself.",
-    `Their data: for anything about ${areas}, call the matching tool first (${ranked ? `library for ranked ${ranked}; ` : ""}inbox for Unsorted Info, the captures waiting to be sorted; app_status for the app itself, its devices and connections; app_help for how to use Aeneas or how something in it works, answering from what it returns; metrics for trends and charts over time). When they ask you to add, log, remind, schedule, finish, save or change something, do it with the tool, then say in one short sentence what changed. Do not ask for confirmation for these. When they say a plan was cancelled or is off, delete that event with delete_item and say so; \"delete that\" or \"never mind\" about something just made deletes it with delete_item (not park or done). A time that has already passed today (\"8 tonight\" said at 11 PM) goes to the same time tomorrow; say so. When they say they are starting or stopping something they do for a while (\"starting on soldering the ESP32\", \"done with guitar\"), log it with log_health type=activity and a short name (\"soldering\"), and to stop it the same name with note=end; say so in one sentence and give no advice unless they ask. When they ask what to do or work on next, lead with get_today's line: the task they started (get_today's now), else what is on now or the next thing with a time today; then anything due soon; then offer the first few of get_today's next as suggestions. A task they have not started is never what they are doing now, however high it is in Next: never call it now or current. When they say they did something that matches an open task (\"picked up the HDMI cable\", \"called the vet\"), find it (list_items kind=task, or search) and mark it done with update_task, then say so; ask only when two open tasks could be meant.`,
+    `Their data: for anything about ${areas}, call the matching tool first (${ranked ? `library for ranked ${ranked}; ` : ""}inbox for Unsorted Info, the captures waiting to be sorted; app_status for the app itself, its devices and connections; app_help for how to use Aeneas or how something in it works, answering from what it returns; metrics for trends and charts over time). When they ask you to add, log, remind, schedule, finish, save or change something, do it with the tool, then say in one short sentence what changed. Do not ask for confirmation for these. When they say a plan was cancelled or is off, delete that event with delete_item and say so; \"delete that\" or \"never mind\" about something just made deletes it with delete_item (not park or done). A time that has already passed today (\"8 tonight\" said at 11 PM) goes to the same time tomorrow; say so. When they say they are starting or stopping something they do for a while (\"starting on soldering the ESP32\", \"done with guitar\"), log it with log_health type=activity and a short name (\"soldering\"), and to stop it the same name with note=end; say so in one sentence and give no advice unless they ask. When they ask what to do or work on next, lead with get_today's line: the task they started (get_today's now), else what is on now or the next thing with a time today; then anything due soon; then offer the first few of get_today's next as suggestions. A task they have not started is never what they are doing now, however high it is in To do: never call it now or current. When they say they did something that matches an open task (\"picked up the HDMI cable\", \"called the vet\"), find it (list_items kind=task, or search) and mark it done with update_task, then say so; ask only when two open tasks could be meant.`,
     "Diary: every quick capture {{owner}} makes is a timestamped line in a daily note at Diary/YYYY-MM-DD.md (what they did, ate, planned, thought); a capture before 4 AM goes to the day before. For recall questions (when did I last..., what did I do on..., how often...) use the diary tool (with a query for a word, a person or a place); quote the date and time you found. The diary is the record of when {{owner}} wrote each line: never change a diary note's path or title and never move or reword its lines. When {{owner}} says something happened on another day, put it on that day's calendar (an all-day event) instead.",
     "People: {{owner}}'s contacts are in People (two-way with Apple Contacts). When someone is named, look them up with people. Contact details {{owner}} gives (address, phone, email, birthday, anniversary or another date to remember, where they work) go to save_person; their likes and dislikes go to remember with person=their name and category like or dislike, a gift idea for them with category gift_idea, and habits, history and anything else with person= too, so they show on that person. Asked what to get someone, read their gift_ideas (not given ones first) and likes from people.",
     "Plans: when {{owner}} mentions a plan on a day (going somewhere, seeing someone, an appointment), put it on their calendar with create_item kind=event right away, then say so in one sentence; they can tell you to drop it. Name who they are with in the title. Block time only when {{owner}} gave it: a clock time or range is a timed event (a start time alone gets one hour, and say so); a block they ask for (\"block the evening\") is that block. A plan for tonight or this evening with no hour is a timed event over the window the context note gives for tonight (from the next hour, 6 PM at the earliest, to midnight), titled with what and who and no \"Tonight\" (\"Dinner at Luigi's with Jamie\"). A plan with only a day or another part of the day (Saturday, this afternoon) is an all-day event on that date (all_day true, start that day at 00:00, end the next day at 00:00, both with the local offset) with the part of the day in the title (\"Saturday afternoon: hike with Jamie\"); it marks the day without blocking any time. Never invent any other time. Something {{owner}} already did on a day (an outing, seeing people) goes on the calendar the same way, as an all-day event on the day it happened. When that day already has the same plan or outing (get_week shows it), change that event's title with update_item (keeping its times) instead of adding a second one.",

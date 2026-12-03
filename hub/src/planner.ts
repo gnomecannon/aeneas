@@ -356,7 +356,7 @@ export interface TodayView {
   date: string;
   /** The task the owner started (status doing), or null; never the first Next task (CONTRACT.md, The Next line). */
   now: Entity | null;
-  /** The Next tasks in their order: suggestions, never what the owner is doing. */
+  /** The To do tasks in their order: suggestions, never what the owner is doing. */
   next: Entity[];
   /** The Next line as one sentence: the started task, else what is on now or next with a time, else the free time. */
   line: string;

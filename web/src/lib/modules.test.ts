@@ -4,7 +4,7 @@ import path from "node:path";
 import { isOn, moduleOfScreen, SCREEN_MODULE } from "./modules";
 import { screenId } from "./bar";
 import { AREAS } from "../components/Shell";
-import { GONE_KINDS } from "@everythingapp/shared";
+import { GONE_KINDS, LIBRARY_AREAS } from "@everythingapp/shared";
 
 // The hub's module ids (hub/src/modules.ts). A screen naming any other id would never be hidden.
 const HUB_IDS = ["renewals", "dashboard", "homelab", "projects", "music", "wiki", "images", "quiz", "health", "pet", "food", "sensors", "games", "films", "apple_music", "calc", "mail_inbox", "web", "reference"];
@@ -49,9 +49,11 @@ describe("modules", () => {
     }
     // The Apple app's Library (and the iPad and Mac sidebar): the same areas with the same screens, in the same order.
     const swift = fs.readFileSync(path.join(root, "apple/EverythingApp/AppModel.swift"), "utf8");
-    const apple = [...swift.matchAll(/LibraryArea\(title: "([^"]+)", sections: \[([^\]]*)\]\)/g)]
-      .map((m) => ({ title: m[1], ids: m[2].split(",").map((x) => x.trim().replace(/^\./, "")) }));
-    expect(apple).toEqual(AREAS.map((a) => ({ title: a.title, ids: a.items.map((i) => screenId(i.path)) })));
+    // Each area also has the id the Library's order names it by (packages/shared LIBRARY_AREAS), the same everywhere.
+    const apple = [...swift.matchAll(/LibraryArea\(id: "([^"]+)", title: "([^"]+)", sections: \[([^\]]*)\]\)/g)]
+      .map((m) => ({ id: m[1], title: m[2], ids: m[3].split(",").map((x) => x.trim().replace(/^\./, "")) }));
+    expect(apple).toEqual(AREAS.map((a) => ({ id: a.id, title: a.title, ids: a.items.map((i) => screenId(i.path)) })));
+    expect(AREAS.map((a) => ({ id: a.id, title: a.title }))).toEqual(LIBRARY_AREAS.map((a) => ({ id: a.id, title: a.title })));
   });
 
   it("shows no item of a kind whose module was taken out, on the Apple apps either (Job search, 2026-11-25)", () => {

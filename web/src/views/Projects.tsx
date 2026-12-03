@@ -1,6 +1,7 @@
 import { plainError } from "../lib/errors";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Entity } from "@everythingapp/shared";
+import { shownTaskStatus } from "@everythingapp/shared";
 import { engine } from "../sync/engine";
 import { useEntities, useEntity } from "../sync/hooks";
 import { createEntity, updateEntity, softDelete } from "../sync/edits";
@@ -255,7 +256,7 @@ function ProjectPage({ id }: { id: string }) {
     }, []),
   );
 
-  const next = tasks.filter((t) => t.fields.status === "next").sort((a, b) => Number(a.fields.order) - Number(b.fields.order));
+  const next = tasks.filter((t) => shownTaskStatus(t.fields.status) === "next").sort((a, b) => Number(a.fields.order) - Number(b.fields.order));
   const doing = tasks.filter((t) => t.fields.status === "doing");
   const done7 = tasks
     .filter((t) => t.fields.status === "done" && Date.now() - new Date(String(t.fields.done_at ?? t.updated_at)).getTime() < WEEK)
@@ -285,10 +286,11 @@ function ProjectPage({ id }: { id: string }) {
       let n = 0;
       for (const title of missingTitles) {
         if (have.has(title.toLowerCase())) continue;
-        await createEntity("task", { title, status: "inbox", order: Date.now() + n, project_id: id });
+        // At the end of To do, in the plan's order (they went to the Inbox before 2026-12-03, now part of To do).
+        await createEntity("task", { title, status: "next", order: Date.now() + n, project_id: id });
         n++;
       }
-      setMsg(n ? `${n} task${n === 1 ? "" : "s"} added to the inbox.` : "Those tasks already exist.");
+      setMsg(n ? `${n} task${n === 1 ? "" : "s"} added to To do.` : "Those tasks already exist.");
     } finally {
       setBusy(false);
     }
@@ -359,13 +361,13 @@ function ProjectPage({ id }: { id: string }) {
             void addTask();
           }}
         >
-          <input className="grow" value={quick} onChange={(e) => setQuick(e.target.value)} placeholder="Add a next task for this project" aria-label="New task" />
+          <input className="grow" value={quick} onChange={(e) => setQuick(e.target.value)} placeholder="Add a task for this project" aria-label="New task" />
           <button className="small" type="submit" disabled={!quick.trim()}>
             Add
           </button>
         </form>
         <TaskGroup label="Doing" items={doing} />
-        <TaskGroup label="Next" items={next} />
+        <TaskGroup label="To do" items={next} />
         <TaskGroup label="Done, last 7 days" items={done7} muted />
         {!tasks.length && <div className="muted small" style={{ marginTop: 6 }}>No tasks yet.</div>}
       </section>

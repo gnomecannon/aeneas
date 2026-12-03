@@ -33,6 +33,12 @@ export interface TodaySetting {
    * choice the hub has, so an app from before it changes nothing about it; null asks for every list again.
    */
   todo_lists?: string[] | null;
+  /**
+   * Whether Work tasks show on Today (Theme, Today, "Work tasks on Today"): absent or true is on, as before; false keeps
+   * the To do card to Personal and takes away its All, Personal and Work buttons. A body that leaves it out keeps the
+   * value the hub has, as `todo_lists` does; true asks for the default again.
+   */
+  todo_work?: boolean;
 }
 
 /** Today as it was before it could be changed: every part shown, in the default order. */
@@ -55,7 +61,8 @@ function isPart(id: string): id is TodayPart {
 /**
  * The setting from an unknown value (a request, a file, a cached copy), or null when it breaks a rule: `order` and
  * `hidden` are each a list of at most 40 part ids, each named once in its list; `todo_lists`, when there, is null or a
- * choice of lists (`readListChoices`: at most 300, each a list key or `none`, each named once). An id this build does
+ * choice of lists (`readListChoices`: at most 300, each a list key or `none`, each named once); `todo_work`, when
+ * there, is true or false. An id this build does
  * not know is kept: a newer app may have put it there, and it is only skipped when Today is drawn.
  */
 export function readToday(raw: unknown): TodaySetting | null {
@@ -72,6 +79,10 @@ export function readToday(raw: unknown): TodaySetting | null {
     const chosen = readListChoices(r.todo_lists);
     if (!chosen) return null;
     out.todo_lists = chosen;
+  }
+  if (r.todo_work !== undefined) {
+    if (typeof r.todo_work !== "boolean") return null;
+    out.todo_work = r.todo_work;
   }
   return out;
 }
@@ -154,9 +165,15 @@ export function todayWithShown(s: TodaySetting, part: TodayPart, shown: boolean)
   return { ...keepTodo(s), order: [...s.order], hidden };
 }
 
-/** The To do card's lists as a setting carries them: `{}` when it says nothing, so an edit never adds a choice. */
-function keepTodo(s: TodaySetting): Pick<TodaySetting, "todo_lists"> {
-  return s.todo_lists === undefined ? {} : { todo_lists: s.todo_lists && [...s.todo_lists] };
+/**
+ * The To do card's lists and its Work switch as a setting carries them: `{}` for what it says nothing about, so an edit
+ * never adds a choice.
+ */
+function keepTodo(s: TodaySetting): Pick<TodaySetting, "todo_lists" | "todo_work"> {
+  return {
+    ...(s.todo_lists === undefined ? {} : { todo_lists: s.todo_lists && [...s.todo_lists] }),
+    ...(s.todo_work === undefined ? {} : { todo_work: s.todo_work }),
+  };
 }
 
 /** The lists chosen for the To do card, or null for every list. */
@@ -166,5 +183,56 @@ export function todayTodoLists(s: TodaySetting): string[] | null {
 
 /** The setting with the To do card's lists chosen: null for every list, else the choice (taskLists.ts). */
 export function todayWithTodoLists(s: TodaySetting, chosen: readonly string[] | null): TodaySetting {
-  return { order: [...s.order], hidden: [...s.hidden], todo_lists: chosen && [...chosen] };
+  return { ...keepTodo(s), order: [...s.order], hidden: [...s.hidden], todo_lists: chosen && [...chosen] };
+}
+
+// ---------- All, Personal and Work on the To do card ----------
+
+/**
+ * What the To do card shows: every open task, or one space's. Its buttons say All, Personal and Work. The same ids as
+ * EACore `TodoScope`.
+ */
+export const TODO_SCOPES = ["all", "personal", "work"] as const;
+export type TodoScope = (typeof TODO_SCOPES)[number];
+
+export function isTodoScope(v: unknown): v is TodoScope {
+  return typeof v === "string" && (TODO_SCOPES as readonly string[]).includes(v);
+}
+
+/** Whether Work tasks show on Today: on unless "Work tasks on Today" was switched off. */
+export function todayTodoWork(s: TodaySetting): boolean {
+  return s.todo_work !== false;
+}
+
+/** The setting with Work tasks on Today switched on or off. Always named, so the hub hears a change back to on. */
+export function todayWithTodoWork(s: TodaySetting, on: boolean): TodaySetting {
+  return { ...keepTodo(s), order: [...s.order], hidden: [...s.hidden], todo_work: on };
+}
+
+/**
+ * Whether work is set up, by the rule the Tasks screen offers Work by: the hub's work space switch once it has answered
+ * (`GET /space/work`), else (offline, or before the answer) whether any task or Reminders list is in Work.
+ */
+export function workSetUp(workOn: boolean | null | undefined, anyWorkTask: boolean, anyWorkList: boolean): boolean {
+  return workOn ?? (anyWorkTask || anyWorkList);
+}
+
+/** Whether the To do card offers All, Personal and Work: work is set up and Work tasks on Today is on. */
+export function todoScopesShown(s: TodaySetting, workIsSetUp: boolean): boolean {
+  return workIsSetUp && todayTodoWork(s);
+}
+
+/**
+ * What the To do card shows: while it offers the buttons, the choice last made on this device (All when there is none
+ * or it is one this build does not know); without them, Personal, so work never shows on Today when it is not set up
+ * or was switched off.
+ */
+export function todoScope(remembered: unknown, offered: boolean): TodoScope {
+  if (!offered) return "personal";
+  return isTodoScope(remembered) ? remembered : "all";
+}
+
+/** Whether a task of the space `space` is in the scope. A task that names no space is Personal, as the hub keeps it. */
+export function inTodoScope(space: unknown, scope: TodoScope): boolean {
+  return scope === "all" || (space === "work" ? "work" : "personal") === scope;
 }

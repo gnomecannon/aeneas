@@ -7,19 +7,21 @@ extension SyncEngine {
 
     public var tasks: [Entity] { list(.task) }
 
-    // The task you started is `startedTask` (NextLine.swift). Since 2026-11-25 nothing picks the first task in Next as
+    // The task you started is `startedTask` (NextLine.swift). Since 2026-11-25 nothing picks the first task in To do as
     // the current one: the app cannot know what its owner is doing unless they press Start.
 
-    /// The Next tasks in their order: suggestions to start, never what is being done.
+    /// The To do tasks in their order: suggestions to start, never what is being done. A task left in the old Inbox
+    /// (Inbox and Next became To do on 2026-12-03) is among them until the hub moves it.
     public var upNext: [Entity] {
-        kept("upNext", kinds: [.task]) { tasks.filter { $0.str("status") == "next" }.sorted(by: Self.byOrder) }
+        kept("upNext", kinds: [.task]) { tasks.filter { $0.taskStatus == "next" }.sorted(by: Self.byOrder) }
     }
 
     /// Tasks with one status, by order; Scheduled (where reminders wait) by when they notify.
     public func tasks(status: TaskStatus) -> [Entity] {
         // Kept until a task changes: Tasks asks for each status every time it draws.
         kept("tasks.\(status.rawValue)", kinds: [.task]) {
-            let items = tasks.filter { $0.str("status") == status.rawValue }
+            // To do holds what is left in the old Inbox too, and the Inbox nothing (taskStatus).
+            let items = tasks.filter { $0.taskStatus == status.rawValue }
             if status == .scheduled {
                 // Each one's reminder time once, not twice for every comparison.
                 return items.map { ($0, $0.alertDate ?? .distantFuture) }
@@ -64,7 +66,7 @@ extension SyncEngine {
         return Self.undoFields(before: e, edit: edit)
     }
 
-    /// Not done: a finished task back at the end of Next, with no done_at. Returns what takes it back.
+    /// Not done: a finished task back at the end of To do, with no done_at. Returns what takes it back.
     public func reopen(_ id: String) async -> [String: JSONValue]? {
         guard let e = entities[id] else { return nil }
         let last = tasks.filter { $0.str("status") == "next" }.map { $0.number("order") ?? 0 }.max() ?? 0
@@ -91,7 +93,7 @@ extension SyncEngine {
         _ = await update(id, fields: Self.restoreFields(e))
     }
 
-    /// Skip: the task goes back to the end of Next, and is no longer the one started.
+    /// Skip: the task goes back to the end of To do, and is no longer the one started.
     public func skip(_ id: String) async {
         _ = await update(id, fields: ["status": "next", "order": .number(maxOrder + 1), "block": .null])
     }
@@ -111,7 +113,7 @@ extension SyncEngine {
         _ = await update(id, fields: ["status": "doing", "block": .object(["start": .string(ISO.string(start)), "end": .string(ISO.string(end))])])
     }
 
-    /// Start: this is the task you are doing (status doing), and the one started before it goes back to Next.
+    /// Start: this is the task you are doing (status doing), and the one started before it goes back to To do.
     public func startTask(_ id: String) async {
         for t in tasks where t.str("status") == "doing" && t.id != id {
             _ = await update(t.id, fields: ["status": "next"])
@@ -119,19 +121,21 @@ extension SyncEngine {
         _ = await update(id, fields: ["status": "doing"])
     }
 
+    /// To do, at its end.
     public func moveToNext(_ id: String) async {
         _ = await update(id, fields: ["status": "next", "order": .number(maxOrder + 1)])
     }
 
     @discardableResult
-    public func createTask(title: String, notes: String? = nil, status: TaskStatus = .inbox, due: String? = nil, space: Space = .personal) async -> Entity? {
-        var f: [String: JSONValue] = ["title": .string(title), "status": .string(status.rawValue), "order": .number(maxOrder + 1)]
+    public func createTask(title: String, notes: String? = nil, status: TaskStatus = .next, due: String? = nil, space: Space = .personal) async -> Entity? {
+        // Nothing is made in the old Inbox (one list, To do, since 2026-12-03): a new task goes to the end of To do.
+        var f: [String: JSONValue] = ["title": .string(title), "status": .string(status == .inbox ? "next" : status.rawValue), "order": .number(maxOrder + 1)]
         if let n = notes, !n.isEmpty { f["notes"] = .string(n) }
         if let d = due, !d.isEmpty { f["due"] = .string(d) }
         return await create(kind: .task, space: space, fields: f)
     }
 
-    /// Moves a task to another section, as a drag on the task list does. Next takes the given place in its order
+    /// Moves a task to another section, as a drag on the task list does. To do takes the given place in its order
     /// (the end when nil); Done goes through markDone so a repeat moves on. Parked needs a reason and Scheduled
     /// needs a time, so neither is a move: returns false and changes nothing.
     @discardableResult
@@ -140,8 +144,8 @@ extension SyncEngine {
         switch status {
         case .done: await markDone(id)
         case .doing: await startTask(id)
-        case .inbox: _ = await update(id, fields: ["status": "inbox", "block": .null])
-        case .next:
+        case .inbox, .next:
+            // The old Inbox is part of To do (2026-12-03): a move there is a move to To do.
             if t.str("status") != "next" { _ = await update(id, fields: ["status": "next", "order": .number(maxOrder + 1), "block": .null]) }
             if let ids { await reorderNext(ids: ids) }
         case .parked: return false
@@ -150,6 +154,26 @@ extension SyncEngine {
             _ = await update(id, fields: ["status": "scheduled", "block": .null])
         }
         return true
+    }
+
+    /// Moves a task to another Reminders list by its name, as dropping it on a list's chip does; the same rule as the
+    /// List picker in Edit: kept by name, and the iPhone moves the Apple item to match. No list (nil): a task already in
+    /// Apple Reminders cannot leave every list there, so a personal one goes to `defaultList`; one not in Apple is left
+    /// out of every list. Returns the `apple` field as it was, for Undo, or nil when nothing moved.
+    @discardableResult
+    public func moveTask(_ id: String, toList title: String?, defaultList: String?) async -> JSONValue? {
+        guard let t = entities[id] else { return nil }
+        let before = t.fields["apple"] ?? .null
+        var link = before.objectValue ?? ["id": "", "list": ""]
+        let linked = !(link["id"]?.stringValue ?? "").isEmpty
+        let target: String
+        if let title, !title.isEmpty { target = title }
+        else if linked, t.space == .personal, let d = defaultList { target = d }
+        else { target = "" }
+        guard (link["list_title"]?.stringValue ?? "") != target else { return nil }
+        link["list_title"] = .string(target)
+        _ = await update(id, fields: ["apple": .object(link)])
+        return before
     }
 
     /// Reorder within `next`: assign increasing order values in the given id sequence.
@@ -272,7 +296,8 @@ extension SyncEngine {
         switch kind {
         case .task:
             if f["title"] == nil { f["title"] = .string(text) }
-            if f["status"] == nil { f["status"] = "inbox" }
+            // To do at its end; it went to the Inbox before 2026-12-03, now part of To do.
+            if f["status"] == nil || f["status"] == "inbox" { f["status"] = "next" }
             if f["order"] == nil { f["order"] = .number(maxOrder + 1) }
         case .note:
             if f["title"] == nil { f["title"] = .string(String(String(text.split(separator: "\n").first ?? "").prefix(80))) }

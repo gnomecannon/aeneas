@@ -149,7 +149,7 @@ final class TodayBoardTests: XCTestCase {
 
     // MARK: to do
 
-    func testOpenTasksOffersTheOneBeingDoneThenNextThenTheInbox() {
+    func testOpenTasksOffersTheOneBeingDoneThenToDoWithStrayInboxTasksAmongThem() {
         func task(_ id: String, _ status: String, _ order: Double?, created: String = "2026-11-01T00:00:00.000Z", deleted: Bool = false) -> Entity {
             var f: [String: JSONValue] = ["title": .string(id), "status": .string(status)]
             if let order { f["order"] = .number(order) }
@@ -158,7 +158,110 @@ final class TodayBoardTests: XCTestCase {
         let tasks = [task("inbox2", "inbox", 7), task("next2", "next", 5), task("done", "done", 1), task("doing", "doing", 9), task("parked", "parked", 0), task("scheduled", "scheduled", 0),
                      task("next1", "next", 2), task("inbox1", "inbox", 3), task("gone", "next", 0, deleted: true), task("inboxNoOrderB", "inbox", nil, created: "2026-11-03T00:00:00.000Z"),
                      task("inboxNoOrderA", "inbox", nil, created: "2026-11-02T00:00:00.000Z")]
-        XCTAssertEqual(TodayBoard.openTasks(tasks).map(\.id), ["doing", "next1", "next2", "inbox1", "inbox2", "inboxNoOrderA", "inboxNoOrderB"])
+        // A task left in the old Inbox is in To do (since 2026-12-03): by order among the rest.
+        XCTAssertEqual(TodayBoard.openTasks(tasks).map(\.id), ["doing", "next1", "inbox1", "next2", "inbox2", "inboxNoOrderA", "inboxNoOrderB"])
+    }
+
+    // MARK: All, Personal and Work on To do (the same cases as packages/shared/test/todoScope.test.ts)
+
+    func testTodoScopeButtonsAreAllPersonalAndWorkInThatOrder() {
+        XCTAssertEqual(TodoScope.allCases.map(\.rawValue), ["all", "personal", "work"])
+        XCTAssertEqual(TodoScope.allCases.map(\.label), ["All", "Personal", "Work"])
+        XCTAssertNil(TodoScope(rawValue: "group:school"))
+    }
+
+    func testTodoScopeWorkIsSetUpByTheRuleTasksOffersWorkBy() {
+        // The hub's answer wins: on with nothing in Work yet, off whatever is here.
+        XCTAssertTrue(TodoScope.workSetUp(workOn: true, anyWorkTask: false, anyWorkList: false))
+        XCTAssertFalse(TodoScope.workSetUp(workOn: false, anyWorkTask: true, anyWorkList: true))
+        // Before the answer, or offline: any task or Reminders list in Work.
+        XCTAssertTrue(TodoScope.workSetUp(workOn: nil, anyWorkTask: true, anyWorkList: false))
+        XCTAssertTrue(TodoScope.workSetUp(workOn: nil, anyWorkTask: false, anyWorkList: true))
+        XCTAssertFalse(TodoScope.workSetUp(workOn: nil, anyWorkTask: false, anyWorkList: false))
+    }
+
+    func testTodoScopeButtonsShowOnlyWhileWorkIsSetUpAndWorkTasksOnTodayIsOn() {
+        let on = TodaySetting.standard, off = on.withTodoWork(false)
+        XCTAssertTrue(on.todoScopesShown(workSetUp: true))
+        XCTAssertFalse(on.todoScopesShown(workSetUp: false), "no work set up")
+        XCTAssertFalse(off.todoScopesShown(workSetUp: true), "switched off")
+        XCTAssertTrue(off.withTodoWork(true).todoScopesShown(workSetUp: true))
+    }
+
+    func testTodoScopeTheChoiceRememberedAllAtFirstPersonalWithoutTheButtons() {
+        XCTAssertEqual(TodoScope.current(remembered: nil, offered: true), .all, "nothing remembered yet")
+        XCTAssertEqual(TodoScope.current(remembered: "personal", offered: true), .personal)
+        XCTAssertEqual(TodoScope.current(remembered: "work", offered: true), .work)
+        XCTAssertEqual(TodoScope.current(remembered: "group:school", offered: true), .all, "a value this build does not know")
+        for remembered in [nil, "all", "personal", "work"] {
+            XCTAssertEqual(TodoScope.current(remembered: remembered, offered: false), .personal, String(describing: remembered))
+        }
+    }
+
+    func testTodoScopeWhichTasksEachChoiceHolds() {
+        XCTAssertTrue(TodoScope.all.contains(.personal))
+        XCTAssertTrue(TodoScope.all.contains(.work))
+        XCTAssertTrue(TodoScope.personal.contains(.personal))
+        XCTAssertFalse(TodoScope.personal.contains(.work))
+        XCTAssertTrue(TodoScope.work.contains(.work))
+        XCTAssertFalse(TodoScope.work.contains(.personal))
+    }
+
+    func testTodoScopeRemembersTheLastChoiceOnThisDevice() throws {
+        let name = "TodoScopeTests.\(UUID().uuidString)"
+        let d = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { d.removePersistentDomain(forName: name) }
+        XCTAssertNil(TodoScope.remembered(in: d))
+        XCTAssertEqual(TodoScope.current(remembered: d.string(forKey: TodoScope.key), offered: true), .all)
+        TodoScope.personal.remember(in: d)
+        XCTAssertEqual(d.string(forKey: TodoScope.key), "personal")
+        // The next time Today opens, Personal is what it shows.
+        XCTAssertEqual(TodoScope.remembered(in: d), .personal)
+        XCTAssertEqual(TodoScope.current(remembered: d.string(forKey: TodoScope.key), offered: true), .personal)
+        TodoScope.work.remember(in: d)
+        XCTAssertEqual(TodoScope.current(remembered: d.string(forKey: TodoScope.key), offered: true), .work)
+        // Without the buttons the card is Personal whatever was chosen.
+        XCTAssertEqual(TodoScope.current(remembered: d.string(forKey: TodoScope.key), offered: false), .personal)
+        d.set("everything", forKey: TodoScope.key)
+        XCTAssertNil(TodoScope.remembered(in: d))
+    }
+
+    func testTodoScopeCountsAndListsOnlyTheTasksOfTheChoice() {
+        func task(_ title: String, _ status: String, _ order: Double, _ space: Space = .personal) -> Entity {
+            Entity(id: title, kind: .task, space: space, fields: ["title": .string(title), "status": .string(status), "order": .number(order)])
+        }
+        let tasks = [task("Call Jamie", "next", 1), task("Review Alex's draft", "next", 2, .work), task("Book Robin's flight", "doing", 3)]
+        func card(_ scope: TodoScope) -> [String] { TodayBoard.openTasks(tasks.filter { scope.contains($0.space) }).map(\.id) }
+        XCTAssertEqual(card(.all), ["Book Robin's flight", "Call Jamie", "Review Alex's draft"])
+        XCTAssertEqual(card(.personal), ["Book Robin's flight", "Call Jamie"])
+        XCTAssertEqual(card(.work), ["Review Alex's draft"])
+        XCTAssertNil(TodayBoard.startedTask(tasks.filter { TodoScope.work.contains($0.space) }))
+        XCTAssertEqual(TodoScope.work.clear(offered: true), "Nothing to do in Work.")
+        XCTAssertEqual(TodoScope.personal.clear(offered: true), "Nothing to do in Personal.")
+        XCTAssertEqual(TodoScope.all.clear(offered: true), "No open tasks.")
+        XCTAssertEqual(TodoScope.personal.clear(offered: false), "No open tasks.")
+    }
+
+    func testWorkTasksOnTodayIsPartOfTodaysSettingAndEveryEditKeepsIt() throws {
+        func decode(_ json: String) -> TodaySetting? { try? JSONCoding.decode(TodaySetting.self, from: json) }
+        XCTAssertTrue(TodaySetting.standard.todoWork)
+        XCTAssertEqual(decode(#"{"order":[],"hidden":[],"todo_work":false}"#), TodaySetting(order: [], hidden: [], todoWork: false))
+        XCTAssertEqual(decode(#"{"order":[],"hidden":[],"todo_work":true}"#)?.todoWork, true)
+        XCTAssertEqual(decode(#"{"order":[],"hidden":[]}"#)?.todoWork, true, "absent is on")
+        for bad in [#""no""#, "0", "null", #"["work"]"#] {
+            XCTAssertNil(decode(#"{"order":[],"hidden":[],"todo_work":\#(bad)}"#), bad)
+        }
+        let off = TodaySetting.standard.withTodoWork(false)
+        XCTAssertFalse(off.todoWork)
+        XCTAssertFalse(off.moving(.coming, to: 0).todoWork)
+        XCTAssertFalse(off.showing(.todo, false).todoWork)
+        XCTAssertFalse(off.withOrder([.todo]).todoWork)
+        XCTAssertFalse(off.withTodoLists(["none"]).todoWork)
+        XCTAssertEqual(TodaySetting.standard.withTodoLists(["none"]).withTodoWork(false).todoLists, ["none"])
+        // Always written, so the hub hears a change back to on.
+        let on = String(decoding: try JSONEncoder().encode(off.withTodoWork(true)), as: UTF8.self)
+        XCTAssertTrue(on.contains(#""todo_work":true"#), on)
+        XCTAssertEqual(decode(String(decoding: try JSONEncoder().encode(off), as: UTF8.self)), off)
     }
 
     // MARK: today so far

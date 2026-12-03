@@ -307,6 +307,32 @@ test("today: which Reminders lists fill the To do card, kept when an older app s
   } finally { t.cleanup(); }
 });
 
+test("today: Work tasks on Today is on until switched off, and kept when an older app sends Today without it", async () => {
+  const t = makeHub();
+  try {
+    const put = (json: unknown) => t.api("/prefs/feel", { method: "PUT", json });
+    const read = async (r: Promise<Response>) => ((await (await r).json()) as Record<string, any>).today;
+    const usual = { order: ["now", "tech", "needs", "schedule", "todo", "sofar", "coming"], hidden: [] };
+    assert.equal("todo_work" in (await read(t.api("/prefs/feel"))), false, "on until switched off");
+
+    assert.deepEqual(await read(put({ today: { ...usual, todo_work: false } })), { ...usual, todo_work: false });
+    // An app from before the switch moves a card and never names it: it stays off, beside the lists chosen.
+    await put({ today: { ...usual, todo_work: false, todo_lists: ["none"] } });
+    const moved = { order: ["now", "todo", "tech", "needs", "schedule", "sofar", "coming"], hidden: [] };
+    assert.deepEqual(await read(put({ today: moved })), { ...moved, todo_lists: ["none"], todo_work: false });
+    assert.equal((await read(t.api("/prefs/feel"))).todo_work, false, "kept in the file");
+    // True asks for the default again, and then the answer says nothing about it.
+    const on = await read(put({ today: { ...moved, todo_work: true } }));
+    assert.equal("todo_work" in on, false);
+
+    for (const bad of ["no", 0, null, ["work"]]) {
+      const r = await put({ today: { ...usual, todo_work: bad } });
+      assert.equal(r.status, 422, JSON.stringify(bad));
+      assert.match(((await r.json()) as { error: string }).error, /todo_work is true or false/);
+    }
+  } finally { t.cleanup(); }
+});
+
 test("week calendars: none hidden at first, a change kept beside the rest of the setting, and what is refused", async () => {
   const t = makeHub();
   try {
@@ -352,6 +378,55 @@ test("week calendars: a file from before it, or with a list that breaks a rule, 
       fs.writeFileSync(file, JSON.stringify({ ...older, hidden_calendars: broken }));
       assert.deepEqual(store.get().hidden_calendars, []);
       assert.equal(store.get().key, "A", "a bad list does not cost the rest of the setting");
+    }
+  } finally { t.cleanup(); }
+});
+
+test("library order: one order for every device, kept until changed, refused whole when it breaks a rule", async () => {
+  const t = makeHub();
+  try {
+    const put = (json: unknown) => t.api("/prefs/feel", { method: "PUT", json });
+    const first = await (await t.api("/prefs/feel")).json() as Record<string, any>;
+    assert.deepEqual(first.library_order, [], "a hub that was never told keeps the default order");
+
+    // Tech first, then Plan; an area a newer app added is kept, and only skipped where it is drawn.
+    const order = ["tech", "plan", "garden"];
+    const set = await (await put({ library_order: order })).json() as Record<string, any>;
+    assert.deepEqual(set.library_order, order);
+    assert.equal(set.scale, "major_pentatonic", "the rest of the setting is as it was");
+    // An app from before this setting changes another field and never names it: it stays.
+    const later = await (await put({ key: "D" })).json() as Record<string, any>;
+    assert.deepEqual(later.library_order, order);
+    assert.deepEqual(((await (await put({ library_order: [] })).json()) as Record<string, any>).library_order, [], "Reset order");
+
+    for (const bad of [null, "tech", {}, ["tech", "tech"], [""], [7], ["1plan"], Array.from({ length: 41 }, (_, i) => `area${i}`)]) {
+      const r = await put({ library_order: bad });
+      assert.equal(r.status, 422, JSON.stringify(bad).slice(0, 80));
+      assert.match(((await r.json()) as { error: string }).error, /^library_order: a list of at most 40 area ids/);
+    }
+    // Refused whole: the good field beside a bad list is not taken either.
+    assert.equal((await put({ key: "E", library_order: ["plan", "plan"] })).status, 422);
+    const after = await (await t.api("/prefs/feel")).json() as Record<string, any>;
+    assert.equal(after.key, "D");
+    assert.deepEqual(after.library_order, []);
+    assert.equal((await put({ library_order: Array.from({ length: 40 }, (_, i) => `area${i}`) })).status, 200, "40 is allowed");
+  } finally { t.cleanup(); }
+});
+
+test("library order: a file from before it, or with an order that breaks a rule, reads as the default and keeps the rest", () => {
+  const t = makeHub();
+  try {
+    const file = path.join(t.dir, "feel-library.json");
+    const store = new FeelStore(file);
+    store.set({ key: "A", library_order: ["making", "plan"] });
+    assert.deepEqual(store.get().library_order, ["making", "plan"]);
+    const { library_order: _o, ...older } = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, unknown>;
+    fs.writeFileSync(file, JSON.stringify(older));
+    assert.deepEqual(store.get().library_order, []);
+    for (const broken of [["plan", "plan"], "plan", [3]]) {
+      fs.writeFileSync(file, JSON.stringify({ ...older, library_order: broken }));
+      assert.deepEqual(store.get().library_order, []);
+      assert.equal(store.get().key, "A", "a bad order does not cost the rest of the setting");
     }
   } finally { t.cleanup(); }
 });

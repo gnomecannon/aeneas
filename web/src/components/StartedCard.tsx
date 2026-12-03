@@ -25,7 +25,7 @@ export function StartedCard({ task }: { task: Entity }) {
     if (reason === null) return;
     void updateEntity(task, { status: "parked", parked_reason: reason, block: null });
   };
-  // Back to the end of Next: it is no longer the task you are on.
+  // Back to the end of To do: it is no longer the task you are on.
   const skip = () => {
     const maxOrder = Math.max(0, ...nextTasks.map((t) => t.fields.order as number).filter((n) => Number.isFinite(n)));
     void updateEntity(task, { status: "next", order: maxOrder + 1, block: null });
@@ -47,8 +47,8 @@ export function StartedCard({ task }: { task: Entity }) {
           Done
         </button>
         {!blockOn && <button onClick={startBlock}>Start block</button>}
-        <button onClick={skip} title="Back to the end of Next">Skip</button>
-        <button onClick={park} title="Out of Next until you bring it back, with the reason">Set aside</button>
+        <button onClick={skip} title="Back to the end of To do">Skip</button>
+        <button onClick={park} title="Out of To do until you bring it back, with the reason">Set aside</button>
       </div>
     </div>
   );

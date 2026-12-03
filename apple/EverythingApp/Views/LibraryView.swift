@@ -4,11 +4,18 @@ import EACore
 /// Everything that is not a tab, grouped by area, and on the iPhone the main screens the bottom bar leaves out. Each row
 /// says what is waiting there, so the list doubles as a status board.
 /// Areas start closed, each naming the screens inside, so all of them fit on one screen; the ones you open stay open.
+/// They are in the owner's order: press and hold an area and drag it to move it (LibraryOrderViews.swift). Each area is
+/// a card in a scroll view rather than a section of a list: a list takes a drag's drop itself, so an area dragged over
+/// another never moved (tried on iOS 26), while cards in a scroll view make room as it passes.
 struct LibraryView: View {
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var engine: SyncEngine
     @Environment(\.phoneBar) private var bar
+    @Environment(\.eaTheme) private var theme
     @AppStorage(LibraryOpen.key) private var openRaw = ""
+    /// The order is in the feel setting: a change from another device redraws the Library.
+    @ObservedObject private var feel = FeelController.shared
+    @StateObject private var drag = AreaDrag()
 
     /// The phone layout: a main screen left out of the bottom bar is reached from here, like every other screen.
     private var loose: [Section] {
@@ -17,35 +24,121 @@ struct LibraryView: View {
     }
 
     var body: some View {
-        List {
-            if !loose.isEmpty {
-                SwiftUI.Section {
-                    ForEach(loose) { s in
-                        NavigationLink(value: s) { LibraryRow(section: s, summary: nil) }
-                    }
-                }
-            }
-            ForEach(model.libraryAreas) { area in
-                let open = LibraryOpen.isOpen(openRaw, area.title)
-                SwiftUI.Section {
-                    Button {
-                        withAnimation(.snappy(duration: 0.2)) { openRaw = LibraryOpen.toggled(openRaw, area.title) }
-                    } label: {
-                        LibraryAreaRow(area: area, open: open, waiting: area.sections.contains(.inbox) ? engine.unprocessedCaptures.count : 0)
-                    }
-                    .accessibilityHint(open ? "Hides its screens" : "Shows its screens")
-                    if open {
-                        ForEach(area.sections) { s in
-                            NavigationLink(value: s) { LibraryRow(section: s, summary: engine.keptSummary(for: s)) }
+        let areas = model.libraryAreas(in: drag.order)
+        let shown = areas.map(\.id)
+        ScrollView {
+            VStack(spacing: LibraryStyle.gap) {
+                if !loose.isEmpty {
+                    LibraryCard {
+                        ForEach(Array(loose.enumerated()), id: \.element) { i, s in
+                            if i > 0 { LibraryStyle.divider }
+                            LibraryLink(section: s, summary: nil)
                         }
                     }
                 }
+                ForEach(areas) { area in
+                    let open = LibraryOpen.isOpen(openRaw, area.title)
+                    LibraryCard {
+                        Button {
+                            withAnimation(.snappy(duration: 0.2)) { openRaw = LibraryOpen.toggled(openRaw, area.title) }
+                        } label: {
+                            LibraryAreaRow(area: area, open: open, waiting: area.sections.contains(.inbox) ? engine.unprocessedCaptures.count : 0)
+                                .libraryCardRow()
+                        }
+                        .buttonStyle(LibraryRowPress())
+                        .accessibilityHint(open ? "Hides its screens" : "Shows its screens")
+                        if open {
+                            ForEach(area.sections) { s in
+                                LibraryStyle.divider
+                                LibraryLink(section: s, summary: engine.keptSummary(for: s))
+                            }
+                        }
+                    }
+                    .libraryAreaHandle(area, shown: shown, drag: drag)
+                }
             }
+            .libraryAreaDrops(drag)
+            .padding(.horizontal, LibraryStyle.margin)
+            .padding(.vertical, 8)
         }
-        #if os(iOS)
-        .listSectionSpacing(.compact)
-        #endif
+        .background { (theme?.background ?? LibraryStyle.page).ignoresSafeArea() }
         .navigationTitle("Library")
+    }
+}
+
+/// One card of the Library: an area, or the main screens the bottom bar leaves out. It looks as a section of an inset
+/// list does, in the theme's colors under a theme.
+struct LibraryCard<Content: View>: View {
+    @Environment(\.eaTheme) private var theme
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(spacing: 0) { content }
+            .background(theme?.surface ?? LibraryStyle.fill, in: LibraryStyle.shape)
+            .clipShape(LibraryStyle.shape)
+            // The shape a lifted card and its menu's preview take.
+            .contentShape(.dragPreview, LibraryStyle.shape)
+            #if os(iOS)
+            .contentShape(.contextMenuPreview, LibraryStyle.shape)
+            #endif
+    }
+}
+
+/// How the Library's cards are drawn.
+enum LibraryStyle {
+    /// The room between cards and at the sides, as a compact inset list has.
+    static var gap: CGFloat { 12 }
+    static var margin: CGFloat { 16 }
+    static var shape: RoundedRectangle {
+        if #available(iOS 26.0, macOS 26.0, *) { return RoundedRectangle(cornerRadius: 26, style: .continuous) }
+        return RoundedRectangle(cornerRadius: 10, style: .continuous)
+    }
+    #if os(iOS)
+    static var page: Color { Color(uiColor: .systemGroupedBackground) }
+    static var fill: Color { Color(uiColor: .secondarySystemGroupedBackground) }
+    #else
+    static var page: Color { Color(nsColor: .windowBackgroundColor) }
+    static var fill: Color { Color(nsColor: .controlBackgroundColor) }
+    #endif
+    /// The line between two rows of a card, from where the words start, as a list draws it.
+    static var divider: some View { Divider().padding(.leading, 56) }
+}
+
+extension View {
+    /// A row's own room inside a card, as a list row has.
+    func libraryCardRow() -> some View {
+        padding(.horizontal, 16).padding(.vertical, 14)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+    }
+}
+
+/// A row of a card that opens a screen, with the chevron a list's link has.
+struct LibraryLink: View {
+    var section: Section
+    var summary: String?
+
+    var body: some View {
+        NavigationLink(value: section) {
+            HStack(spacing: 8) {
+                LibraryRow(section: section, summary: summary)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Color.secondary.opacity(0.7))
+                    .accessibilityHidden(true)
+            }
+            .libraryCardRow()
+        }
+        .buttonStyle(LibraryRowPress())
+    }
+}
+
+/// A pressed row darkens as a list row does; the words keep their own colors (the default style would tint them).
+struct LibraryRowPress: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(Color.primary.opacity(configuration.isPressed ? 0.1 : 0))
     }
 }
 
@@ -130,9 +223,10 @@ extension SyncEngine {
             let c = unprocessedCaptures.count
             return c == 0 ? "Nothing to sort" : "\(c) to sort"
         case .tasks:
-            let c = list(.task).filter { ["next", "doing"].contains($0.str("status")) }.count
+            // To do and Doing; a task left in the old Inbox is in To do (one list since 2026-12-03).
+            let c = list(.task).filter { ["next", "doing"].contains($0.taskStatus) }.count
             let r = remindersToday.count
-            return (c == 0 ? "Nothing next" : "\(c) next") + (r == 0 ? "" : ", \(r) reminder\(r == 1 ? "" : "s") today")
+            return (c == 0 ? "Nothing to do" : "\(c) to do") + (r == 0 ? "" : ", \(r) reminder\(r == 1 ? "" : "s") today")
         case .renewals:
             let soon = Date().addingTimeInterval(30 * 86400)
             let c = list(.watch).filter { (ISO.date($0.str("due")) ?? .distantFuture) < soon }.count

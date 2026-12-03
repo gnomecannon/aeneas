@@ -41,6 +41,9 @@ public struct FeelSettings: Codable, Equatable, Sendable {
     /// The calendars whose events the Week screen leaves out, by key (Week, Calendars; `HiddenCalendars`). Nil when the
     /// hub named none (a hub from before it) or named a list that breaks a rule: `hiddenCalendars` is then empty.
     public var hidden_calendars: [String]?
+    /// The order of the Library's areas, by id (`LibraryOrder.swift`). Nil when the hub named none (a hub from before
+    /// it) or named a list that breaks a rule: `libraryOrder` is then the default order.
+    public var library_order: [String]?
     /// The key and scale actually played: the setting, or the newest music idea's when following music.
     public var effective: Effective?
     public var options: Options?
@@ -96,19 +99,22 @@ public struct FeelSettings: Codable, Equatable, Sendable {
                 shape_size: Double, density: Double, sound: Bool, volume: Double, key: String, scale: String,
                 synth: String, octave: Int, follow_music: Bool, hold: Bool, drag_bend: Bool, app_theme: String,
                 app_themes: [AppTheme], appearance: String, calendars: [CalendarColorEntry] = [], bar: BarSetting? = nil,
-                today: TodaySetting? = nil, hidden_calendars: [String]? = nil, effective: Effective?, options: Options?) {
+                today: TodaySetting? = nil, hidden_calendars: [String]? = nil, library_order: [String]? = nil,
+                effective: Effective?, options: Options?) {
         self.motion = motion; self.theme = theme; self.palettes = palettes; self.shapes = shapes; self.images = images
         self.shape_size = shape_size; self.density = density
         self.sound = sound; self.volume = volume; self.key = key; self.scale = scale; self.synth = synth
         self.octave = octave; self.follow_music = follow_music; self.hold = hold; self.drag_bend = drag_bend
         self.app_theme = app_theme; self.app_themes = app_themes; self.appearance = appearance
         self.calendars = calendars; self.bar = bar; self.today = today; self.hidden_calendars = hidden_calendars
+        self.library_order = library_order
         self.effective = effective; self.options = options
     }
 
     enum CodingKeys: String, CodingKey {
         case motion, theme, palettes, shapes, images, shape_size, density, sound, volume, key, scale, synth, octave
-        case follow_music, hold, drag_bend, app_theme, app_themes, appearance, calendars, bar, today, hidden_calendars, effective, options
+        case follow_music, hold, drag_bend, app_theme, app_themes, appearance, calendars, bar, today, hidden_calendars, library_order
+        case effective, options
     }
 
     private struct AnyKey: CodingKey {
@@ -153,6 +159,8 @@ public struct FeelSettings: Codable, Equatable, Sendable {
         today = try? c.decode(TodaySetting.self, forKey: .today)
         // And for the Week screen's hidden calendars: none, and every calendar is shown.
         hidden_calendars = (try? c.decode([String].self, forKey: .hidden_calendars)).flatMap { HiddenCalendars.isValid($0) ? $0 : nil }
+        // And for the Library's order: none, and the areas are drawn in their default order.
+        library_order = (try? c.decode([String].self, forKey: .library_order)).flatMap { LibraryOrder.isValid($0) ? $0 : nil }
         effective = try? c.decode(Effective.self, forKey: .effective)
         options = try? c.decode(Options.self, forKey: .options)
         if theme == "custom" {
@@ -209,6 +217,8 @@ public struct FeelSettings: Codable, Equatable, Sendable {
     public var shownToday: TodaySetting { today ?? .standard }
     /// The calendars Week leaves out: the setting's, or none while there is none.
     public var hiddenCalendars: [String] { hidden_calendars ?? [] }
+    /// Every area this build knows, in the order to draw them (`LibraryOrder.order`).
+    public var libraryOrder: [String] { LibraryOrder.order(library_order) }
 }
 
 /// Decodes an element or nothing, so one broken item does not lose the rest of a list.

@@ -1,12 +1,14 @@
-import { useEffect, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import {
   NO_LIST, TODAY_CARDS, TODAY_PARTS, TODAY_TOP, defaultToday, isDefaultToday, listChosen, todayCardOrder, todayMove, todayTodoLists,
-  todayWithOrder, todayWithShown, todayWithTodoLists, type TodayCard, type TodayPart, type TodaySetting,
+  todayTodoWork, todayWithOrder, todayWithShown, todayWithTodoLists, todayWithTodoWork, workSetUp, type TodayCard, type TodayPart, type TodaySetting, type TodoScope,
 } from "@everythingapp/shared";
 import { updateFeel, useFeel } from "../../feel/store";
 import { useSourceLists, type KeptList } from "../../lib/sources";
 import { LIST_CHOOSER_TEXT, ListBoxes } from "../../components/ListChooser";
 import { SubPage } from "./common";
+import { useEntities } from "../../sync/hooks";
+import { useWorkOn } from "../../lib/workSpace";
 
 /**
  * What Theme, Today says, and Today's own lines about it: the same words as the Apple apps' (EACore `TodayText`;
@@ -33,8 +35,16 @@ export const TODAY_TEXT = {
   allLists: "All lists",
   chosenLists: "Only these lists",
   noneChosen: "No lists are chosen for To do.",
+  todoShow: "Show",
+  all: "All",
+  personal: "Personal",
+  todoWork: "Work tasks on Today",
+  todoWorkNote: "Shows All, Personal and Work above To do. Off keeps To do to personal tasks.",
   ...LIST_CHOOSER_TEXT,
 } as const;
+
+/** The To do card's buttons, by the choice each makes. */
+export const TODO_SCOPE_TEXT: Record<TodoScope, string> = { all: TODAY_TEXT.all, personal: TODAY_TEXT.personal, work: TODAY_TEXT.work };
 
 /** Each part's name and the line under it saying what it holds; the same words as EACore `TodayText.parts`. */
 export const TODAY_PART_TEXT: Record<TodayPart, { name: string; holds: string }> = {
@@ -68,15 +78,24 @@ export function todoListsSummary(s: TodaySetting, lists: readonly KeptList[]): s
 
 /**
  * Theme, Today: the line at the top with its switch, then the cards in their order, each with a switch, a handle to
- * drag it by, and Move up and Move down for the keyboard, then which lists fill To do. Saved to the feel setting at
+ * drag it by, and Move up and Move down for the keyboard, then Work tasks on Today (while work is set up) and which
+ * lists fill To do. Saved to the feel setting at
  * once, so every device follows.
  */
 export function TodayPartsPage() {
-  return <TodayParts saved={useFeel().today} edit={(next) => updateFeel({ today: next })} lists={useSourceLists()} />;
+  const lists = useSourceLists();
+  const workOn = useWorkOn();
+  const workTasks = useEntities("task", (e) => e.space === "work");
+  const work = useMemo(() => workSetUp(workOn, workTasks.length > 0, lists.some((l) => l.space === "work")), [workOn, workTasks, lists]);
+  return <TodayParts saved={useFeel().today} edit={(next) => updateFeel({ today: next })} lists={lists} work={work} />;
 }
 
-/** The page itself, for the setting `saved`; `edit` keeps a change. `lists` are the Reminders lists the hub knows. */
-export function TodayParts({ saved, edit, lists = [] }: { saved: TodaySetting; edit: (next: TodaySetting) => void; lists?: readonly KeptList[] }) {
+/**
+ * The page itself, for the setting `saved`; `edit` keeps a change. `lists` are the Reminders lists the hub knows;
+ * `work`, whether work is set up (`workSetUp`), offers Work tasks on Today, which is also offered while it is off so it
+ * can be turned on again.
+ */
+export function TodayParts({ saved, edit, lists = [], work = false }: { saved: TodaySetting; edit: (next: TodaySetting) => void; lists?: readonly KeptList[]; work?: boolean }) {
   /** The card being dragged and the order it would leave, drawn while the drag lasts. */
   const [drag, setDrag] = useState<{ card: TodayCard; order: TodayCard[] } | null>(null);
   const rows = useRef(new Map<TodayCard, HTMLLIElement>());
@@ -180,6 +199,21 @@ export function TodayParts({ saved, edit, lists = [] }: { saved: TodaySetting; e
         <ol className={`list rows today-parts${dragging ? " dragging" : ""}`} aria-labelledby="today-cards-h">{cards.map((c, i) => row(c, i))}</ol>
         <div className="muted small">{TODAY_TEXT.drag} {TODAY_TEXT.wide}</div>
       </section>
+      {(work || !todayTodoWork(saved)) && (
+        <section className="col">
+          <ul className="list rows today-parts">
+            <li className="item today-part">
+              <label className="today-part-label">
+                <input type="checkbox" checked={todayTodoWork(saved)} onChange={(e) => edit(todayWithTodoWork(saved, e.target.checked))} />
+                <span className="body">
+                  <span className="t">{TODAY_TEXT.todoWork}</span>
+                  <span className="meta">{TODAY_TEXT.todoWorkNote}</span>
+                </span>
+              </label>
+            </li>
+          </ul>
+        </section>
+      )}
       <TodoLists saved={saved} edit={edit} lists={lists} />
       <div className="row">
         <button
@@ -188,8 +222,13 @@ export function TodayParts({ saved, edit, lists = [] }: { saved: TodaySetting; e
           onClick={() => {
             if (!confirm(TODAY_TEXT.resetAsk)) return;
             setDrag(null);
-            // The parts and their order: which lists fill To do is a choice of its own, and stays.
-            edit({ ...defaultToday(), ...(saved.todo_lists !== undefined ? { todo_lists: saved.todo_lists } : {}) });
+            // The parts and their order: which lists fill To do, and whether Work shows there, are choices of their own,
+            // and stay.
+            edit({
+              ...defaultToday(),
+              ...(saved.todo_lists !== undefined ? { todo_lists: saved.todo_lists } : {}),
+              ...(saved.todo_work !== undefined ? { todo_work: saved.todo_work } : {}),
+            });
           }}
         >
           {TODAY_TEXT.reset}

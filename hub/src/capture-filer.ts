@@ -137,7 +137,7 @@ export function sortCapture(hub: Hub, capture: Entity): { capture: Entity; sugge
     const rest = text.slice(workPrefix[0].length).trim();
     const cls = classifyCapture(rest);
     const first = rest.split("\n")[0].trim();
-    const fields: Record<string, unknown> = cls.kind === "task" ? { ...cls.fields } : { title: first.slice(0, 160) || "Work task", status: "inbox" };
+    const fields: Record<string, unknown> = cls.kind === "task" ? { ...cls.fields } : { title: first.slice(0, 160) || "Work task", status: "next" };
     if (rest.includes("\n")) fields.notes = rest;
     const task = convertCapture(hub.store, capture, "task", fields, "auto", "work");
     // The work space holds no photos; one taken for work is not left in the personal space either.

@@ -731,7 +731,7 @@ function Keyboard() {
         </li>
         <li><kbd>Esc</kbd> closes banners, editors and pictures.</li>
         <li><kbd>Ctrl</kbd>+<kbd>Enter</kbd> sends a message to the assistant and saves a capture.</li>
-        <li><kbd>Alt</kbd>+arrows move a next task up or down in Tasks.</li>
+        <li><kbd>Alt</kbd>+arrows move a task up or down in To do.</li>
         {anywhere && <li><kbd>{anywhere}</kbd> opens Capture from any app; <kbd>Esc</kbd> hides it again.</li>}
       </ul>
     </div>

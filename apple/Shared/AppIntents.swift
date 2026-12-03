@@ -342,7 +342,7 @@ struct LogBloodPressureIntent: AppIntent {
 
 struct AddTaskIntent: AppIntent {
     static let title: LocalizedStringResource = "Add Task"
-    static let description = IntentDescription("Add a task to Next")
+    static let description = IntentDescription("Add a task to To do")
     static let openAppWhenRun = false
 
     @Parameter(title: "Task", requestValueDialog: "What is the task?")
@@ -368,12 +368,18 @@ struct TaskEntity: AppEntity {
     var id: String
     var title: String
     var status: String
-    var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: "\(title)", subtitle: "\(status.capitalized)") }
+    var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: "\(title)", subtitle: "\(status)") }
 
     init(_ e: EACore.Entity) {
         id = e.id
         title = StyleGuard.dashes(e.str("title"))
-        status = e.str("status")
+        // In the app's words: To do (Inbox and Next became one list on 2026-12-03, a task left in the Inbox among
+        // them) and Set aside, not the stored "next", "inbox" and "parked".
+        switch e.taskStatus {
+        case "next": status = "To do"
+        case "parked": status = "Set aside"
+        default: status = e.taskStatus.capitalized
+        }
     }
 }
 
@@ -394,8 +400,8 @@ struct TaskQuery: EntityStringQuery {
     }
     @MainActor
     func suggestedEntities() async throws -> [TaskEntity] {
-        let order = ["doing", "next", "scheduled", "inbox", "parked"]
-        return await open().sorted { (order.firstIndex(of: $0.str("status")) ?? 9) < (order.firstIndex(of: $1.str("status")) ?? 9) }.prefix(30).map(TaskEntity.init)
+        let order = ["doing", "next", "scheduled", "parked"]
+        return await open().sorted { (order.firstIndex(of: $0.taskStatus) ?? 9) < (order.firstIndex(of: $1.taskStatus) ?? 9) }.prefix(30).map(TaskEntity.init)
     }
 }
 

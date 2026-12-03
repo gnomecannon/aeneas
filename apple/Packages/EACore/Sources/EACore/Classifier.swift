@@ -75,7 +75,8 @@ public enum Classifier {
             return Result(kind: .reminder, fields: ["title": .string(strip(remindStrip, t)), "friction": "none"])
         }
         if match(todo, t) != nil {
-            return Result(kind: .task, fields: ["title": .string(strip(todo, t)), "status": "inbox"])
+            // Tasks go to To do (`next`); the Inbox they went to before 2026-12-03 is part of To do now.
+            return Result(kind: .task, fields: ["title": .string(strip(todo, t)), "status": "next"])
         }
         if match(note, t) != nil {
             let body = strip(note, t)
@@ -87,7 +88,7 @@ public enum Classifier {
             return Result(kind: .fact, fields: ["category": "preference", "key": .string(key), "value": .string(strip(fact, t))])
         }
         if t.count < 80, !t.contains("\n"), match(verb, t) != nil {
-            return Result(kind: .task, fields: ["title": .string(t), "status": "inbox"])
+            return Result(kind: .task, fields: ["title": .string(t), "status": "next"])
         }
         return Result(kind: .none, fields: [:])
     }

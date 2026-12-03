@@ -45,9 +45,9 @@ Today is the day as a status board, the same on every device. From the top, as i
 - **Schedule** names the all-day things first (events, and a plan rule for the whole day), then the day in time
   order with a small Schedule on free time, then the people in today's plans with what you have noted about them.
 - **To do** lists your open tasks: the circle finishes one, Start makes it the task you are doing. The task you
-  started is at the top with its buttons: Done, Skip (back to the end of Next), Start block while no block of it is
-  running, and Set aside where your device has it. A task first in Next is a suggestion; it is never taken to be what
-  you are doing until you press Start.
+  started is at the top with its buttons: Done, Skip (back to the end of To do), Start block while no block of it is
+  running, and Set aside where your device has it. A task first in To do is a suggestion; it is never taken to be
+  what you are doing until you press Start.
 - **Today so far** shows today's numbers when Health is on (weight, sleep, steps, caffeine, mood), and the diary's
   lines, finished tasks and logs in the order they happened. To capture something, use Capture, which is on every
   screen.
@@ -79,12 +79,12 @@ opens Today. The line at the top of Today shows in these places too, with the sa
   widget**: the line, with Done while a task you started is on it, a running activity, and Capture. Under a task you
   started, the medium size shows what is on now or next.
 - **The Watch**: the Now and next page, one swipe below Ask, Capture and Hum Song, with Done and Skip for the task you
-  started and your Next tasks to start with a tap; and the Now and next complication.
+  started and your To do tasks to start with a tap; and the Now and next complication.
 - **The Mac menu bar** and the **Quick Capture panel**.
 - **The Live Activity** on the iPhone follows a running activity, or the block of the task you started while it runs;
   nothing else starts one.
 - **The assistant**, asked what to do next, starts from the task you started, else what is on now or next today, and
-  offers your Next tasks as suggestions.
+  offers your To do tasks as suggestions.
 
 ## Week
 
@@ -116,17 +116,25 @@ Week is your calendar, laid out the way Apple's Calendar app does it:
 
 ## Tasks
 
-- **New task**, the last row of Next, adds a task at the end of Next: type it and press Return, and the row is ready
-  for the next one. The + at the top opens the full editor.
+- **To do** is the one list of things to do: Doing above it, Scheduled and reminders, Set aside and Done below. What
+  you add, what the assistant adds or files from a capture, new items from Apple Reminders without a time and
+  imported tasks all go to the end of To do, so they wait after what you put in order. Drag a task (or Alt+arrows on
+  the web) to move it up or down. Until 2026-12-03 this was two lists, Inbox and Next; tasks left in the Inbox moved
+  to the end of To do, oldest first, when the hub was updated, and a task an older app puts in the Inbox goes to the
+  end of To do too.
+- **New task**, the last row of To do, adds a task at the end of To do: type it and press Return, and the row is
+  ready for the next one. The + at the top opens the full editor, where a new task with a reminder waits in
+  Scheduled unless you pick its status.
 - **The circle** checks a task off: it stays a second, crossed out, then moves to Done. Tap it again in that second
   to keep it.
 - **Deadlines** read as short labels: Yesterday or a past date in red, Today in the accent color, then Tomorrow, a
   weekday for the coming week, or a date.
-- **Set aside** takes a task out of Next, with a reason, until you bring it back; it waits under Set aside.
-- **Start** (on a task, or in its menu) makes it the task you are doing: it is on the Next line until you finish it,
-  skip it or start another.
+- **Set aside** takes a task out of To do, with a reason, until you bring it back; it waits under Set aside. On the
+  iPhone a swipe on a task in Set aside or Scheduled has **To do**, which puts it back at the end of To do.
+- **Start** (on a task, or in its menu) makes it the task you are doing: it is on the Next line at the top of Today
+  until you finish it, skip it or start another.
 - **Done** offers Undo for a few seconds. A finished task has **Not done** in the Done list, which puts it back at the
-  end of Next.
+  end of To do.
 - **Delete** is in a task's edit (on the iPhone also a swipe, on the Mac the right-click menu) and offers Undo. A task
   from Apple Reminders is deleted there too, except one from a work account, which stays in that account.
 - **Personal and Work**: Work holds tasks you add under Work, tasks from work Reminders accounts (Exchange, or one

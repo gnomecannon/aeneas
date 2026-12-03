@@ -31,16 +31,21 @@ public struct TodaySetting: Codable, Equatable, Sendable {
     /// the lists chosen, and `none` for the tasks in no list (TaskLists.swift). Always sent, null for every list, so
     /// the hub hears the change; a body from an app before it leaves it out and the hub keeps the choice it has.
     public var todoLists: [String]?
+    /// Whether Work tasks show on Today (Theme, Today, "Work tasks on Today"): on unless switched off. Off keeps the To
+    /// do card to Personal and takes away its All, Personal and Work buttons. Always sent, so the hub hears a change
+    /// back to on; a body from an app before it leaves it out and the hub keeps the value it has.
+    public var todoWork: Bool
 
-    public init(order: [String], hidden: [String], todoLists: [String]? = nil) {
-        self.order = order; self.hidden = hidden; self.todoLists = todoLists
+    public init(order: [String], hidden: [String], todoLists: [String]? = nil, todoWork: Bool = true) {
+        self.order = order; self.hidden = hidden; self.todoLists = todoLists; self.todoWork = todoWork
     }
 
     /// Today as it was before it could be changed: every part shown, in the default order.
     public static let standard = TodaySetting(order: TodayPart.allCases.map(\.rawValue), hidden: [])
 
     /// Whether it keeps the rules: `order` and `hidden` are each a list of at most 40 part ids, each named once in its
-    /// list; `todoLists`, when there, is a choice of lists (`ListChoices.isValid`). An id this build does not know is
+    /// list; `todoLists`, when there, is a choice of lists (`ListChoices.isValid`); `todo_work`, when there, is true or
+    /// false (a decoding rule). An id this build does not know is
     /// fine: a newer app may have put it there, and it is only skipped when Today is drawn.
     public var isValid: Bool {
         [order, hidden].allSatisfy { list in
@@ -48,7 +53,7 @@ public struct TodaySetting: Codable, Equatable, Sendable {
         } && (todoLists.map(ListChoices.isValid) ?? true)
     }
 
-    enum CodingKeys: String, CodingKey { case order, hidden, todo_lists }
+    enum CodingKeys: String, CodingKey { case order, hidden, todo_lists, todo_work }
 
     /// A value that breaks a rule does not decode, so what reads it (`try?`) falls back to the default.
     public init(from decoder: Decoder) throws {
@@ -56,23 +61,36 @@ public struct TodaySetting: Codable, Equatable, Sendable {
         order = try c.decode([String].self, forKey: .order)
         hidden = try c.decode([String].self, forKey: .hidden)
         todoLists = try c.decodeIfPresent([String].self, forKey: .todo_lists)
+        // Absent is on; when there it must be true or false (null breaks the rule, as `readToday` says).
+        todoWork = c.contains(.todo_work) ? try c.decode(Bool.self, forKey: .todo_work) : true
         guard isValid else {
             throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Today's setting breaks a rule"))
         }
     }
 
-    /// `todo_lists` is written as null for every list: left out, the hub would keep the lists chosen before.
+    /// `todo_lists` is written as null for every list, and `todo_work` always: left out, the hub would keep the lists
+    /// chosen before, or Work switched off.
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(order, forKey: .order)
         try c.encode(hidden, forKey: .hidden)
         try c.encode(todoLists, forKey: .todo_lists)
+        try c.encode(todoWork, forKey: .todo_work)
     }
 
     /// The setting with the To do card's lists chosen: nil for every list, else the choice.
     public func withTodoLists(_ chosen: [String]?) -> TodaySetting {
-        TodaySetting(order: order, hidden: hidden, todoLists: chosen)
+        TodaySetting(order: order, hidden: hidden, todoLists: chosen, todoWork: todoWork)
     }
+
+    /// The setting with Work tasks on Today switched on or off.
+    public func withTodoWork(_ on: Bool) -> TodaySetting {
+        TodaySetting(order: order, hidden: hidden, todoLists: todoLists, todoWork: on)
+    }
+
+    /// Whether the To do card offers All, Personal and Work: work is set up (`TodoScope.workSetUp`) and Work tasks on
+    /// Today is on.
+    public func todoScopesShown(workSetUp: Bool) -> Bool { workSetUp && todoWork }
 
     /// The test for the To do card's tasks: nil while it holds every list.
     public func todoMatch(_ lists: [SourcesSetting.ReminderList]) -> TaskListMatch? {
@@ -130,7 +148,7 @@ public struct TodaySetting: Codable, Equatable, Sendable {
         }
         var out = after[start] ?? []
         for p in parts { out.append(p.rawValue); out += after[p.rawValue] ?? [] }
-        return TodaySetting(order: out, hidden: hidden, todoLists: todoLists)
+        return TodaySetting(order: out, hidden: hidden, todoLists: todoLists, todoWork: todoWork)
     }
 
     /// Move a card to a place among the cards (0 is the first). A place past the end is the last.
@@ -155,7 +173,66 @@ public struct TodaySetting: Codable, Equatable, Sendable {
     public func showing(_ part: TodayPart, _ shown: Bool) -> TodaySetting {
         var h = hidden.filter { $0 != part.rawValue }
         if !shown, h.count < Self.maxIds { h.append(part.rawValue) }
-        return TodaySetting(order: order, hidden: h, todoLists: todoLists)
+        return TodaySetting(order: order, hidden: h, todoLists: todoLists, todoWork: todoWork)
+    }
+}
+
+/// What the To do card shows: every open task, or one space's. Its buttons say All, Personal and Work. The same ids
+/// and rules as `TODO_SCOPES` and its functions in packages/shared/src/today.ts, tested with the same cases.
+public enum TodoScope: String, CaseIterable, Sendable, Identifiable {
+    case all, personal, work
+
+    public var id: String { rawValue }
+
+    /// Where this device keeps the last choice (`@AppStorage` in Today, and `remembered(in:)` here).
+    public static let key = "today.todoScope"
+
+    /// The button's words.
+    public var label: String {
+        switch self {
+        case .all: return TodayText.all
+        case .personal: return TodayText.personal
+        case .work: return TodayText.work
+        }
+    }
+
+    /// Whether work is set up, by the rule the Tasks screen offers Work by: the hub's work space switch once it has
+    /// answered (`GET /space/work`), else (offline, or before the answer) whether any task or Reminders list is in Work.
+    public static func workSetUp(workOn: Bool?, anyWorkTask: Bool, anyWorkList: Bool) -> Bool {
+        workOn ?? (anyWorkTask || anyWorkList)
+    }
+
+    /// What the card shows: while it offers the buttons, the choice last made on this device (All when there is none or
+    /// it is one this build does not know); without them, Personal, so work never shows on Today when it is not set up
+    /// or was switched off.
+    public static func current(remembered: String?, offered: Bool) -> TodoScope {
+        guard offered else { return .personal }
+        return remembered.flatMap(TodoScope.init(rawValue:)) ?? .all
+    }
+
+    /// Whether a task of the space `space` is in the scope.
+    public func contains(_ space: Space) -> Bool {
+        switch self {
+        case .all: return true
+        case .personal: return space == .personal
+        case .work: return space == .work
+        }
+    }
+
+    /// The choice last made on this device, or nil when there is none.
+    public static func remembered(in defaults: UserDefaults = .standard) -> TodoScope? {
+        defaults.string(forKey: key).flatMap(TodoScope.init(rawValue:))
+    }
+
+    /// Keep a choice for the next time Today opens on this device.
+    public func remember(in defaults: UserDefaults = .standard) {
+        defaults.set(rawValue, forKey: Self.key)
+    }
+
+    /// What the card says when it has no open task: "No open tasks.", or which space has none.
+    public func clear(offered: Bool) -> String {
+        guard offered, self != .all else { return TodayText.noOpenTasks }
+        return "Nothing to do in \(label)."
     }
 }
 
@@ -186,6 +263,12 @@ public enum TodayText {
     public static let noListsYet = "No Reminders lists yet. They appear once an iPhone, iPad or Mac syncs Apple Reminders."
     public static let noneChosen = "No lists are chosen for To do."
     public static let work = "Work"
+    public static let todoShow = "Show"
+    public static let all = "All"
+    public static let personal = "Personal"
+    public static let todoWork = "Work tasks on Today"
+    public static let todoWorkNote = "Shows All, Personal and Work above To do. Off keeps To do to personal tasks."
+    public static let noOpenTasks = "No open tasks."
 
     /// The line beside Lists in To do: "All lists", "None", the one list's name, or how many. A list chosen that the
     /// hub no longer knows still counts. The same as `todoListsSummary` on the web.

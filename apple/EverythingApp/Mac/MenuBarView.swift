@@ -28,7 +28,7 @@ struct MenuBarView: View {
                         let blockOn = plan.started.map { ($0.blockStart ?? .distantFuture) <= ctx.date && ($0.blockEnd ?? .distantPast) > ctx.date } == true
                         HStack {
                             Button("Done") { Task { await engine.markDone(started.id) } }
-                            Button("Skip") { Task { await engine.skip(started.id) } }.help("Back to the end of Next")
+                            Button("Skip") { Task { await engine.skip(started.id) } }.help("Back to the end of To do")
                             if !blockOn { Button("Start 3 h") { Task { await engine.startBlock(started.id) } } }
                         }
                         // Under the task you started: what is on now or next.

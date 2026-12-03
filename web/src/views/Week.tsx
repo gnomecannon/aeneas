@@ -2,7 +2,7 @@ import { plainError } from "../lib/errors";
 import { fixPath, problemsFor } from "../lib/connectionProblems";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent } from "react";
 import type { Entity } from "@everythingapp/shared";
-import { calendarGroups, calendarKeyOf, calendarShown, taskAlertAt, withCalendarShown, type CalendarGroup } from "@everythingapp/shared";
+import { calendarGroups, calendarKeyOf, calendarShown, shownTaskStatus, taskAlertAt, withCalendarShown, type CalendarGroup } from "@everythingapp/shared";
 import { useHubPoll } from "../sync/useHubPoll";
 import { conflictMessage, localWeek, scheduleTask, unscheduleTask } from "../sync/planner";
 import { useEntities } from "../sync/hooks";
@@ -544,7 +544,7 @@ export function Week() {
   const [picker, setPicker] = useState<{ start: string; hours: number } | null>(null);
   const [msg, setMsg] = useState<{ text: string; retry: Pending | null } | null>(null);
   const [busy, setBusy] = useState(false);
-  const unscheduled = useEntities("task", (e) => e.fields.status === "next" && !e.fields.block)
+  const unscheduled = useEntities("task", (e) => shownTaskStatus(e.fields.status) === "next" && !e.fields.block)
     .slice()
     .sort((a, b) => (a.fields.order as number) - (b.fields.order as number));
   const allEvents = useEntities("event");
@@ -695,8 +695,8 @@ export function Week() {
           {view === "week" && week && desktop && (
             <div className="wk-layout">
               <WeekGrid week={week} onDrop={(id, s, h) => void schedule(id, s, h)} onPlus={(s, h) => setPicker({ start: s, hours: h })} onUnschedule={(id) => void unschedule(id)} />
-              <aside className="wk-side" aria-label="Unscheduled next tasks">
-                <h3>Unscheduled next ({unscheduled.length})</h3>
+              <aside className="wk-side" aria-label="To do, not scheduled">
+                <h3>To do, not scheduled ({unscheduled.length})</h3>
                 {!unscheduled.length && <div className="muted small">Nothing waiting.</div>}
                 <div className="list">
                   {unscheduled.slice(0, 12).map((t: Entity) => (

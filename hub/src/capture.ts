@@ -52,8 +52,9 @@ export function completeFields(kind: ConvertKind, text: string, fields: Record<s
   switch (kind) {
     case "task":
       f.title ??= firstLine;
-      f.status ??= "inbox";
-      f.order ??= Date.now();
+      // To do (`next`) at its end: the Inbox it went to before 2026-12-03 is now part of To do.
+      if (f.status === undefined || f.status === "inbox") f.status = "next";
+      f.order ??= store ? store.endOfToDo() : Date.now();
       return f;
     case "note":
       f.title ??= firstLine.slice(0, 80);

@@ -12,10 +12,13 @@ extension Entity {
 
 extension TaskStatus {
     /// The status in words. `parked` is stored as it always was; on screen it is Set aside, which says what it does.
+    /// `next` is To do: Inbox and Next became that one list on 2026-12-03, "Next" read like a time, and nothing is
+    /// shown or picked as Inbox any more (a task still stored there shows in To do).
     var label: String {
         switch self {
         case .parked: return "Set aside"
         case .scheduled: return "Scheduled"
+        case .next, .inbox: return "To do"
         default: return rawValue.capitalized
         }
     }
@@ -47,10 +50,10 @@ extension Entity {
         offer("Done: \(Self.short(t))") { _ = await engine.update(t.id, fields: back) }
     }
 
-    /// Not done: back at the end of Next.
+    /// Not done: back at the end of To do.
     func reopen(_ t: Entity, engine: SyncEngine) async {
         guard let back = await engine.reopen(t.id) else { return }
-        offer("Back in Next: \(Self.short(t))") { _ = await engine.update(t.id, fields: back) }
+        offer("Back in To do: \(Self.short(t))") { _ = await engine.update(t.id, fields: back) }
     }
 
     func delete(_ t: Entity, engine: SyncEngine) async {
@@ -107,19 +110,22 @@ extension SyncEngine {
     /// Every list for one space: Reminders lists on this device (empty ones too) and any a task names.
     @MainActor func taskListTitles(space: Space) -> [String] {
         var names = Set(RemindersSync.shared.lists.filter { $0.isWork == (space == .work) }.map(\.title))
+        // The lists the hub knows in this space too, empty ones included: a list whose last task was dragged out kept
+        // no chip on a device without Reminders access, so nothing could be dragged back into it.
+        for l in sources?.lists ?? [] where l.on && l.space == space { names.insert(l.title) }
         for t in tasks where t.space == space { if let l = t.reminderList { names.insert(l) } }
         return names.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
     }
 
     /// A new task, the one way Tasks makes one: the editor's Save (the + in the bar) and the New task row at the end
-    /// of Next. Named for a Reminders list, the iPhone adds it to that list; `extra` is what the editor sets besides
+    /// of To do. Named for a Reminders list, the iPhone adds it to that list; `extra` is what the editor sets besides
     /// (a project, a reminder). Made as done, it is finished as the checkmark finishes one, with its done_at.
     @MainActor @discardableResult
     func addTask(title: String, notes: String = "", status: TaskStatus, due: String? = nil, space: Space, list: String?,
                  extra: [String: JSONValue] = [:]) async -> Entity? {
         var more = extra
         if let l = list { more["apple"] = .object(["id": "", "list": "", "list_title": .string(l)]) }
-        guard let made = await createTask(title: title, notes: notes, status: status == .done ? .inbox : status, due: due, space: space) else { return nil }
+        guard let made = await createTask(title: title, notes: notes, status: status == .done ? .next : status, due: due, space: space) else { return nil }
         if !more.isEmpty { _ = await update(made.id, fields: more) }
         if status == .done { await markDone(made.id) }
         return made
@@ -142,7 +148,7 @@ private final class GroupMatchBox {
 /// Tasks by status, inside one space (Personal or Work) or one of the owner's groups (gnomecannon/aeneas#26: the tasks
 /// of the lists in it, from both spaces), and one list (all of them, one Reminders list, or none). New group and Edit
 /// group beside the selector make and change groups for every device. Drag a task into another section to move it, or
-/// within Next to reorder. Done is a drawer. Edit, set aside, block.
+/// within To do to reorder. Done is a drawer. Edit, set aside, block.
 struct TasksView: View {
     @EnvironmentObject var engine: SyncEngine
     @ObservedObject private var reminders = RemindersSync.shared
@@ -171,7 +177,8 @@ struct TasksView: View {
         var id: String { group?.id ?? "\u{1}new" }
     }
 
-    private let order: [TaskStatus] = [.doing, .next, .scheduled, .inbox, .parked, .done]
+    /// The sections. Inbox sat between Scheduled and Set aside until it became part of To do (2026-12-03).
+    private let order: [TaskStatus] = [.doing, .next, .scheduled, .parked, .done]
 
     private var groups: [TaskGroup] { engine.sources?.groups ?? [] }
     /// The group shown; nil for Personal or Work (a group deleted on another device leaves Personal showing).
@@ -276,28 +283,27 @@ struct TasksView: View {
         .listStyle(.plain)
     }
 
-    /// The narrowest a column of the board gets: 3 columns across a screen of 1040 points, 5 across a 1920 window.
+    /// The narrowest a column of the board gets: 3 columns across a screen of 1040 points, all 4 across a 1920 window.
     private static let columnWidth: CGFloat = 320
 
     /// Which statuses share a column of the board when `count` columns fit, in the list's order from left to right
-    /// and from top to bottom. Doing sits over Next (it holds a task or two), and with fewer columns the statuses
-    /// that wait (Unsorted, Parked, Done) are stacked first.
+    /// and from top to bottom. Doing sits over To do (it holds a task or two), and with fewer columns the statuses
+    /// that wait (Set aside, Done) are stacked first. The Inbox column went when it became part of To do (2026-12-03).
     private static func boardColumns(_ count: Int) -> [[TaskStatus]] {
         switch count {
-        case 5...: return [[.doing, .next], [.scheduled], [.inbox], [.parked], [.done]]
-        case 4: return [[.doing, .next], [.scheduled], [.inbox], [.parked, .done]]
-        case 3: return [[.doing, .next], [.scheduled, .inbox], [.parked, .done]]
-        default: return [[.doing, .next, .scheduled], [.inbox, .parked, .done]]
+        case 4...: return [[.doing, .next], [.scheduled], [.parked], [.done]]
+        case 3: return [[.doing, .next], [.scheduled], [.parked, .done]]
+        default: return [[.doing, .next, .scheduled], [.parked, .done]]
         }
     }
 
     /// A wide window: the statuses side by side as a board, in as many columns as fit at 320 points each (3 across a
-    /// screen of 1040 points, 5 across a 1920 window). Which statuses share a column depends only on how many
+    /// screen of 1040 points, 4 across a 1920 window). Which statuses share a column depends only on how many
     /// columns fit (`boardColumns`), so a status never changes its neighbors when tasks come and go. A column whose
     /// statuses hold nothing is left out and the others share its width. Each column scrolls by itself.
     private var board: some View {
         GeometryReader { geo in
-            // The column with Next stays for its New task row.
+            // The column with To do stays for its New task row.
             let columns = Self.boardColumns(Int(geo.size.width / Self.columnWidth))
                 .filter { column in column.contains(.next) || column.contains { status in engine.tasks(status: status).contains(where: inScope) } }
             HStack(alignment: .top, spacing: 0) {
@@ -322,7 +328,7 @@ struct TasksView: View {
     /// One status. Done is a drawer: one row while closed (it takes drops too), newest first when open.
     @ViewBuilder private func section(_ status: TaskStatus) -> some View {
         let all = engine.tasks(status: status).filter(inScope)
-        // Next shows while empty too, for its New task row.
+        // To do shows while empty too, for its New task row.
         if !all.isEmpty || status == .next {
             SwiftUI.Section(header: header(status)) {
                 if status == .done && !showDone {
@@ -352,6 +358,25 @@ struct TasksView: View {
         }
     }
 
+    /// Tasks dropped on a list's chip move to that list, with Undo, as a drag onto a list in Reminders does.
+    private func moveToList(_ ids: [String], title: String?) {
+        Task {
+            var moved: [(String, JSONValue)] = []
+            for id in ids {
+                if let before = await engine.moveTask(id, toList: title, defaultList: RemindersSync.shared.defaultListTitle) { moved.append((id, before)) }
+            }
+            guard !moved.isEmpty else { return }
+            #if os(iOS)
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            #endif
+            let name = moved.count == 1 ? (engine.entities[moved[0].0].map { String(StyleGuard.dashes($0.str("title")).prefix(40)) } ?? "Task") : "\(moved.count) tasks"
+            // The list first, as on the web: a long task's name cut off the list it went to.
+            undo.offer("Moved to \(title ?? "No list"): \(name)") {
+                for (id, before) in moved { _ = await engine.update(id, fields: ["apple": before]) }
+            }
+        }
+    }
+
     private func reorder(_ items: [Entity], status: TaskStatus, from: IndexSet, to: Int) {
         guard status == .next else { return }
         var ids = items.map(\.id)
@@ -359,7 +384,7 @@ struct TasksView: View {
         Task { await engine.reorderNext(ids: ids) }
     }
 
-    /// A row dragged in from another section (or from Next to a new place in it).
+    /// A row dragged in from another section (or from To do to a new place in it).
     private func dropInto(_ items: [Entity], status: TaskStatus, providers: [NSItemProvider], index: Int) {
         guard let p = providers.first else { return }
         _ = p.loadTransferable(type: String.self) { result in
@@ -425,10 +450,12 @@ struct TasksView: View {
                     HStack(spacing: 8) {
                         ListChip(title: "All", count: openCount { _ in true }, selected: listFilter.isEmpty) { listFilter = "" }
                         ForEach(titles, id: \.self) { title in
-                            ListChip(title: title, count: openCount { $0.reminderList == title }, selected: listFilter == title) { listFilter = title }
+                            ListChip(title: title, count: openCount { $0.reminderList == title }, selected: listFilter == title,
+                                     onDrop: { moveToList($0, title: title) }) { listFilter = title }
                         }
                         if loose > 0 {
-                            ListChip(title: "No list", count: loose, selected: listFilter == Self.noList) { listFilter = Self.noList }
+                            ListChip(title: "No list", count: loose, selected: listFilter == Self.noList,
+                                     onDrop: { moveToList($0, title: nil) }) { listFilter = Self.noList }
                         }
                     }
                     .padding(.horizontal)
@@ -620,7 +647,7 @@ struct ScopeInfoButton: View {
     }
 }
 
-/// The last row of Next, as in Reminders and Things: type a task and press Return to add it to the end of Next, and
+/// The last row of To do, as in Reminders and Things: type a task and press Return to add it to the end of To do, and
 /// the field stays for the next one. Escape, or leaving it empty, puts it away.
 struct NewTaskRow: View {
     var add: (String) -> Void
@@ -661,22 +688,35 @@ struct ListChip: View {
     var title: String
     var count: Int
     var selected: Bool
+    /// Tasks dropped on the chip (their ids): a list takes them, as Reminders' sidebar does. Nil for All.
+    var onDrop: (([String]) -> Void)? = nil
     var action: () -> Void
+    @State private var targeted = false
 
     var body: some View {
-        Button(action: action) {
+        let chip = Button(action: action) {
             HStack(spacing: 6) {
                 Text(StyleGuard.dashes(title)).font(.subheadline.weight(selected ? .semibold : .regular)).lineLimit(1)
                 if count > 0 { Text("\(count)").font(.caption.monospacedDigit()).foregroundStyle(.secondary) }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 7)
-            .background(selected ? AnyShapeStyle(.tint.opacity(0.22)) : AnyShapeStyle(Color.secondary.opacity(0.12)), in: Capsule())
-            .overlay(Capsule().strokeBorder(selected ? AnyShapeStyle(.tint.opacity(0.6)) : AnyShapeStyle(Color.clear), lineWidth: 1))
+            .background(selected || targeted ? AnyShapeStyle(.tint.opacity(0.22)) : AnyShapeStyle(Color.secondary.opacity(0.12)), in: Capsule())
+            .overlay(Capsule().strokeBorder(selected || targeted ? AnyShapeStyle(.tint.opacity(targeted ? 1 : 0.6)) : AnyShapeStyle(Color.clear), lineWidth: targeted ? 2 : 1))
+            .scaleEffect(targeted ? 1.08 : 1)
+            .animation(.snappy(duration: 0.15), value: targeted)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(title), \(count) open")
         .accessibilityAddTraits(selected ? .isSelected : [])
+        if let onDrop {
+            chip.dropDestination(for: String.self) { ids, _ in
+                onDrop(ids)
+                return !ids.isEmpty
+            } isTargeted: { targeted = $0 }
+        } else {
+            chip
+        }
     }
 }
 
@@ -760,13 +800,15 @@ struct TaskRow: View {
             Button("Delete", role: .destructive) { Task { await undo.delete(task, engine: engine) } }
             if f?.status != .parked && f?.status != .done { Button("Set aside") { onPark() }.tint(.orange) }
             if f?.status != .doing { Button("Block") { Task { await engine.startBlock(task.id) } }.tint(.blue) }
-            if f?.status != .next && f?.status != .doing { Button("Next") { Task { await engine.moveToNext(task.id) } }.tint(.green) }
+            // Back to To do from Scheduled or Set aside. It said Next and showed on finished tasks too, which have the
+            // circle for Not done; a task left in the old Inbox is in To do already.
+            if f?.status == .scheduled || f?.status == .parked { Button("To do") { Task { await engine.moveToNext(task.id) } }.tint(.green) }
         }
         .contextMenu {
             Button("Edit") { onEdit() }
             Button("Start 3 h block") { Task { await engine.startBlock(task.id) } }
             Button("Start") { Task { await engine.startTask(task.id) } }
-            Button("Move to Next") { Task { await engine.moveToNext(task.id) } }
+            if let s = f?.status, ![TaskStatus.next, .inbox, .done].contains(s) { Button("Move to To do") { Task { await engine.moveToNext(task.id) } } }
             if f?.status != .done { Button("Set aside") { onPark() } }
             if f?.status == .done { Button("Not done") { Task { await undo.reopen(task, engine: engine) } } }
             else { Button("Done") { Task { await undo.done(task, engine: engine) } } }
@@ -800,7 +842,7 @@ struct ParkSheet: View {
                     dismiss()
                 }
                 .disabled(reason.trimmingCharacters(in: .whitespaces).isEmpty)
-                Text("Out of Next and Now until you bring it back.").font(.footnote).foregroundStyle(.secondary)
+                Text("Out of To do until you bring it back.").font(.footnote).foregroundStyle(.secondary)
                 Spacer()
             }
             .padding()
@@ -823,7 +865,10 @@ struct TaskEditView: View {
     @State private var title = ""
     @State private var notes = ""
     @State private var listTitle: String?
-    @State private var status: TaskStatus = .inbox
+    /// A new task starts in To do (it started in the Inbox until the two became one list, 2026-12-03).
+    @State private var status: TaskStatus = .next
+    /// Whether the Status picker was used: a new task with a reminder and no status picked waits in Scheduled.
+    @State private var pickedStatus = false
     @State private var hasDue = false
     @State private var due = Date()
     @State private var space: Space = .personal
@@ -842,7 +887,10 @@ struct TaskEditView: View {
         NavigationStack {
             Form {
                 TextField("Title", text: $title).font(.title3)
-                Picker("Status", selection: $status) { ForEach(TaskStatus.allCases, id: \.self) { Text($0.label).tag($0) } }
+                // No Inbox: it is part of To do since 2026-12-03 (`TaskStatus.shown`).
+                Picker("Status", selection: Binding(get: { status }, set: { status = $0; pickedStatus = true })) {
+                    ForEach(TaskStatus.shown, id: \.self) { Text($0.label).tag($0) }
+                }
                 if task == nil {
                     Picker("Space", selection: $space) { ForEach(Space.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) } }
                         .onChange(of: space) { _, _ in if !engine.taskListTitles(space: space).contains(listTitle ?? "") { listTitle = nil } }
@@ -912,7 +960,8 @@ struct TaskEditView: View {
         listTitle = t.reminderList
         title = f.title
         notes = f.notes ?? ""
-        status = f.status
+        // A task the hub has not yet moved out of the old Inbox is in To do.
+        status = f.status == .inbox ? .next : f.status
         space = t.space
         projectId = f.project_id
         if let d = ISO.date(f.due) { hasDue = true; due = d }
@@ -998,8 +1047,8 @@ struct TaskEditView: View {
         }
         // The list goes by name through addTask, as the New task row's does.
         let extra = fields.filter { ["project_id", "remind_at", "repeat", "friction", "snoozed_until"].contains($0.key) && $0.value != .null }
-        // A new task with a reminder waits in Scheduled instead of Inbox.
-        let newStatus: TaskStatus = task == nil && hasReminder && status == .inbox ? .scheduled : status
+        // A new task with a reminder waits in Scheduled instead of To do, unless a status was picked for it.
+        let newStatus: TaskStatus = task == nil && hasReminder && !pickedStatus && status == .next ? .scheduled : status
         let list = listTitle
         Task {
             if let t = task {

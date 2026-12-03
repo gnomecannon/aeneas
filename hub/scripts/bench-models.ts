@@ -87,7 +87,7 @@ function freshHub(model: string, think: string) {
   runSeeds(hub.store, cfg);
   hub.store.create("task", { title: "Rebuild the NAS array", status: "next", order: 1 });
   hub.store.create("task", { title: "Ender 3 tuning", status: "next", order: 2 });
-  hub.store.create("task", { title: "Write the cover letter for the sysadmin role", status: "inbox", order: 3 });
+  hub.store.create("task", { title: "Write the cover letter for the sysadmin role", status: "next", order: 3 });
   hub.store.create("note", { title: "Gain staging basics", path: "Music/Gain staging basics.md", body: "Keep tracks peaking around -18 dBFS so plugins see a nominal level. Set the input gain on the interface first, then trim each channel with the pre-gain knob, not the fader. Leave 6 dB of headroom on the master bus before mastering." });
   return { hub, dir };
 }

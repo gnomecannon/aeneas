@@ -128,8 +128,8 @@ public enum RemindersMerge {
          "repeat": appleRepeat(task.fields["repeat"]?.stringValue), "done": task.str("status") == "done" ? "1" : "0"]
     }
 
-    /// Task fields for values that came from Apple.
-    static func taskFields(_ changed: [String: String], item: ReminderItem, task: Entity?, now: Date) -> [String: JSONValue] {
+    /// Task fields for values that came from Apple. `toDoOrder` gives the next place at the end of To do.
+    static func taskFields(_ changed: [String: String], item: ReminderItem, task: Entity?, now: Date, toDoOrder: () -> Double) -> [String: JSONValue] {
         var out: [String: JSONValue] = [:]
         for (k, v) in changed {
             switch k {
@@ -141,7 +141,10 @@ public enum RemindersMerge {
                     out["done_at"] = .string(item.doneAt ?? ISO.string(now))
                 } else {
                     let timed = !(changed["due"] ?? fields(of: item)["due"] ?? "").isEmpty || !(changed["remind_at"] ?? fields(of: item)["remind_at"] ?? "").isEmpty
-                    out["status"] = .string(timed ? "scheduled" : "inbox")
+                    // Open again with no time: the end of To do. It went to the Inbox until Inbox and Next became one
+                    // list, To do (2026-12-03), so it queues after what the owner put in order.
+                    out["status"] = .string(timed ? "scheduled" : "next")
+                    if !timed { out["order"] = .number(toDoOrder()) }
                     out["done_at"] = .null
                 }
             default: break
@@ -187,6 +190,9 @@ public enum RemindersMerge {
         let byLocal = Dictionary(state.map { ($0.value.localId, $0.key) }, uniquingKeysWith: { a, _ in a })
         var seen = Set<String>()
         let ts = ISO.string(now)
+        // The end of To do: items that come in with no time queue after what is there, in the order they come.
+        var toDoEnd = (tasks.filter { $0.kind == .task && !$0.isDeleted && $0.taskStatus == "next" }.compactMap { $0.number("order") }.max() ?? 0).rounded(.down) + 1
+        func nextToDo() -> Double { defer { toDoEnd += 1 }; return max(1, toDoEnd) }
         // One Apple item per task. Two items that both took one task (the same title in two lists) moved its link
         // back and forth on every run, a hub write each time.
         var taken = Set<String>()
@@ -267,10 +273,13 @@ public enum RemindersMerge {
                 if item.done, let d = ISO.date(item.doneAt), now.timeIntervalSince(d) > importDoneWithin { continue }
                 if prior != nil { continue } // its task is gone from this device; nothing to match
                 let id = taskId(forExternal: item.externalId)
-                var f = taskFields(a.filter { !$0.value.isEmpty }, item: item, task: nil, now: now)
+                var f = taskFields(a.filter { !$0.value.isEmpty }, item: item, task: nil, now: now, toDoOrder: nextToDo)
                 f["title"] = .string(item.title.isEmpty ? "Untitled" : item.title)
-                if f["status"] == nil { f["status"] = .string(a["due"]!.isEmpty && a["remind_at"]!.isEmpty ? "inbox" : "scheduled") }
-                f["order"] = .number((now.timeIntervalSince1970 * 1000).rounded())
+                if f["status"] == nil { f["status"] = .string(a["due"]!.isEmpty && a["remind_at"]!.isEmpty ? "next" : "scheduled") }
+                // With no time it is at the end of To do (it went to the Inbox before 2026-12-03); a timed or finished
+                // one by when it came, as before.
+                if f["status"] == "next" { if f["order"] == nil { f["order"] = .number(nextToDo()) } }
+                else { f["order"] = .number((now.timeIntervalSince1970 * 1000).rounded()) }
                 f["friction"] = "none"
                 f["apple"] = link
                 out.taskPatches.append(Patch(id: id, kind: .task, space: item.isWork ? .work : .personal, ts: ts, fields: f, create: true))
@@ -324,7 +333,7 @@ public enum RemindersMerge {
                 else if tChanged && !aChanged { toApple[k] = tv }
                 else if appleNewer { toTask[k] = av } else { toApple[k] = tv }
             }
-            var patch = taskFields(toTask, item: item, task: t, now: now)
+            var patch = taskFields(toTask, item: item, task: t, now: now, toDoOrder: nextToDo)
             let currentLink = t.fields["apple"]?.objectValue
             let taskList = currentLink?["list_title"]?.stringValue ?? ""
             // The list, merged like the other fields against the one both sides last agreed on. It used to go by time

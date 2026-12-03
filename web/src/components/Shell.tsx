@@ -16,6 +16,7 @@ import { openWindow } from "../tauri/bridge";
 import { usePetName } from "../lib/profile";
 import { moduleOfScreen, useModules } from "../lib/modules";
 import { useOpenAreas } from "../lib/libraryOpen";
+import { inLibraryOrder, useAreaOrder } from "../lib/libraryOrder";
 import { MAIN_SCREENS, SCREEN_ALSO, barAvailable, barShowing, screenId, screenPath } from "../lib/bar";
 import { useFeel } from "../feel/store";
 import { useMediaQuery } from "../lib/useMediaQuery";
@@ -36,45 +37,46 @@ export const PRIMARY: Item[] = [
 ];
 
 /**
- * Every other screen, grouped by area of life, in the Library's order. The same groups as the Apple app's Library and
- * the `group` of each module in hub/src/modules.ts (CONTRACT.md, Modules).
+ * Every other screen, grouped by area of life, in the Library's default order. The same groups as the Apple app's
+ * Library and the `group` of each module in hub/src/modules.ts (CONTRACT.md, Modules). Each has the id the Library's
+ * order names it by (packages/shared `LIBRARY_AREAS`); the sidebar and the Library draw them in the owner's order.
  */
-export const AREAS: Array<{ title: string; items: Item[] }> = [
-  { title: "Plan", items: [
+export const AREAS: Array<{ id: string; title: string; items: Item[] }> = [
+  { id: "plan", title: "Plan", items: [
     { path: "/inbox", label: "Unsorted Info" },
     { path: "/tasks", label: "Tasks" },
     { path: "/week", label: "Week" },
     { path: "/mail", label: "Mail" },
   ] },
-  { title: "Notes", items: [
+  { id: "notes", title: "Notes", items: [
     { path: "/notes", label: "Notes" },
     { path: "/reference", label: "Reference" },
     { path: "/wiki", label: "Wiki" },
     { path: "/quiz", label: "Recall quiz" },
   ] },
-  { title: "People", items: [
+  { id: "people", title: "People", items: [
     { path: "/people", label: "People" },
     { path: "/memory", label: "Memory" },
   ] },
   // What you watch, play and listen to. Music is the Apple Music taste an iPhone, iPad or Mac reads (module apple_music).
-  { title: "Media", items: [
+  { id: "media", title: "Media", items: [
     { path: "/films", label: "Films" },
     { path: "/games", label: "Games" },
     { path: "/listening", label: "Music" },
   ] },
-  { title: "Body and home", items: [
+  { id: "body_home", title: "Body and home", items: [
     { path: "/health", label: "Health" },
     { path: "/logs", label: "Logs" },
     { path: "/dashboard", label: "Dashboard" },
     { path: "/pet", label: "Pet" },
     { path: "/food", label: "Food" },
   ] },
-  { title: "Life admin", items: [
+  { id: "life_admin", title: "Life admin", items: [
     { path: "/renewals", label: "Renewals" },
     { path: "/lists", label: "Lists" },
     { path: "/calc", label: "Calculators" },
   ] },
-  { title: "Making", items: [
+  { id: "making", title: "Making", items: [
     { path: "/projects", label: "Projects" },
     { path: "/procedures", label: "Procedures" },
     { path: "/music", label: "Song ideas" },
@@ -82,7 +84,7 @@ export const AREAS: Array<{ title: string; items: Item[] }> = [
   ] },
   // Since 2026-11-19 one screen: a card per machine, service and place, each opening its page (checks, readings, fix
   // notes, changes, snippets). With Machines off, the home sensors are the Sensors screen.
-  { title: "Tech", items: [
+  { id: "tech", title: "Tech", items: [
     { path: "/ops", label: "Overview", also: SCREEN_ALSO.ops },
     { path: "/sensors", label: "Sensors", unless: "homelab" },
   ] },
@@ -173,9 +175,12 @@ export function areasFor(on: (id: string | undefined) => boolean): typeof AREAS 
   return AREAS.map((a) => ({ ...a, items: a.items.filter((i) => on(moduleOfScreen(i.path)) && !(i.unless && on(i.unless))) })).filter((a) => a.items.length);
 }
 
-/** The Library areas with only the screens of modules that are on (Settings, Modules); an emptied area goes too. */
+/**
+ * The Library areas with only the screens of modules that are on (Settings, Modules), in the owner's order (the feel
+ * setting's `library_order`); an emptied area goes too.
+ */
 export function useAreas(): typeof AREAS {
-  return areasFor(useModules().on);
+  return inLibraryOrder(areasFor(useModules().on), useFeel().library_order);
 }
 
 /** The screens the Library lists while those modules are on, as paths: its areas' screens and Status. */
@@ -273,7 +278,9 @@ export function Shell({ route, children }: { route: Route; children: ReactNode }
   const inbox = useInboxCount();
   const [q, setQ] = useState("");
   const [openAreas, toggleArea] = useOpenAreas();
-  const areas = useAreas();
+  const areaOrder = useAreaOrder();
+  const areas = areaOrder.sorted(useAreas());
+  const shownAreas = areas.map((a) => a.id);
   const { on } = useModules();
   const { layout, tabs, label } = useBar();
   useKeyboardOpen();
@@ -329,8 +336,10 @@ export function Shell({ route, children }: { route: Route; children: ReactNode }
             const open = isOpen(area.title);
             const waiting = !open && area.items.some((i) => i.path === "/inbox") ? inbox : 0;
             return (
-              <div key={area.title} className="rail-area">
-                <button type="button" className="rail-group" aria-expanded={open} onClick={() => toggle(area.title)}>
+              <div key={area.id} className={`rail-area${areaOrder.dragging === area.id ? " dragging" : ""}`} {...areaOrder.target(area.id)}>
+                {/* Dragged to a new place, or moved with Alt+Up and Alt+Down: the order is the same on every device. */}
+                <button type="button" className="rail-group" aria-expanded={open} onClick={() => toggle(area.title)}
+                  title="Drag to move, or Alt+Up and Alt+Down" {...areaOrder.handle(area.id, shownAreas)}>
                   <span>{area.title}</span>
                   <span className="rail-group-end">
                     {waiting > 0 && <span className="badge" aria-label={`${waiting} to sort`}>{waiting}</span>}
@@ -402,7 +411,8 @@ function useSummaries(): Record<string, string> {
       const today = new Date().toDateString();
       const soon = Date.now() + 30 * 86_400_000;
       const sortable = of("capture").filter((e) => !e.fields.processed).length;
-      const next = of("task").filter((e) => ["next", "doing"].includes(String(e.fields.status))).length;
+      // To do and Doing; a task left in the old Inbox is in To do (one list since 2026-12-03).
+      const next = of("task").filter((e) => ["next", "doing", "inbox"].includes(String(e.fields.status))).length;
       const remToday = of("task").filter((e) => { const a = taskAlertAt(e.fields); return !!a && new Date(a).toDateString() === today; }).length;
       const renew = of("watch").filter((e) => Date.parse(String(e.fields.due)) < soon).length;
       const monitors = of("monitor");
@@ -412,7 +422,7 @@ function useSummaries(): Record<string, string> {
       const logsToday = of("log").filter((e) => new Date(String(e.fields.at ?? "")).toDateString() === today).length;
       return {
         "/inbox": sortable ? `${sortable} to sort` : "Nothing to sort",
-        "/tasks": [next ? `${next} next` : "Nothing next", remToday ? `${remToday} reminder${remToday === 1 ? "" : "s"} today` : ""].filter(Boolean).join(", "),
+        "/tasks": [next ? `${next} to do` : "Nothing to do", remToday ? `${remToday} reminder${remToday === 1 ? "" : "s"} today` : ""].filter(Boolean).join(", "),
         "/renewals": renew ? `${renew} due in 30 days` : "Nothing due in 30 days",
         "/dashboard": doneToday || logsToday ? [doneToday ? `${doneToday} done today` : "", logsToday ? n(logsToday, "log today", "logs today") : ""].filter(Boolean).join(", ") : "Charts of logs, tasks and sensors",
         "/notes": n(of("note").length, "note", "notes"),
@@ -446,7 +456,11 @@ function useSummaries(): Record<string, string> {
 export function Library() {
   const summaries = useSummaries();
   const inbox = useInboxCount();
-  const areas = useAreas();
+  const areaOrder = useAreaOrder();
+  const areas = areaOrder.sorted(useAreas());
+  const shownAreas = areas.map((a) => a.id);
+  // Change order: Move up and Move down beside each area, for touch screens that cannot drag and for anyone else.
+  const [ordering, setOrdering] = useState(false);
   const [openAreas, toggleArea] = useOpenAreas();
   const pet = usePetName();
   // The phone layout: a main screen left out of the bottom bar is reached from here, like every other screen.
@@ -472,15 +486,26 @@ export function Library() {
         const waiting = area.items.some((i) => i.path === "/inbox") ? inbox : 0;
         const id = `library-${area.title.toLowerCase().replace(/[^a-z]+/g, "-")}`;
         return (
-          <section key={area.title} className={`library-area${open ? " open" : ""}`}>
-            <button type="button" className="item library-head" aria-expanded={open} aria-controls={id} onClick={() => toggleArea(area.title)}>
-              <span className="body">
-                <span className="t">{area.title}</span>
-                {!open && <span className="meta">{area.items.map((i) => (i.path === "/pet" ? pet : i.label)).join(", ")}</span>}
-              </span>
-              {!open && waiting > 0 && <span className="badge" aria-label={`${waiting} to sort`}>{waiting}</span>}
-              <span className="chev" aria-hidden="true">{open ? "▾" : "▸"}</span>
-            </button>
+          <section key={area.id} className={`library-area${open ? " open" : ""}${areaOrder.dragging === area.id ? " dragging" : ""}`} {...areaOrder.target(area.id)}>
+            <div className="library-head-row">
+              <button type="button" className="item library-head" aria-expanded={open} aria-controls={id} onClick={() => toggleArea(area.title)}
+                {...areaOrder.handle(area.id, shownAreas)}>
+                <span className="body">
+                  <span className="t">{area.title}</span>
+                  {!open && <span className="meta">{area.items.map((i) => (i.path === "/pet" ? pet : i.label)).join(", ")}</span>}
+                </span>
+                {!open && waiting > 0 && <span className="badge" aria-label={`${waiting} to sort`}>{waiting}</span>}
+                <span className="chev" aria-hidden="true">{open ? "▾" : "▸"}</span>
+              </button>
+              {ordering && (
+                <span className="library-moves">
+                  <button type="button" className="small ghost" aria-label={`Move ${area.title} up`} title="Move up"
+                    disabled={shownAreas[0] === area.id} onClick={() => areaOrder.move(area.id, shownAreas, -1)}>{"\u2191"}</button>
+                  <button type="button" className="small ghost" aria-label={`Move ${area.title} down`} title="Move down"
+                    disabled={shownAreas[shownAreas.length - 1] === area.id} onClick={() => areaOrder.move(area.id, shownAreas, 1)}>{"\u2193"}</button>
+                </span>
+              )}
+            </div>
             {open && (
               <nav className="list" id={id} aria-label={area.title}>
                 {area.items.map((n) => (
@@ -501,6 +526,16 @@ export function Library() {
           </section>
         );
       })}
+      <div className="row library-order">
+        {ordering ? (
+          <>
+            {!areaOrder.isDefault && <button type="button" className="small ghost" onClick={areaOrder.reset}>Reset order</button>}
+            <button type="button" className="small" onClick={() => setOrdering(false)}>Done</button>
+          </>
+        ) : (
+          <button type="button" className="small ghost" onClick={() => setOrdering(true)}>Change order</button>
+        )}
+      </div>
       <section className="library-area">
         <nav className="list" aria-label="System">
           {SYSTEM.map((n) => (

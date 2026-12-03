@@ -62,7 +62,7 @@ public struct TaskFields: Codable, Equatable, Sendable {
     public var fired: [String]?
     public var linked_id: String?
     public var apple: AppleLink?
-    public init(title: String, notes: String? = nil, status: TaskStatus = .inbox, order: Double = 0, due: String? = nil, block: TaskBlock? = nil, project_id: String? = nil, done_at: String? = nil, parked_reason: String? = nil,
+    public init(title: String, notes: String? = nil, status: TaskStatus = .next, order: Double = 0, due: String? = nil, block: TaskBlock? = nil, project_id: String? = nil, done_at: String? = nil, parked_reason: String? = nil,
                 remind_at: String? = nil, repeat: String? = nil, friction: Friction? = nil, snoozed_until: String? = nil, linked_id: String? = nil) {
         self.title = title; self.notes = notes; self.status = status; self.order = order; self.due = due; self.block = block; self.project_id = project_id; self.done_at = done_at; self.parked_reason = parked_reason
         self.remind_at = remind_at; self.repeat = `repeat`; self.friction = friction; self.snoozed_until = snoozed_until; self.linked_id = linked_id

@@ -190,14 +190,15 @@ struct ProjectDetailView: View {
 
     private func tasksSection(_ tasks: [Entity]) -> some View {
         let doing = tasks.filter { $0.str("status") == "doing" }
-        let next = tasks.filter { $0.str("status") == "next" }.sorted { ($0.number("order") ?? 0) < ($1.number("order") ?? 0) }
+        // To do, a task left in the old Inbox among them (one list since 2026-12-03).
+        let next = tasks.filter { $0.taskStatus == "next" }.sorted { ($0.number("order") ?? 0) < ($1.number("order") ?? 0) }
         let cutoff = Date().addingTimeInterval(-Self.week)
         let done = tasks.filter { $0.str("status") == "done" && (ISO.date($0.string("done_at") ?? $0.updated_at) ?? .distantPast) > cutoff }
             .sorted { ($0.string("done_at") ?? $0.updated_at) > ($1.string("done_at") ?? $1.updated_at) }
-        let other = tasks.filter { ["inbox", "scheduled", "parked"].contains($0.str("status")) }
+        let other = tasks.filter { ["scheduled", "parked"].contains($0.str("status")) }
         return SwiftUI.Section {
             HStack {
-                TextField("Add a next task", text: $quick)
+                TextField("Add a task", text: $quick)
                     .onSubmit { addTask() }
                     .submitLabel(.done)
                 Button("Add") { addTask() }
@@ -205,8 +206,8 @@ struct ProjectDetailView: View {
                     .disabled(quick.trimmingCharacters(in: .whitespaces).isEmpty)
             }
             ForEach(doing) { t in taskRow(t, label: "Doing", color: .blue) }
-            ForEach(next) { t in taskRow(t, label: "Next", color: .green) }
-            ForEach(other) { t in taskRow(t, label: t.str("status").capitalized, color: .secondary) }
+            ForEach(next) { t in taskRow(t, label: "To do", color: .green) }
+            ForEach(other) { t in taskRow(t, label: t.str("status") == "parked" ? "Set aside" : t.str("status").capitalized, color: .secondary) }
             ForEach(done) { t in taskRow(t, label: "Done", color: .secondary) }
             if tasks.isEmpty { Text("No tasks yet. Add the next physical step above.").foregroundStyle(.secondary) }
         } header: {
@@ -314,9 +315,10 @@ struct ProjectDetailView: View {
         defer { busy = false }
         let base = (engine.tasks.map { $0.number("order") ?? 0 }.max() ?? 0) + 1
         for (i, t) in titles.enumerated() {
-            _ = await engine.create(kind: .task, fields: ["title": .string(t), "status": "inbox", "order": .number(base + Double(i)), "project_id": .string(projectId)])
+            // At the end of To do (they went to the Inbox before 2026-12-03, now part of To do).
+            _ = await engine.create(kind: .task, fields: ["title": .string(t), "status": "next", "order": .number(base + Double(i)), "project_id": .string(projectId)])
         }
-        partsMessage = "\(Making.plural(titles.count, "task")) added to the inbox."
+        partsMessage = "\(Making.plural(titles.count, "task")) added to To do."
     }
 
     private func proceduresSection(_ procedures: [Entity]) -> some View {

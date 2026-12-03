@@ -26,7 +26,8 @@ export function conversionFields(kind: string, text: string): Record<string, unk
   const first = t.split("\n")[0].slice(0, 120);
   switch (kind) {
     case "task":
-      return { title: first, notes: t.includes("\n") ? t : undefined, status: "inbox", order: Date.now() };
+      // To do at its end (a time-based order is after the small ones drags give); it went to the Inbox before 2026-12-03.
+      return { title: first, notes: t.includes("\n") ? t : undefined, status: "next", order: Date.now() };
     case "note":
       return { title: first.slice(0, 80), body: t, tags: [], path: `Inbox/${first.slice(0, 60).replace(/[\\/:*?"<>|]/g, "-")}.md` };
     case "reminder":

@@ -337,11 +337,12 @@ public enum TodayBoard {
 
     // MARK: to do
 
-    /// Open tasks in the order to offer them: the one being done, then Next in its order, then the rest (the Inbox,
-    /// which is where tasks from Reminders and captures arrive) in theirs. Tasks that are only a reminder for later
-    /// (scheduled) and parked ones are not offered: the first shows at its time, the second was set aside on purpose.
+    /// Open tasks in the order to offer them: the one being done, then To do in its order. Tasks that are only a
+    /// reminder for later (scheduled) and parked ones are not offered: the first shows at its time, the second was set
+    /// aside on purpose. Until 2026-12-03 the Inbox came after Next; it is part of To do now, so a task the hub has not
+    /// yet moved out of it takes its place by order among the others.
     public static func openTasks(_ tasks: [Entity]) -> [Entity] {
-        let rank: [String: Int] = ["doing": 0, "next": 1, "inbox": 2]
+        let rank: [String: Int] = ["doing": 0, "next": 1, "inbox": 1]
         func order(_ e: Entity) -> Double { e.number("order") ?? .greatestFiniteMagnitude }
         return tasks.filter { !$0.isDeleted && rank[$0.str("status")] != nil }
             .sorted { a, b in

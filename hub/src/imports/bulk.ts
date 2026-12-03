@@ -450,7 +450,8 @@ const googleTasks: Reader = {
           // Google keeps only the date ("2026-11-10T00:00:00.000Z" means Nov 10 wherever the owner is): it stays a date,
           // not midnight UTC, which is the evening before in New York.
           const due = t.due && /^\d{4}-\d{2}-\d{2}/.test(t.due) && !Number.isNaN(Date.parse(t.due)) ? t.due.slice(0, 10) : undefined;
-          hub.store.create("task", { title, status: "inbox", order: Date.now() + job.counts.tasks, ...(t.notes ? { notes: t.notes } : {}), ...(due ? { due } : {}) });
+          // At the end of To do, in the file's order (they went to an Inbox before 2026-12-03, now part of To do).
+          hub.store.create("task", { title, status: "next", order: hub.store.endOfToDo(), ...(t.notes ? { notes: t.notes } : {}), ...(due ? { due } : {}) });
           open.add(title.toLowerCase());
           job.counts.tasks++;
         }

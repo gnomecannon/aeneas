@@ -4,7 +4,8 @@ import EACore
 /// Theme, Today: what Today shows and in what order. The line at the top with its switch, then the cards in their
 /// order, each with a switch, a handle to drag it by (on the iPhone and iPad the list is always in edit mode, so the
 /// handles show; on the Mac a row is dragged as it is) and a line under it saying what it holds; VoiceOver has Move up
-/// and Move down on each card. Then Lists in To do, which opens its own page. The same page and words as the web's
+/// and Move down on each card. Then Work tasks on Today (while work is set up, or while it is off so it can be turned on
+/// again) and Lists in To do, which opens its own page. The same page and words as the web's
 /// (EACore `TodayText`). Saved to the feel setting at once, so every device follows.
 struct TodayPartsSettingsView: View {
     @EnvironmentObject var engine: SyncEngine
@@ -12,6 +13,8 @@ struct TodayPartsSettingsView: View {
     @State private var asksReset = false
     /// Lists in To do is open. A button, not a link: a link in a list that is always in edit mode does not open.
     @State private var showsLists = false
+    /// Whether the hub's work space is on; nil until it answers (`todayWorkSetUp`).
+    @State private var workOn: Bool?
 
     private var setting: TodaySetting { feel.settings.shownToday }
 
@@ -56,6 +59,20 @@ struct TodayPartsSettingsView: View {
                 Text("\(TodayText.drag) \(TodayText.wide)")
             }
             .themedRow()
+            if todayWorkSetUp(engine, workOn: workOn) || !setting.todoWork {
+                SwiftUI.Section {
+                    Toggle(isOn: Binding(get: { setting.todoWork }, set: { feel.setToday(setting.withTodoWork($0)) })) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(TodayText.todoWork)
+                            Text(TodayText.todoWorkNote).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    #if os(macOS)
+                    .toggleStyle(.switch)
+                    #endif
+                }
+                .themedRow()
+            }
             SwiftUI.Section {
                 Button { showsLists = true } label: {
                     HStack {
@@ -85,11 +102,16 @@ struct TodayPartsSettingsView: View {
         .navigationTitle("Today")
         .pageDestination(isPresented: $showsLists) { TodoListsSettingsView() }
         .alert(TodayText.resetAsk, isPresented: $asksReset) {
-            // The parts and their order: which lists fill To do is a choice of its own, and stays.
-            Button(TodayText.reset) { feel.setToday(TodaySetting.standard.withTodoLists(setting.todoLists)) }
+            // The parts and their order: which lists fill To do, and whether Work shows there, are choices of their own,
+            // and stay.
+            Button(TodayText.reset) { feel.setToday(TodaySetting.standard.withTodoLists(setting.todoLists).withTodoWork(setting.todoWork)) }
             Button("Cancel", role: .cancel) {}
         }
         .task { await feel.refresh() }
+        .task(id: engine.client == nil) {
+            guard let c = engine.client, let w = try? await withDeadline(15, { try await c.workSpace() }) else { return }
+            workOn = w.enabled
+        }
     }
 
     /// A part: its switch, its name and what it holds.
@@ -195,7 +217,7 @@ enum TodayDebug {
         let now = feel.settings.shownToday
         let base = order == "default" ? TodaySetting.standard.order : order.map { ids($0) } ?? now.order
         let chosen = lists.map { $0 == "all" ? nil : ids($0) } ?? now.todoLists
-        let next = TodaySetting(order: base, hidden: hidden.map { ids($0) } ?? (order == nil ? now.hidden : []), todoLists: chosen)
+        let next = TodaySetting(order: base, hidden: hidden.map { ids($0) } ?? (order == nil ? now.hidden : []), todoLists: chosen, todoWork: now.todoWork)
         if next != now, next.isValid { feel.setToday(next) }
     }
 }

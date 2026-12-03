@@ -1,7 +1,7 @@
 import { plainError } from "../lib/errors";
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
 import type { Entity, TaskGroup } from "@everythingapp/shared";
-import { NO_LIST as NO_LIST_KEY, completeTaskPatch, listChosen, reopenTaskPatch, restoreTaskPatch, taskAlertAt, taskInLists, undoPatch } from "@everythingapp/shared";
+import { NO_LIST as NO_LIST_KEY, completeTaskPatch, listChosen, listMoveFields, reopenTaskPatch, restoreTaskPatch, shownTaskStatus, taskAlertAt, taskInLists, undoPatch } from "@everythingapp/shared";
 import { useSourceLists, useTaskGroups } from "../lib/sources";
 import { TASK_GROUP_TEXT, TaskGroupEditor } from "../components/TaskGroupEditor";
 import { useEntities } from "../sync/hooks";
@@ -16,7 +16,11 @@ import { EmptyState } from "../components/EmptyState";
 import { snoozeReminder } from "../sync/actions";
 import { dueChip, dueFromInput, dueInputValue } from "../lib/planner";
 
-const STATUSES = ["doing", "next", "inbox", "scheduled", "parked"] as const;
+/**
+ * The sections, in order. Inbox and Next were two until 2026-12-03 and are one now, To do (`next`): almost everything
+ * new went to Next anyway, and "Next" read like a time. A task still stored as `inbox` shows in To do (asToDo).
+ */
+const STATUSES = ["doing", "next", "scheduled", "parked"] as const;
 const ALL = [...STATUSES, "done"] as const;
 type Status = (typeof ALL)[number];
 type TaskF = {
@@ -24,9 +28,14 @@ type TaskF = {
   remind_at?: string; repeat?: string; friction?: "none" | "reason"; snoozed_until?: string; linked_id?: string; apple?: { list_title?: string };
 };
 
-const SECTION_TITLE: Record<string, string> = { doing: "Doing", next: "Next", inbox: "Inbox", scheduled: "Scheduled and reminders", parked: "Set aside" };
+const SECTION_TITLE: Record<string, string> = { doing: "Doing", next: "To do", scheduled: "Scheduled and reminders", parked: "Set aside" };
 /** Each status in words. "parked" is stored as it always was; on screen it is Set aside, which says what it does. */
-export const STATUS_LABEL: Record<Status, string> = { doing: "Doing", next: "Next", inbox: "Inbox", scheduled: "Scheduled", parked: "Set aside", done: "Done" };
+export const STATUS_LABEL: Record<Status, string> = { doing: "Doing", next: "To do", scheduled: "Scheduled", parked: "Set aside", done: "Done" };
+
+/** A task as Tasks shows it: one the hub has not yet moved out of the old Inbox is in To do, so it never disappears. */
+export function asToDo(t: Entity): Entity {
+  return t.fields.status === "inbox" ? { ...t, fields: { ...t.fields, status: shownTaskStatus(t.fields.status) } } : t;
+}
 
 /** What goes in Work, behind the ⓘ beside the switch. The Apple apps say the same (TasksView.swift, TaskScopeText). */
 export const WORK_NOTE = 'Work holds tasks you add under Work, tasks from work Reminders accounts and captures that start with "work:". The rest are Personal. To move one, open it.';
@@ -97,7 +106,8 @@ function writePref(key: string, v: string) {
  * about where they are kept. New group and Edit group beside it make and change them for every device.
  */
 export function Tasks({ focus }: { focus?: string | null } = {}) {
-  const allTasks = useEntities("task");
+  const storedTasks = useEntities("task");
+  const allTasks = useMemo(() => storedTasks.map(asToDo), [storedTasks]);
   const taskGroups = useTaskGroups();
   const sourceLists = useSourceLists();
   /** "personal", "work" or "group:<id>". */
@@ -128,9 +138,12 @@ export function Tasks({ focus }: { focus?: string | null } = {}) {
   const inSpace = useMemo(() => allTasks.filter((t) => (inGroup ? inGroup(t.fields) : t.space === space)), [allTasks, space, inGroup]);
   // In a group: its lists that are on, with tasks or not.
   const groupLists = useMemo(() => (group ? sourceLists.filter((l) => l.on && listChosen(group.lists, l)) : []), [group, sourceLists]);
+  // Every list the hub knows in this space, empty ones too: a list whose last task was dragged out kept no chip, so
+  // nothing could be dragged back into it.
+  const spaceLists = useMemo(() => (group ? [] : sourceLists.filter((l) => l.on && (l.space ?? "personal") === space)), [group, sourceLists, space]);
   const listTitles = useMemo(
-    () => [...new Set([...groupLists.map((l) => l.title), ...inSpace.map(listOf).filter((x): x is string => !!x)])].sort((a, b) => a.localeCompare(b)),
-    [inSpace, groupLists],
+    () => [...new Set([...groupLists.map((l) => l.title), ...spaceLists.map((l) => l.title), ...inSpace.map(listOf).filter((x): x is string => !!x)])].sort((a, b) => a.localeCompare(b)),
+    [inSpace, groupLists, spaceLists],
   );
   // A focused task (from a link) is shown even when it is outside the chosen list.
   const tasks = useMemo(
@@ -207,7 +220,7 @@ export function Tasks({ focus }: { focus?: string | null } = {}) {
     // Made inside a list: the iPhone adds it to that Reminders list.
     const inList = newList ? { apple: { id: "", list: "", list_title: newList } } : {};
     if (at) {
-      // With a reminder time it waits in Scheduled and notifies then, instead of joining Next.
+      // With a reminder time it waits in Scheduled and notifies then, instead of joining To do.
       await createEntity("task", { title: t, status: "scheduled", order: Date.now(), remind_at: at, friction: "none", ...inList }, newSpace);
     } else {
       const nextOnes = allTasks.filter((x) => x.fields.status === "next");
@@ -243,9 +256,9 @@ export function Tasks({ focus }: { focus?: string | null } = {}) {
     void updateEntity(t, { status, ...extra });
   };
 
-  /** Not done: back in Next, at its end. */
+  /** Not done: back in To do, at its end. */
   const reopen = (t: Entity) =>
-    editWithUndo(t, reopenTaskPatch(tasks.filter((x) => x.fields.status === "next").map((x) => x.fields.order as number)), `Back in Next: ${named(t)}`);
+    editWithUndo(t, reopenTaskPatch(tasks.filter((x) => x.fields.status === "next").map((x) => x.fields.order as number)), `Back in To do: ${named(t)}`);
 
   const remove = (t: Entity) => {
     void softDelete(t);
@@ -317,14 +330,20 @@ export function Tasks({ focus }: { focus?: string | null } = {}) {
     });
   };
 
-  const dnd = (t: Entity) =>
-    t.fields.status === "next"
+  // Every row can be picked up and dropped on a list's chip; within To do a drop also reorders.
+  const dnd = (t: Entity) => ({
+    draggable: true,
+    onDragStart: (e: DragEvent) => {
+      setDrag(t.id);
+      e.dataTransfer.effectAllowed = "move";
+      e.dataTransfer.setData("text/plain", t.id);
+    },
+    onDragEnd: () => {
+      setDrag(null);
+      setOver(null);
+    },
+    ...(t.fields.status === "next"
       ? {
-          draggable: true,
-          onDragStart: (e: DragEvent) => {
-            setDrag(t.id);
-            e.dataTransfer.effectAllowed = "move";
-          },
           onDragOver: (e: DragEvent) => {
             e.preventDefault();
             setOver(t.id);
@@ -336,12 +355,20 @@ export function Tasks({ focus }: { focus?: string | null } = {}) {
             setDrag(null);
             setOver(null);
           },
-          onDragEnd: () => {
-            setDrag(null);
-            setOver(null);
-          },
         }
-      : {};
+      : {}),
+  });
+
+  // A task dropped on a list's chip moves to that list, as a drag onto a list in Reminders does.
+  const dropOnList = async (id: string, title: string | null) => {
+    const t = tasks.find((x) => x.id === id) ?? inSpace.find((x) => x.id === id);
+    if (!t) return;
+    const apple = listMoveFields(t.fields.apple, title);
+    if (!apple) return;
+    const before = t.fields.apple ?? null;
+    await updateEntity(t, { apple });
+    setUndo({ text: `Moved to ${title ?? "No list"}: ${named(t)}`, run: () => void updateEntity(t, { apple: before }) });
+  };
 
   const nextCount = tasks.filter((x) => x.fields.status === "next").length;
   // What the ⓘ beside the switch says: what a group is, or what goes in Work.
@@ -471,7 +498,8 @@ export function Tasks({ focus }: { focus?: string | null } = {}) {
                     value={toLocalInput(f.remind_at)}
                     onChange={(e) => {
                       const at = fromLocalInput(e.target.value) ?? null;
-                      void updateEntity(t, { remind_at: at, snoozed_until: null, ...(at && f.status === "inbox" ? { status: "scheduled" } : {}) });
+                      // An Inbox task went to Scheduled here; To do (since 2026-12-03) keeps a task where it is, as Next did.
+                      void updateEntity(t, { remind_at: at, snoozed_until: null });
                     }}
                   />
                 </div>
@@ -544,7 +572,7 @@ export function Tasks({ focus }: { focus?: string | null } = {}) {
                 )}
                 {f.status !== "next" && (
                   <button className="small" onClick={() => setStatus(t, "next")}>
-                    Next
+                    To do
                   </button>
                 )}
                 {f.status !== "done" && (
@@ -553,7 +581,7 @@ export function Tasks({ focus }: { focus?: string | null } = {}) {
                   </button>
                 )}
                 {f.status !== "parked" && f.status !== "done" && (
-                  <button className="small" onClick={() => setStatus(t, "parked")} title="Out of Next until you bring it back, with the reason">
+                  <button className="small" onClick={() => setStatus(t, "parked")} title="Out of To do until you bring it back, with the reason">
                     Set aside
                   </button>
                 )}
@@ -576,9 +604,9 @@ export function Tasks({ focus }: { focus?: string | null } = {}) {
 
   // Scheduled ones (reminders among them) read best by when they notify.
   const byAlert = (a: Entity, b: Entity) => (taskAlertAt(a.fields) ?? "9") < (taskAlertAt(b.fields) ?? "9") ? -1 : 1;
-  // Next shows while empty too, for its New task row.
+  // To do shows while empty too, for its New task row.
   const groups = STATUSES.map((s) => ({ s, items: tasks.filter((t) => t.fields.status === s).sort(s === "scheduled" ? byAlert : byOrder) })).filter((g) => g.items.length || g.s === "next");
-  // The last row of Next, as in Reminders and Things: Enter adds the task and keeps the box for the next one; Escape
+  // The last row of To do, as in Reminders and Things: Enter adds the task and keeps the box for the next one; Escape
   // empties it. With a reminder time it waits in Scheduled instead.
   const newTaskRow = (
     <form
@@ -663,9 +691,9 @@ export function Tasks({ focus }: { focus?: string | null } = {}) {
           <div className="list-chips" role="tablist" aria-label="Lists">
             <ListChip title="All" count={openIn(() => true)} on={!listFilter} onClick={() => chooseList("")} />
             {listTitles.map((l) => (
-              <ListChip key={l} title={l} count={openIn((t) => listOf(t) === l)} on={listFilter === l} onClick={() => chooseList(l)} />
+              <ListChip key={l} title={l} count={openIn((t) => listOf(t) === l)} on={listFilter === l} onClick={() => chooseList(l)} onDropTask={(id) => void dropOnList(id, l)} />
             ))}
-            {looseCount > 0 && <ListChip title="No list" count={looseCount} on={listFilter === NO_LIST} onClick={() => chooseList(NO_LIST)} />}
+            {looseCount > 0 && <ListChip title="No list" count={looseCount} on={listFilter === NO_LIST} onClick={() => chooseList(NO_LIST)} onDropTask={(id) => void dropOnList(id, null)} />}
           </div>
         )}
       </div>
@@ -708,9 +736,27 @@ function ScopeTab({ title, on, onClick }: { title: string; on: boolean; onClick:
   );
 }
 
-function ListChip({ title, count, on, onClick }: { title: string; count: number; on: boolean; onClick: () => void }) {
+function ListChip({ title, count, on, onClick, onDropTask }: { title: string; count: number; on: boolean; onClick: () => void; onDropTask?: (id: string) => void }) {
+  const [target, setTarget] = useState(false);
+  const drop = onDropTask
+    ? {
+        onDragOver: (e: DragEvent) => {
+          if (!e.dataTransfer.types.includes("text/plain")) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "move";
+          setTarget(true);
+        },
+        onDragLeave: () => setTarget(false),
+        onDrop: (e: DragEvent) => {
+          e.preventDefault();
+          setTarget(false);
+          const id = e.dataTransfer.getData("text/plain");
+          if (id) onDropTask(id);
+        },
+      }
+    : {};
   return (
-    <button type="button" role="tab" aria-selected={on} className={`list-chip${on ? " on" : ""}`} onClick={onClick} aria-label={`${title}, ${count} open`}>
+    <button type="button" role="tab" aria-selected={on} className={`list-chip${on ? " on" : ""}${target ? " drop" : ""}`} onClick={onClick} aria-label={`${title}, ${count} open`} {...drop}>
       <span>{title}</span>
       {count > 0 && <span className="n">{count}</span>}
     </button>

@@ -254,6 +254,32 @@ export class Store {
     return this.apply(patch).entity;
   }
 
+  /**
+   * The order that puts a task at the end of To do (status `next`): one past the highest there now. Since 2026-12-03
+   * Inbox and Next are one list, To do; whatever arrives (a new Apple Reminders item, a capture, an import) queues
+   * after what the owner put in order. `except` leaves out the task being placed.
+   */
+  endOfToDo(except?: string): number {
+    let max = 0;
+    for (const t of this.listWhere("task", [{ key: "status", is: "next" }])) {
+      const o = t.fields.order;
+      if (t.id !== except && typeof o === "number" && Number.isFinite(o) && o > max) max = o;
+    }
+    return Math.floor(max) + 1;
+  }
+
+  /**
+   * One-time move of the tasks still in the old Inbox into To do (`next`), oldest first, after what is there now.
+   * Idempotent: once none is left it reads only the few rows SQLite finds by status and writes nothing.
+   */
+  migrateInboxTasks(): number {
+    const inbox = this.listWhere("task", [{ key: "status", is: "inbox" }]).sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+    if (!inbox.length) return 0;
+    const base = this.endOfToDo();
+    inbox.forEach((t, i) => this.patch(t.id, { status: "next", order: base + i }));
+    return inbox.length;
+  }
+
   /** Patch an existing entity with a hub timestamp. Hub-side writes always win over the field's current ts. */
   patch(id: string, fields: Record<string, unknown>, ts?: string): Entity {
     const cur = this.get(id);
@@ -324,7 +350,15 @@ export class Store {
           if (p && p <= future && p >= ts) ts = new Date(Date.parse(p) + 1).toISOString();
         }
       }
-      const patch: Patch = { ...input, ts };
+      // Since 2026-12-03 Inbox and Next are one list, To do (`next`). A task written into the old Inbox, by an app from
+      // before or a client sending old data again, goes to the end of To do instead: no device shows an Inbox any more.
+      let fieldsIn = input.fields;
+      if (input.kind === "task" && fieldsIn.status === "inbox") {
+        const wins = !prev || !prev.field_ts.status || prev.field_ts.status > future || ts > prev.field_ts.status;
+        fieldsIn = { ...fieldsIn, status: "next" };
+        if (wins && prev?.fields.status !== "next") fieldsIn.order = this.endOfToDo(input.id);
+      }
+      const patch: Patch = { ...input, ts, fields: fieldsIn };
       if (prev && prev.kind !== patch.kind) throw new StoreError(409, `kind mismatch: entity is ${prev.kind}`);
       // A move between spaces goes by last writer wins like a field, its stamp kept as `field_ts.space`: an edit queued
       // on a device before the move (older builds name the space they saw in every patch) no longer moves it back.

@@ -127,19 +127,21 @@ enum Section: String, CaseIterable, Identifiable, Hashable, Codable {
     /// Library: every screen that is not a tab, grouped by area of life, the same on every device (the web's `AREAS`
     /// and each module's `group` on the hub; CONTRACT.md, Modules). Since 2026-11-25 People and Media are areas of their
     /// own, Mail is in Plan, Renewals in Life admin, the Dashboard in Body and home, and the Wiki and Recall quiz in Notes.
+    /// They are listed here in their default order; each has the id the Library's order names it by (EACore
+    /// `LibraryOrder.areas`, the same ids in the same order), and the owner's order puts them in theirs.
     static let areas: [LibraryArea] = [
-        LibraryArea(title: "Plan", sections: [.inbox, .tasks, .week, .mail]),
-        LibraryArea(title: "Notes", sections: [.notes, .reference, .wiki, .quiz]),
-        LibraryArea(title: "People", sections: [.people, .memory]),
+        LibraryArea(id: "plan", title: "Plan", sections: [.inbox, .tasks, .week, .mail]),
+        LibraryArea(id: "notes", title: "Notes", sections: [.notes, .reference, .wiki, .quiz]),
+        LibraryArea(id: "people", title: "People", sections: [.people, .memory]),
         // What you watch, play and listen to. Music is the Apple Music taste this iPhone, iPad or Mac reads.
-        LibraryArea(title: "Media", sections: [.films, .games, .listening]),
-        LibraryArea(title: "Body and home", sections: [.health, .logs, .dashboard, .pet, .food]),
-        LibraryArea(title: "Life admin", sections: [.renewals, .lists, .calc]),
-        LibraryArea(title: "Making", sections: [.projects, .procedures, .music, .images]),
+        LibraryArea(id: "media", title: "Media", sections: [.films, .games, .listening]),
+        LibraryArea(id: "body_home", title: "Body and home", sections: [.health, .logs, .dashboard, .pet, .food]),
+        LibraryArea(id: "life_admin", title: "Life admin", sections: [.renewals, .lists, .calc]),
+        LibraryArea(id: "making", title: "Making", sections: [.projects, .procedures, .music, .images]),
         // Since 2026-11-19 one screen: a card per machine, service and place, each opening its page (checks, readings,
         // fix notes, changes, snippets). Machine pages, the change journal and snippets stay sections for links,
         // notifications and Spotlight, reached from the Overview. With Machines off, the home sensors are Sensors.
-        LibraryArea(title: "Tech", sections: [.ops, .sensors]),
+        LibraryArea(id: "tech", title: "Tech", sections: [.ops, .sensors]),
     ]
     /// iPad and Mac: the tabs first, then the Library areas as sidebar groups.
     static let primary: [Section] = [.today, .assistant, .capture, .search]
@@ -189,9 +191,10 @@ struct SignInReturn: Equatable {
 }
 
 struct LibraryArea: Identifiable, Hashable {
+    /// The id the Library's order names it by (`LibraryOrder.areas`).
+    let id: String
     let title: String
     let sections: [Section]
-    var id: String { title }
 }
 
 @MainActor
@@ -748,11 +751,20 @@ final class AppModel: ObservableObject {
 
     /// The Library with screens of switched off modules left out (and Sensors while Machines is on), and areas with
     /// nothing left dropped.
-    var libraryAreas: [LibraryArea] {
-        Section.areas.compactMap { a in
-            let shown = a.sections.filter { shows($0) && !($0.hiddenWhileOn.map(isOn) ?? false) }
-            return shown.isEmpty ? nil : LibraryArea(title: a.title, sections: shown)
-        }
+    /// They are in the owner's order (the feel setting's `library_order`), the same on every device.
+    var libraryAreas: [LibraryArea] { libraryAreas(in: FeelController.shared.settings.libraryOrder) }
+
+    /// The same, in the order given: the one a drag shows before it is let go.
+    func libraryAreas(in order: [String]) -> [LibraryArea] {
+        let rank = Dictionary(order.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+        return Section.areas
+            .compactMap { a -> LibraryArea? in
+                let shown = a.sections.filter { shows($0) && !($0.hiddenWhileOn.map(isOn) ?? false) }
+                return shown.isEmpty ? nil : LibraryArea(id: a.id, title: a.title, sections: shown)
+            }
+            .enumerated()
+            .sorted { (rank[$0.element.id] ?? order.count + $0.offset, $0.offset) < (rank[$1.element.id] ?? order.count + $1.offset, $1.offset) }
+            .map(\.element)
     }
 
     /// Fetch the switches, the alert switches with them (the engine holds those); offline keeps the cached ones. The

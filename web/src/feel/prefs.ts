@@ -1,4 +1,4 @@
-import { defaultBar, defaultToday, readBar, readHiddenCalendars, readToday, type Bar, type CalendarColor, type TodaySetting } from "@everythingapp/shared";
+import { defaultBar, defaultToday, readBar, readHiddenCalendars, readLibraryOrder, readToday, type Bar, type CalendarColor, type TodaySetting } from "@everythingapp/shared";
 import { KEYS, SCALES, SHAPES, SYNTHS, THEMES, type Key, type Scale, type ShapeName, type Synth, type Theme } from "./theory";
 
 /** A saved tap palette, chosen as `custom:<id>`. */
@@ -62,6 +62,8 @@ export interface Feel {
   today: TodaySetting;
   /** The calendars whose events the Week screen leaves out, by key (Week, Calendars). */
   hidden_calendars: string[];
+  /** The order of the Library's areas, by id (packages/shared `library.ts`); `[]` is the default order. */
+  library_order: string[];
 }
 
 export interface FeelView extends Feel {
@@ -120,6 +122,7 @@ export const DEFAULT_FEEL: FeelView = {
   bar: defaultBar(),
   today: defaultToday(),
   hidden_calendars: [],
+  library_order: [],
   effective: { key: "C", scale: "major_pentatonic", from: null },
 };
 
@@ -223,6 +226,9 @@ export function cleanPatch(raw: unknown): Partial<Feel> {
   // And for the Week screen's hidden calendars.
   const hidden = readHiddenCalendars(r.hidden_calendars);
   if (hidden) out.hidden_calendars = hidden;
+  // And for the Library's order.
+  const order = readLibraryOrder(r.library_order);
+  if (order) out.library_order = order;
   return out;
 }
 

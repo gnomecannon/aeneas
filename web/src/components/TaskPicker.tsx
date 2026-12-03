@@ -6,12 +6,12 @@ import { fmtDue } from "../lib/planner";
 import { openTasks } from "../lib/todayBoard";
 
 /**
- * One tap schedules: a short list of open tasks (Next, then the Inbox) for a free slot. The caller does the
- * scheduling and closes the picker. Kept to one thing per row so it reads at 390 px.
+ * One tap schedules: a short list of open tasks (To do) for a free slot. The caller does the scheduling and closes the
+ * picker. Kept to one thing per row so it reads at 390 px.
  */
 export function TaskPicker({ title, onPick, onClose, busy, error }: { title: string; onPick: (t: Entity) => void; onClose: () => void; busy?: boolean; error?: string | null }) {
-  // Next first, then the Inbox, each in its own order: tasks from Reminders and captures arrive in the Inbox, and a
-  // picker of Next alone was empty for anyone who never sorts them (the Apple app's picker offers both as well).
+  // To do in its order. It offered Next, then the Inbox, until the two became To do (2026-12-03); a task the hub has
+  // not yet moved out of the old Inbox is still offered.
   const next = openTasks(useEntities("task", (e) => (e.fields.status === "next" || e.fields.status === "inbox") && !e.fields.block));
   useEscape(useCallback(() => onClose(), [onClose]));
   // It opens above the timeline, out of sight on a phone when Schedule here was low on the page: brought into view,

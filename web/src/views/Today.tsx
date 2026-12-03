@@ -1,6 +1,9 @@
 import { plainError } from "../lib/errors";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
-import { datePhrase, datesSoon, peopleInPlans, plansToday, startedTask, taskInLists, todayCards, todayShowsTop, todayTodoLists, type Entity } from "@everythingapp/shared";
+import {
+  TODO_SCOPES, datePhrase, datesSoon, inTodoScope, peopleInPlans, plansToday, startedTask, taskInLists, todayCards, todayShowsTop, todayTodoLists, todoScope,
+  todoScopesShown, workSetUp, type Entity, type TodoScope,
+} from "@everythingapp/shared";
 import { useHubPoll } from "../sync/useHubPoll";
 import { usePoll } from "../lib/usePoll";
 import { localToday, scheduleTask, unscheduleTask, conflictMessage, renewWatch } from "../sync/planner";
@@ -17,7 +20,11 @@ import { TaskPicker } from "../components/TaskPicker";
 import { createEntity, updateEntity } from "../sync/edits";
 import { SOURCE, ackReminder, completeTask, snoozeFor } from "../sync/actions";
 import { DIARY_DAY_START, diaryToday, regularMeds } from "../lib/today";
-import { freeLine, needsYou, nowLine, nowWords, openTasks, soFar, todayColumns, todayNumbers, tomorrowLines, type Need, type TodaySection } from "../lib/todayBoard";
+import {
+  freeLine, needsYou, nowLine, nowWords, openTasks, rememberTodoScope, rememberedTodoScope, soFar, todayColumns, todayNumbers, todoClear, tomorrowLines,
+  type Need, type TodaySection,
+} from "../lib/todayBoard";
+import { useWorkOn } from "../lib/workSpace";
 import { dueReminders, hasReminder } from "../lib/reminders";
 import { TONE_DOT, lookTone, needsALook, techLight, watchedLine, type Look, type Tone } from "../lib/tech";
 import type { OpsData } from "../lib/ops";
@@ -25,7 +32,7 @@ import type { SensorRow } from "../sync/api";
 import { AckControl, ProposeFix } from "./Ops";
 import { useLocalDate } from "../lib/useLocalDate";
 import { useFeel } from "../feel/store";
-import { TODAY_TEXT } from "./settings/TodayParts";
+import { TODAY_TEXT, TODO_SCOPE_TEXT } from "./settings/TodayParts";
 import { useSourceLists } from "../lib/sources";
 import { invitationsNeed } from "../lib/invitations";
 import { fixPath } from "../lib/connectionProblems";
@@ -139,10 +146,22 @@ export function Today() {
   const todoLists = todayTodoLists(setting);
   const todoKey = todoLists?.join("\n") ?? null;
   const inTodo = useMemo(() => (todoLists ? taskInLists(todoLists, sourceLists) : null), [todoKey, sourceLists]);
-  const onlyTodo = useCallback((e: Entity) => !inTodo || inTodo(e.fields), [inTodo]);
-  const todoTasks = useMemo(() => (inTodo ? allTasks.filter(onlyTodo) : allTasks), [allTasks, inTodo, onlyTodo]);
+  // Then All, Personal or Work on top: offered while work is set up (Tasks' rule) and Work tasks on Today is on, else
+  // Personal. The last choice is this device's, kept for the next time Today opens.
+  const workOn = useWorkOn();
+  const workTask = useMemo(() => allTasks.some((x) => x.space === "work"), [allTasks]);
+  const scopesShown = todoScopesShown(setting, workSetUp(workOn, workTask, sourceLists.some((l) => l.space === "work")));
+  const [remembered, setRemembered] = useState(() => rememberedTodoScope());
+  const scope = todoScope(remembered, scopesShown);
+  const chooseScope = (next: TodoScope) => {
+    setRemembered(next);
+    rememberTodoScope(next);
+  };
+  const onlyTodo = useCallback((e: Entity) => inTodoScope(e.space, scope) && (!inTodo || inTodo(e.fields)), [inTodo, scope]);
+  const todoTasks = useMemo(() => (inTodo || scope !== "all" ? allTasks.filter(onlyTodo) : allTasks), [allTasks, inTodo, scope, onlyTodo]);
   const open = useMemo(() => openTasks(todoTasks), [todoTasks]);
-  // The task you started, among To do's lists, gets the card with its buttons; never the first task in Next.
+  // The task you started, among To do's lists and in the space chosen, gets the card with its buttons; never the first
+  // task in To do.
   const current = useMemo(() => startedTask(todoTasks), [todoTasks]);
   const rest = open.filter((x) => x.id !== current?.id);
   // The line at the top follows the task you started whatever its list.
@@ -292,7 +311,18 @@ export function Today() {
     ),
     todo: (
       <section className="card tcard todo" aria-label="To do">
-        <h2>To do {open.length > 0 && <span className="count quiet">{open.length} open</span>}</h2>
+        <div className="todo-head">
+          <h2>To do {open.length > 0 && <span className="count quiet">{open.length} open</span>}</h2>
+          {scopesShown && (
+            <div className="seg seg-sm" role="group" aria-label={TODAY_TEXT.todoShow}>
+              {TODO_SCOPES.map((s) => (
+                <button key={s} type="button" className={scope === s ? "on" : ""} aria-pressed={scope === s} onClick={() => chooseScope(s)}>
+                  {TODO_SCOPE_TEXT[s]}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
         {current && <StartedCard task={current} />}
         {rest.length > 0 && (
           <ul className="todo-list">
@@ -314,7 +344,7 @@ export function Today() {
         {open.length === 0 && (todoLists?.length === 0 ? (
           <p className="muted small" style={{ margin: 0 }}>{TODAY_TEXT.noneChosen} <a href="#/settings/theme/today">{TODAY_TEXT.edit}</a></p>
         ) : (
-          <p className="today-clear"><span className="dot up" aria-hidden="true" /> No open tasks.</p>
+          <p className="today-clear"><span className="dot up" aria-hidden="true" /> {todoClear(scope, scopesShown)}</p>
         ))}
         {rest.length > TODO_SHOWN && <a href="#/tasks" className="small more">All {open.length} in Tasks</a>}
         {rowErr?.key.startsWith("todo:") && <div className="error" role="alert">{rowErr.text}</div>}

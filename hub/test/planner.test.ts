@@ -101,7 +101,7 @@ test("planner: schedule answers 409 with the conflict, force overrides, unschedu
   try {
     runSeed(t.hub.store, t.hub.cfg.seedDir);
     const a = t.hub.store.create("task", { title: "Write the runbook", status: "next", order: 1 });
-    const b = t.hub.store.create("task", { title: "Flash the ESP32", status: "inbox", order: 2 });
+    const b = t.hub.store.create("task", { title: "Flash the ESP32", status: "next", order: 2 });
 
     // Inside the Work blackout.
     let res = await t.api("/planner/schedule", { method: "POST", json: { task_id: a.id, start: iso(2026, 10, 19, 10) } });

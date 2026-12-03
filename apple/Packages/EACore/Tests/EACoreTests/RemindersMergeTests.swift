@@ -30,6 +30,35 @@ final class RemindersMergeTests: XCTestCase {
         XCTAssertEqual(RemindersMerge.plan(items: [item("X3", work: true)], tasks: [], state: [:], presentLists: ["W"], createsInApple: false, workOff: false, now: now).taskPatches.first?.space, .work)
     }
 
+    func testNewAppleItemsWithNoTimeGoToTheEndOfToDoInTheOrderTheyCome() {
+        // Inbox and Next became one list, To do (2026-12-03): an item with no time lands in To do, after what the owner
+        // put in order there, never in the old Inbox. Tasks elsewhere (done, scheduled, a stray inbox one) do not count.
+        let tasks = [task("A", ["title": "Water the plants", "status": "next", "order": 4]),
+                     task("B", ["title": "Call Jamie", "status": "next", "order": 9]),
+                     task("C", ["title": "Old", "status": "done", "order": 50]),
+                     task("D", ["title": "Gone", "status": "next", "order": 70], deleted: true)]
+        let p = RemindersMerge.plan(items: [item("X2", title: "Dish soap"), item("X1", title: "Hair ties"), item("X3", title: "Vet", remind: "2026-10-29T15:00:00.000Z")],
+                                    tasks: tasks, state: [:], presentLists: ["P"], createsInApple: false, workOff: false, now: now)
+        let made = Dictionary(uniqueKeysWithValues: p.taskPatches.map { ($0.fields["title"]?.stringValue ?? "", $0) })
+        XCTAssertEqual(made["Hair ties"]?.fields["status"]?.stringValue, "next")
+        XCTAssertEqual(made["Hair ties"]?.fields["order"]?.doubleValue, 10)
+        XCTAssertEqual(made["Dish soap"]?.fields["status"]?.stringValue, "next")
+        XCTAssertEqual(made["Dish soap"]?.fields["order"]?.doubleValue, 11)
+        XCTAssertEqual(made["Vet"]?.fields["status"]?.stringValue, "scheduled", "one with a time still waits in Scheduled")
+        XCTAssertFalse(p.taskPatches.contains { $0.fields["status"]?.stringValue == "inbox" })
+    }
+
+    func testAnItemOpenedAgainInAppleWithNoTimeGoesToTheEndOfToDo() {
+        let id = RemindersMerge.taskId(forExternal: "X1")
+        var finished = item(done: true); finished.doneAt = "2026-10-28T09:00:00.000Z"
+        let agreed = SyncedReminder(taskId: id, localId: "L-X1", fields: RemindersMerge.fields(of: finished))
+        let link: JSONValue = .object(["id": "X1", "list": "P", "list_title": "Personal"])
+        let tasks = [task(id, ["title": "Buy filament", "status": "done", "order": 1, "apple": link]), task("B", ["title": "Call Alex", "status": "next", "order": 6])]
+        let p = RemindersMerge.plan(items: [item()], tasks: tasks, state: ["X1": agreed], presentLists: ["P"], createsInApple: false, workOff: false, now: now)
+        XCTAssertEqual(p.taskPatches.first?.fields["status"]?.stringValue, "next")
+        XCTAssertEqual(p.taskPatches.first?.fields["order"]?.doubleValue, 7)
+    }
+
     func testOneSidedChangesGoAcrossAndBothSidedTakesTheNewer() {
         let id = RemindersMerge.taskId(forExternal: "X1")
         let agreed = SyncedReminder(taskId: id, localId: "L-X1", fields: RemindersMerge.fields(of: item()))

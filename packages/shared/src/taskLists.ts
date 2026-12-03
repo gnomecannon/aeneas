@@ -168,3 +168,21 @@ export function withTaskGroup(groups: readonly TaskGroup[], group: TaskGroup): T
 export function withoutTaskGroup(groups: readonly TaskGroup[], id: string): TaskGroup[] {
   return groups.filter((g) => g.id !== id);
 }
+
+/**
+ * The task's `apple` field after a drop on a list's chip (web, since 2026-12-03; EACore `moveTask(_:toList:)` is the
+ * same rule): the list kept by name, and the iPhone moves the Apple item to match. No list (null) leaves a task out of
+ * every list, but one already in Apple Reminders cannot leave every list there, so it stays where it is. Null when
+ * nothing would change.
+ */
+export function listMoveFields(apple: unknown, title: string | null): Record<string, unknown> | null {
+  const link: Record<string, unknown> = apple && typeof apple === "object" ? { ...(apple as Record<string, unknown>) } : { id: "", list: "" };
+  const linked = typeof link.id === "string" && link.id !== "";
+  const target = title ?? "";
+  if (!title && linked) return null;
+  if ((typeof link.list_title === "string" ? link.list_title : "") === target) return null;
+  link.list_title = target;
+  if (!("id" in link)) link.id = "";
+  if (!("list" in link)) link.list = "";
+  return link;
+}

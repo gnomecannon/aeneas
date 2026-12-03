@@ -168,7 +168,7 @@ struct ProjectRow: View {
         let f = Making.project(project)
         let rows = Making.partRows(f.parts ?? [], inventory: engine.list(.inventory))
         let missing = rows.filter { $0.missing > 0 }.count
-        let next = engine.tasks.filter { $0.str("project_id") == project.id && ["next", "doing"].contains($0.str("status")) }.count
+        let next = engine.tasks.filter { $0.str("project_id") == project.id && ["next", "doing"].contains($0.taskStatus) }.count
         VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .firstTextBaseline) {
                 Text(StyleGuard.dashes(f.name ?? "Untitled")).font(.headline)
@@ -182,7 +182,7 @@ struct ProjectRow: View {
                 Text("No definition of done yet").font(.subheadline).foregroundStyle(.secondary)
             }
             HStack(spacing: 10) {
-                if next > 0 { Label("\(next) next", systemImage: "list.bullet") }
+                if next > 0 { Label("\(next) to do", systemImage: "list.bullet") }
                 if !rows.isEmpty {
                     if missing > 0 {
                         Label("\(missing) of \(rows.count) parts missing", systemImage: "exclamationmark.circle").foregroundStyle(.warnText)

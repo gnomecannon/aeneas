@@ -19,7 +19,8 @@ struct WatchNowView: View {
                 let toStart = Array(engine.upNext.prefix(3))
                 if !toStart.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Next tasks").font(.caption2).foregroundStyle(.secondary)
+                        // To do, as Tasks names the list ("Next tasks" until 2026-12-03, which read like a time).
+                        Text("To do").font(.caption2).foregroundStyle(.secondary)
                         ForEach(toStart) { n in
                             // A tap starts it: it is then the task on the line.
                             Button { Task { await engine.startTask(n.id); WKHaptic.click() } } label: {
@@ -75,7 +76,7 @@ struct WatchNowView: View {
                 Button { Task { await engine.skip(started.id); WKHaptic.click() } } label: {
                     Label("Skip", systemImage: "forward").frame(maxWidth: .infinity, minHeight: 44)
                 }
-                .accessibilityHint("Back to the end of Next")
+                .accessibilityHint("Back to the end of To do")
                 if let then = plan.then(at: date) {
                     Text(StyleGuard.dashes(then.text)).font(.caption2).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 }

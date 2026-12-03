@@ -591,6 +591,9 @@ table.proof .narrow { display: none; }
 .today-col { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .today .tcard { margin: 0; padding: 12px 14px 14px; }
 .today .tcard > h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-2); }
+/* To do's name with All, Personal and Work beside it; on a narrow card the buttons go under the name. */
+.today .todo-head { display: flex; align-items: center; justify-content: space-between; gap: 6px 10px; flex-wrap: wrap; margin: 0 0 10px; }
+.today .todo-head > h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-2); }
 .today .tcard h3 { margin: 12px 0 4px; font-size: 12px; }
 .today .tcard > h2 + h3 { margin-top: 0; }
 .today .count { background: var(--accent); color: var(--accent-text); border-radius: 10px; font-size: 12px; line-height: 18px; min-width: 18px; padding: 0 6px; text-align: center; letter-spacing: 0; font-variant-numeric: tabular-nums; }
@@ -1144,6 +1147,13 @@ button.link.danger { color: var(--danger-text); }
 .library-head .meta { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
 .library-head .chev { color: var(--muted); flex: none; font-size: 16px; }
 .library-area.open .list { padding-left: 12px; }
+/* The Library's order: an area being dragged fades where it is, and Change order puts Move up and Move down beside each. */
+.library-area.dragging, .rail-area.dragging { opacity: 0.45; }
+.library-head-row { display: flex; align-items: stretch; gap: 6px; }
+.library-head-row .library-head { flex: 1; min-width: 0; }
+.library-moves { display: flex; flex-direction: column; justify-content: center; gap: 4px; }
+.library-moves button { min-width: 36px; }
+.library-order { justify-content: flex-end; gap: 8px; }
 .library-row { justify-content: space-between; align-items: center; color: inherit; }
 .library-row .body { display: flex; flex-direction: column; gap: 2px; }
 .library-row .t { font-size: 16px; }
@@ -1433,6 +1443,8 @@ textarea.capture-box { field-sizing: content; min-height: 9.5em; max-height: 60v
 .list-chip { flex: none; display: inline-flex; align-items: center; gap: 6px; border: 1px solid transparent; background: var(--surface-2); border-radius: 999px; padding: 5px 12px; font: inherit; font-size: 14px; color: var(--text); cursor: pointer; min-height: 0; }
 .list-chip .n { font-size: 12px; color: var(--text-2); font-variant-numeric: tabular-nums; }
 .list-chip.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, var(--surface)); font-weight: 600; }
+/* A task dragged over a list's chip: the list that takes it when dropped. */
+.list-chip.drop { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 30%, var(--surface)); transform: scale(1.06); }
 
 /* Charts (Dashboard tiles, sensor graphs on Ops): plain SVG scaled to the card's width. */
 .chart { margin: 6px 0 2px; display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto; column-gap: 6px; }

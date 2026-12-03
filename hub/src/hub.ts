@@ -260,6 +260,9 @@ export function createHub(cfg: Config): Hub {
   installProjectHooks(hub);
   migrateRemindersToTasks(store);
   migrateRunbookTitles(store);
+  // Inbox and Next became one list, To do (2026-12-03): tasks still in the old Inbox move to its end, oldest first.
+  const toDo = store.migrateInboxTasks();
+  if (toDo) console.log(`[tasks] ${toDo} task(s) from the old Inbox moved to the end of To do`);
   const cups = migrateCaffeineToCups(store);
   if (cups) console.log(`[health] ${cups} caffeine log(s) in mg now kept in cups`);
   const sealed = store.sealWorkRows();

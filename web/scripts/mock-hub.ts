@@ -878,7 +878,7 @@ function seed() {
   create("task", { title: "Move the notes export to nas01", status: "next", order: 2 });
   create("task", { title: "Cancel the unused domain renewal", status: "next", order: 3, due: hoursAhead(80) });
   create("task", { title: "Check Proxmox backup job output", status: "next", order: 4 });
-  create("task", { title: "Sort the parts bin", status: "inbox", order: 5 });
+  create("task", { title: "Sort the parts bin", status: "next", order: 5 });
   create("task", { title: "Rewrite the photo sorter in Go", status: "parked", order: 6, parked_reason: "Scope. Finish the import first." });
   create("task", { title: "Set up Tailscale on mini-pc", status: "done", order: 7, done_at: hoursAgo(20) });
   create("reminder", { title: "Take evening meds", at: hoursAhead(0.5), repeat: "every 1 days", friction: "reason" });
@@ -1535,7 +1535,7 @@ const server = http.createServer(async (req, res) => {
         let fields: Record<string, unknown> = cls.fields;
         if (kind === "none") {
           kind = b.text.length > 140 ? "note" : "task";
-          fields = kind === "note" ? { title: b.text.split("\n")[0].slice(0, 80), body: b.text } : { title: b.text, status: "inbox" };
+          fields = kind === "note" ? { title: b.text.split("\n")[0].slice(0, 80), body: b.text } : { title: b.text, status: "next" };
         }
         created.push(create(kind, finishFields(kind, fields, b.text)));
         patchFields(cap, { processed: true, converted_to: created.map((c) => c.id) });
@@ -2124,7 +2124,7 @@ function finishFields(kind: string, fields: Record<string, unknown>, text: strin
   const f = { ...fields };
   if (kind === "task") {
     f.title ??= first;
-    f.status ??= "inbox";
+    f.status ??= "next";
     f.order ??= Date.now();
   } else if (kind === "note") {
     f.title ??= first.slice(0, 80);

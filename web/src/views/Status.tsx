@@ -115,7 +115,7 @@ export function ProofTable({ proof }: { proof: ProofRun }) {
                 </span>
               </th>
             ))}
-            <th scope="col" title="A task was in Next or started at 9:00" aria-label="A task was in Next or started at 9:00">
+            <th scope="col" title="A task was in To do or started at 9:00" aria-label="A task was in To do or started at 9:00">
               next
             </th>
           </tr>

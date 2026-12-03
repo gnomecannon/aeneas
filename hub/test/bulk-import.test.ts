@@ -75,7 +75,7 @@ test("import: Google Takeout fills notes, people, tasks and a calendar history n
   const t = makeHub();
   try {
     t.hub.store.create("person", { name: "Jo Park", phones: [{ value: "(555) 010-2000" }], emails: [], dates: [], addresses: [] });
-    t.hub.store.create("task", { title: "Renew passport", status: "inbox", order: 1 });
+    t.hub.store.create("task", { title: "Renew passport", status: "next", order: 1 });
     const ics = ["BEGIN:VCALENDAR", "X-WR-CALNAME:Personal", "BEGIN:VEVENT", "DTSTART;VALUE=DATE:20220704", "SUMMARY:BBQ at Jo's", "LOCATION:Jo's house\\, Springfield", "END:VEVENT",
       "BEGIN:VEVENT", "DTSTART:20231225T180000Z", "SUMMARY:Holiday dinner", "END:VEVENT", "END:VCALENDAR"].join("\r\n");
     const vcf = ["BEGIN:VCARD", "VERSION:3.0", "FN:Jo Park", "TEL:+1 555 010 2000", "END:VCARD", "BEGIN:VCARD", "VERSION:3.0", "FN:Chris Lee", "N:Lee;Chris;;;", "EMAIL;TYPE=INTERNET:Chris@Example.com", "BDAY:1990-04-02", "ORG:Acme;", "END:VCARD"].join("\r\n");
@@ -98,6 +98,8 @@ test("import: Google Takeout fills notes, people, tasks and a calendar history n
     assert.deepEqual([chris.fields.given_name, chris.fields.family_name, chris.fields.birthday, chris.fields.organization], ["Chris", "Lee", "1990-04-02", "Acme"]);
     assert.equal(t.hub.store.list({ kind: "person" }).length, 2, "Jo is matched by phone");
     assert.ok(t.hub.store.list({ kind: "task" }).some((x) => x.fields.title === "Call the dentist" && String(x.fields.due).startsWith("2026-12-01")));
+    const dentist = t.hub.store.list({ kind: "task" }).find((x) => x.fields.title === "Call the dentist")!;
+    assert.deepEqual([dentist.fields.status, dentist.fields.order], ["next", 2], "an imported task goes to the end of To do, after the one already there");
     assert.equal(t.hub.store.list({ kind: "task" }).length, 2);
     const y2022 = t.hub.store.list({ kind: "note" }).find((n) => n.fields.title === "Personal 2022")!;
     assert.match(String(y2022.fields.body), /- 2022-07-04 BBQ at Jo's \(Jo's house, Springfield\)/);

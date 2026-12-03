@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
-import { defaultBar, defaultToday, readBar, readHiddenCalendars, readToday, type Bar, type TodaySetting } from "@everythingapp/shared";
+import { defaultBar, defaultToday, readBar, readHiddenCalendars, readLibraryOrder, readToday, type Bar, type TodaySetting } from "@everythingapp/shared";
 import type { Hub } from "./hub.js";
 import { StoreError } from "./store.js";
 
@@ -72,9 +72,11 @@ export type CalendarColorEntry = z.infer<typeof CalendarColorEntry>;
 /** What a bottom bar must be, said to a request that sends another. */
 const BAR_RULES = "count is 3, 4 or 5; first and second are lists of at most count screen ids; a screen has one place";
 /** What Today's setting must be, said to a request that sends another. */
-const TODAY_RULES = "order and hidden are lists of at most 40 part ids, each named once; todo_lists is null or a list of at most 300 list keys or none, each named once";
+const TODAY_RULES = "order and hidden are lists of at most 40 part ids, each named once; todo_lists is null or a list of at most 300 list keys or none, each named once; todo_work is true or false";
 /** What the Week screen's hidden calendars must be, said to a request that sends another. */
 const HIDDEN_CALENDARS_RULES = "a list of at most 300 calendar keys, each named once";
+/** What a `library_order` that breaks a rule is refused with. */
+const LIBRARY_ORDER_RULES = "a list of at most 40 area ids, each named once";
 
 export const Feel = z.object({
   motion: z.boolean(),
@@ -111,8 +113,9 @@ export const Feel = z.object({
   bar: z.custom<Bar>((v) => readBar(v) !== null, BAR_RULES),
   /**
    * What Today shows and in what order (since 2026-11-24): the parts in the order chosen and the ones hidden, and which
-   * Reminders lists fill the To do card (`todo_lists`, absent for every list). The rules are `readToday`'s in
-   * @everythingapp/shared, the same ones the apps draw and edit by.
+   * Reminders lists fill the To do card (`todo_lists`, absent for every list) and whether Work tasks show there
+   * (`todo_work`, absent for on). The rules are `readToday`'s in @everythingapp/shared, the same ones the apps draw
+   * and edit by.
    */
   today: z.custom<TodaySetting>((v) => readToday(v) !== null, TODAY_RULES),
   /**
@@ -120,6 +123,11 @@ export const Feel = z.object({
    * @everythingapp/shared; `aeneas` for events on no calendar). The rules are `readHiddenCalendars`'s.
    */
   hidden_calendars: z.custom<string[]>((v) => readHiddenCalendars(v) !== null, HIDDEN_CALENDARS_RULES),
+  /**
+   * The order of the Library's areas (since 2026-12-03), by id (`LIBRARY_AREAS` in @everythingapp/shared). Areas it
+   * leaves out go at the end in their default order; `[]` is the default order. The rules are `readLibraryOrder`'s.
+   */
+  library_order: z.custom<string[]>((v) => readLibraryOrder(v) !== null, LIBRARY_ORDER_RULES),
 });
 export type Feel = z.infer<typeof Feel>;
 
@@ -147,6 +155,7 @@ export const DEFAULT_FEEL: Feel = {
   bar: defaultBar(),
   today: defaultToday(),
   hidden_calendars: [],
+  library_order: [],
 };
 
 /**
@@ -170,8 +179,12 @@ function normalize(raw: Record<string, unknown>): Record<string, unknown> {
   // The same for Today's setting. Every list for To do is kept as no choice at all, so the file and answers say nothing.
   out.today = readToday(out.today) ?? defaultToday();
   if (out.today.todo_lists === null) delete out.today.todo_lists;
+  // Work tasks on Today is on unless switched off: on is kept as nothing said, as every list is.
+  if (out.today.todo_work === true) delete out.today.todo_work;
   // And for the Week screen's hidden calendars: none hidden.
   out.hidden_calendars = readHiddenCalendars(out.hidden_calendars) ?? [];
+  // And for the Library's order: the default one.
+  out.library_order = readLibraryOrder(out.library_order) ?? [];
   return out;
 }
 
@@ -186,22 +199,25 @@ export class FeelStore {
       const raw = JSON.parse(fs.readFileSync(this.file, "utf8")) as Record<string, unknown>;
       return Feel.parse(normalize(raw));
     } catch {
-      return { ...DEFAULT_FEEL, bar: defaultBar(), today: defaultToday(), hidden_calendars: [] };
+      return { ...DEFAULT_FEEL, bar: defaultBar(), today: defaultToday(), hidden_calendars: [], library_order: [] };
     }
   }
 
   /** Merge a partial update; anything invalid is refused whole. Ids inside a list must be unique. */
   set(patch: Record<string, unknown>): Feel {
-    // A bar, a Today or hidden calendars that break a rule are refused here: past this point they would quietly become
-    // the default.
+    // A bar, a Today, hidden calendars or a Library order that break a rule are refused here: past this point they would
+    // quietly become the default.
     if ("bar" in patch && readBar(patch.bar) === null) throw new StoreError(422, `bar: ${BAR_RULES}`);
     if ("today" in patch && readToday(patch.today) === null) throw new StoreError(422, `today: ${TODAY_RULES}`);
     if ("hidden_calendars" in patch && readHiddenCalendars(patch.hidden_calendars) === null) throw new StoreError(422, `hidden_calendars: ${HIDDEN_CALENDARS_RULES}`);
+    if ("library_order" in patch && readLibraryOrder(patch.library_order) === null) throw new StoreError(422, `library_order: ${LIBRARY_ORDER_RULES}`);
     const current = this.get();
     // A Today that does not name the To do card's lists keeps the ones chosen: an app from before the choice sends only
     // the order and the hidden parts. Null asks for every list again.
     const today = patch.today as Record<string, unknown> | undefined;
-    if (today && !("todo_lists" in today) && current.today.todo_lists) patch = { ...patch, today: { ...today, todo_lists: current.today.todo_lists } };
+    if (today && !("todo_lists" in today) && current.today.todo_lists) patch = { ...patch, today: { ...(patch.today as object), todo_lists: current.today.todo_lists } };
+    // The same for Work tasks on Today: an app from before the switch never names it, and must not turn it back on.
+    if (today && !("todo_work" in today) && current.today.todo_work === false) patch = { ...patch, today: { ...(patch.today as object), todo_work: false } };
     const merged = { ...current, ...patch } as Record<string, unknown>;
     const next = Feel.safeParse(normalize(merged));
     if (!next.success) throw new StoreError(422, next.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; "));

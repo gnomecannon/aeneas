@@ -1,0 +1,39 @@
+{
+  "areas": ["plan", "notes", "people", "media", "body_home", "life_admin", "making", "tech"],
+  "read": [
+    { "raw": ["tech", "plan"], "ok": ["tech", "plan"] },
+    { "raw": [], "ok": [] },
+    { "raw": ["garden", "plan"], "ok": ["garden", "plan"] },
+    { "raw": ["plan", "plan"], "ok": null },
+    { "raw": ["1plan"], "ok": null },
+    { "raw": [""], "ok": null },
+    { "raw": [7], "ok": null },
+    { "raw": "plan", "ok": null },
+    { "raw": null, "ok": null },
+    { "raw": { "plan": 1 }, "ok": null },
+    { "raw": ["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "a10", "a11", "a12", "a13", "a14", "a15", "a16", "a17", "a18", "a19", "a20", "a21", "a22", "a23", "a24", "a25", "a26", "a27", "a28", "a29", "a30", "a31", "a32", "a33", "a34", "a35", "a36", "a37", "a38", "a39", "a40", "a41"], "ok": null }
+  ],
+  "order": [
+    { "why": "nothing saved: the default order", "saved": null, "order": ["plan", "notes", "people", "media", "body_home", "life_admin", "making", "tech"] },
+    { "why": "an empty list is the default too", "saved": [], "order": ["plan", "notes", "people", "media", "body_home", "life_admin", "making", "tech"] },
+    { "why": "every area named", "saved": ["tech", "making", "life_admin", "body_home", "media", "people", "notes", "plan"], "order": ["tech", "making", "life_admin", "body_home", "media", "people", "notes", "plan"] },
+    { "why": "areas left out go at the end in their default order", "saved": ["tech", "people"], "order": ["tech", "people", "plan", "notes", "media", "body_home", "life_admin", "making"] },
+    { "why": "an id this build does not know is skipped", "saved": ["garden", "tech", "plan"], "order": ["tech", "plan", "notes", "people", "media", "body_home", "life_admin", "making"] },
+    { "why": "an id named twice counts once, where it first is", "saved": ["notes", "plan", "notes"], "order": ["notes", "plan", "people", "media", "body_home", "life_admin", "making", "tech"] }
+  ],
+  "moved": [
+    { "why": "dragged up onto the first area: it goes first", "saved": [], "id": "tech", "target": "plan", "result": ["tech", "plan", "notes", "people", "media", "body_home", "life_admin", "making"] },
+    { "why": "dragged down onto an area: it goes after it", "saved": [], "id": "plan", "target": "people", "result": ["notes", "people", "plan", "media", "body_home", "life_admin", "making", "tech"] },
+    { "why": "onto the next one: the two swap", "saved": ["tech", "plan"], "id": "tech", "target": "plan", "result": ["plan", "tech", "notes", "people", "media", "body_home", "life_admin", "making"] },
+    { "why": "onto itself: nothing moves, and every area is named", "saved": ["notes"], "id": "notes", "target": "notes", "result": ["notes", "plan", "people", "media", "body_home", "life_admin", "making", "tech"] },
+    { "why": "an area the order does not hold: nothing moves", "saved": [], "id": "garden", "target": "plan", "result": ["plan", "notes", "people", "media", "body_home", "life_admin", "making", "tech"] },
+    { "why": "a newer app's area keeps its place", "saved": ["garden", "plan", "notes"], "id": "notes", "target": "plan", "result": ["garden", "notes", "plan", "people", "media", "body_home", "life_admin", "making", "tech"] }
+  ],
+  "neighbor": [
+    { "shown": ["plan", "notes", "tech"], "id": "notes", "delta": -1, "result": "plan" },
+    { "shown": ["plan", "notes", "tech"], "id": "notes", "delta": 1, "result": "tech" },
+    { "shown": ["plan", "notes", "tech"], "id": "plan", "delta": -1, "result": null },
+    { "shown": ["plan", "notes", "tech"], "id": "tech", "delta": 1, "result": null },
+    { "shown": ["plan", "notes"], "id": "media", "delta": 1, "result": null }
+  ]
+}

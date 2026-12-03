@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  MAX_CHOSEN_LISTS, MAX_TASK_GROUPS, NO_LIST, TASK_GROUP_PROBLEMS, defaultToday, isListChoice, listChosen, newTaskGroupId, readListChoices,
+  MAX_CHOSEN_LISTS, MAX_TASK_GROUPS, NO_LIST, TASK_GROUP_PROBLEMS, defaultToday, isListChoice, listChosen, listMoveFields, newTaskGroupId, readListChoices,
   readTaskGroups, readToday, taskGroupsProblem, taskInLists, todayMove, todayTodoLists, todayWithOrder, todayWithShown, todayWithTodoLists,
   withListChosen, withNoListChosen, withTaskGroup, withoutTaskGroup, type TaskGroup,
 } from "../src/index.ts";
@@ -149,4 +149,12 @@ test("groups: ids for new groups, and adding, renaming and deleting one", () => 
   assert.equal(inSchool(apple({ list_key: HOMEWORK.key, list_title: "Homework" })), true);
   assert.equal(inSchool(apple({ list_key: TODO.key, list_title: "To-Do" })), false);
   assert.equal(inSchool({ title: "Water the plants" }), false);
+});
+
+test("a task dropped on a list's chip moves to it by name; No list leaves an Apple item where it is", () => {
+  assert.deepEqual(listMoveFields({ id: "A1", list: "L1", list_title: "Alex Shopping" }, "Jamie Shopping"), { id: "A1", list: "L1", list_title: "Jamie Shopping" });
+  assert.equal(listMoveFields({ id: "A1", list: "L1", list_title: "Alex Shopping" }, "Alex Shopping"), null, "dropped on its own list");
+  assert.equal(listMoveFields({ id: "A1", list: "L1", list_title: "Alex Shopping" }, null), null, "Apple has no item without a list");
+  assert.deepEqual(listMoveFields({ id: "", list: "", list_title: "Alex Shopping" }, null), { id: "", list: "", list_title: "" });
+  assert.deepEqual(listMoveFields(undefined, "Groceries"), { id: "", list: "", list_title: "Groceries" });
 });

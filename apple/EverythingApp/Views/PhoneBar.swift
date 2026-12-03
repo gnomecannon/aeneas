@@ -12,7 +12,7 @@ extension AppModel {
     /// The screens the bottom bar can hold on this device now, as groups for the list to choose from: the main ones,
     /// then the Library's areas (a module's screen only while the module is on).
     var barChoices: [LibraryArea] {
-        [LibraryArea(title: BarText.main, sections: [.today, .assistant, .capture, .library, .search])] + libraryAreas
+        [LibraryArea(id: "main", title: BarText.main, sections: [.today, .assistant, .capture, .library, .search])] + libraryAreas
     }
 
     /// The ids of the screens the bar can show on this device now.

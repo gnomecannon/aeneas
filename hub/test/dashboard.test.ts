@@ -10,14 +10,15 @@ test("dashboard: now is the doing task, else the lowest-order next task; logs gr
   try {
     const n2 = t.hub.store.create("task", { title: "second", status: "next", order: 2 });
     const n1 = t.hub.store.create("task", { title: "first", status: "next", order: 1 });
-    t.hub.store.create("task", { title: "inbox", status: "inbox", order: 0 });
+    // A write into the old Inbox lands at the end of To do (since 2026-12-03), not first for its order 0.
+    const old = t.hub.store.create("task", { title: "inbox", status: "inbox", order: 0 });
     let d = await (await t.api("/dashboard")).json() as any;
     assert.equal(d.now.id, n1.id);
-    assert.deepEqual(d.next.map((x: any) => x.id), [n2.id]);
+    assert.deepEqual(d.next.map((x: any) => x.id), [n2.id, old.id]);
     const doing = t.hub.store.create("task", { title: "doing", status: "doing", order: 99 });
     d = await (await t.api("/dashboard")).json();
     assert.equal(d.now.id, doing.id);
-    assert.deepEqual(d.next.map((x: any) => x.id), [n1.id, n2.id]);
+    assert.deepEqual(d.next.map((x: any) => x.id), [n1.id, n2.id, old.id]);
 
     const log = await t.api("/log", { method: "POST", json: { type: "weight", value: 162, unit: "lb" } });
     assert.equal(log.status, 201);

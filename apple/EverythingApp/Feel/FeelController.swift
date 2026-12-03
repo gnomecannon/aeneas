@@ -143,8 +143,8 @@ final class FeelController: ObservableObject {
         }
         var left = config.feelPending
         for (k, v) in sent where left[k] == v { left.removeValue(forKey: k) }
-        // A hub from before the bottom bar (or Today's setting, or Week's hidden calendars) answers without `bar` (or
-        // `today`, `hidden_calendars`): it did not keep it.
+        // A hub from before the bottom bar (or Today's setting, Week's hidden calendars or the Library's order) answers
+        // without `bar` (or `today`, `hidden_calendars`, `library_order`): it did not keep it.
         // The choice stays on this device and goes out again with the next refresh, so it reaches the hub once that is
         // updated.
         var answer = fresh
@@ -163,6 +163,11 @@ final class FeelController: ObservableObject {
            let h = try? JSONCoding.typed([String].self, from: v), HiddenCalendars.isValid(h) {
             left["hidden_calendars"] = v
             answer.hidden_calendars = h
+            kept += 1
+        }
+        if fresh.library_order == nil, left["library_order"] == nil, let v = sent["library_order"], let o = LibraryOrder.read(v) {
+            left["library_order"] = v
+            answer.library_order = o
             kept += 1
         }
         config.feelPending = left
@@ -205,6 +210,16 @@ final class FeelController: ObservableObject {
     /// One calendar shown or hidden on Week.
     func setCalendar(_ key: String, shown: Bool) {
         setHiddenCalendars(HiddenCalendars.with(settings.hiddenCalendars, key: key, shown: shown))
+    }
+
+    // MARK: Library's order
+
+    /// The order of the Library's areas (a drag on the Library, or Move up and Move down): drawn at once on this device
+    /// and sent to the hub, which hands it to every device. `[]` is the default order. A list that breaks a rule is
+    /// never sent.
+    func setLibraryOrder(_ order: [String]) {
+        guard LibraryOrder.isValid(order) else { return }
+        change(["library_order": .array(order.map(JSONValue.string))])
     }
 
     // MARK: calendar colors

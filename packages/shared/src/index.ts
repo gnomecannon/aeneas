@@ -29,7 +29,15 @@ export type Space = z.infer<typeof Space>;
 export const Source = z.enum(["watch", "iphone", "ipad", "mac", "windows", "android", "web", "shortcut", "voice", "api"]);
 export type Source = z.infer<typeof Source>;
 
+/**
+ * `inbox` is the old Inbox: since 2026-12-03 Inbox and Next are one list, To do (`next`). It stays in the enum so
+ * apps from before and old data still parse; the hub turns every task written with it into `next` at the end of To do.
+ */
 export const TaskStatus = z.enum(["inbox", "next", "scheduled", "doing", "done", "parked"]);
+/** A task's status as clients show it: a stray `inbox` (the hub has not moved it yet) is To do, so nothing disappears. */
+export function shownTaskStatus(status: unknown): string {
+  return status === "inbox" ? "next" : typeof status === "string" ? status : "";
+}
 /** "witness" was removed on 2026-10-28; reminders still carrying it are read as "reason". */
 export const Friction = z.preprocess((v) => (v === "witness" ? "reason" : v), z.enum(["none", "reason"]));
 export const LogType = z.enum(["weight", "med", "bp", "caffeine", "sleep", "mood", "activity", "steps", "custom"]);
@@ -937,7 +945,7 @@ export function undoPatch(before: Record<string, unknown>, edit: Record<string, 
 }
 
 /**
- * Not done: a finished task back in Next, at its end. `done_at` goes, so it reads as never finished.
+ * Not done: a finished task back in To do, at its end. `done_at` goes, so it reads as never finished.
  */
 export function reopenTaskPatch(nextOrders: number[]): Record<string, unknown> {
   return { status: "next", order: Math.max(0, ...nextOrders) + 1, done_at: null };
@@ -1112,7 +1120,7 @@ export function classifyCapture(text: string): { kind: "task" | "note" | "remind
   const TODO = /^(todo|task|to do)(?=[:\s]|$):?\s*/i;
   const NOTE = /^(note|idea)(?=[:\s]|$):?\s*/i;
   if (TODO.test(t) && t.replace(TODO, "").trim()) {
-    // an explicit todo prefix is a decision already made: queue it, no triage step
+    // an explicit todo prefix is a decision already made: it goes to To do
     return { kind: "task", fields: { title: t.replace(TODO, "").trim(), status: "next" } };
   }
   if (NOTE.test(t) && t.replace(NOTE, "").trim()) {
@@ -1121,12 +1129,13 @@ export function classifyCapture(text: string): { kind: "task" | "note" | "remind
     return { kind: "note", fields: { title: body.split("\n")[0].slice(0, 80), body } };
   }
   // "Remember to call mom" is something to do, not a fact.
-  if (/^remember to\s+\S/i.test(t)) return { kind: "task", fields: { title: t.replace(/^remember to\s+/i, "").trim(), status: "inbox" } };
+  // Tasks go to To do (`next`); the Inbox they went to before 2026-12-03 is part of To do now.
+  if (/^remember to\s+\S/i.test(t)) return { kind: "task", fields: { title: t.replace(/^remember to\s+/i, "").trim(), status: "next" } };
   if (/^(fact|remember)(?=[:\s]|$)/i.test(t) && t.replace(/^(fact|remember( that)?):?\s*/i, "").trim()) {
     return { kind: "fact", fields: { category: "preference", key: lower.slice(0, 40).replace(/\W+/g, "_"), value: t.replace(/^(fact|remember( that)?):?\s*/i, "").trim() } };
   }
   if (t.length < 80 && !/\n/.test(t) && /^(call|email|buy|fix|order|check|send|pay|book|schedule|cancel|renew|install|update|clean|write|finish|start)\b/i.test(t)) {
-    return { kind: "task", fields: { title: t, status: "inbox" } };
+    return { kind: "task", fields: { title: t, status: "next" } };
   }
   return { kind: "none", fields: {} };
 }
@@ -1376,3 +1385,4 @@ export * from "./music.js";
 export * from "./nextLine.js";
 export * from "./invitations.js";
 export * from "./listRows.js";
+export * from "./library.js";

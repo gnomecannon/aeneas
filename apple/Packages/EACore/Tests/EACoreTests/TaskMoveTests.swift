@@ -15,7 +15,7 @@ final class TaskMoveTests: XCTestCase {
         let b = await engine.createTask(title: "b", status: .next)!
         let c = await engine.createTask(title: "c", status: .next)!
 
-        // Into Next at the top.
+        // Into To do at the top.
         let m1 = await engine.moveTask(a.id, to: .next, nextOrder: [a.id, b.id, c.id])
         XCTAssertTrue(m1)
         XCTAssertEqual(engine.tasks(status: .next).map(\.id), [a.id, b.id, c.id])
@@ -38,10 +38,10 @@ final class TaskMoveTests: XCTestCase {
         XCTAssertTrue(m6)
         XCTAssertEqual(engine.get(c.id)?.str("status"), "done")
 
-        // Back to the inbox from done; a dated one can be scheduled.
+        // A move to the old Inbox from done is a move to To do (one list since 2026-12-03); a dated one can be scheduled.
         let m7 = await engine.moveTask(c.id, to: .inbox)
         XCTAssertTrue(m7)
-        XCTAssertEqual(engine.get(c.id)?.str("status"), "inbox")
+        XCTAssertEqual(engine.get(c.id)?.str("status"), "next")
         let d = await engine.createTask(title: "d", due: "2026-11-02", space: .personal)!
         let m8 = await engine.moveTask(d.id, to: .scheduled)
         XCTAssertTrue(m8)
@@ -60,7 +60,7 @@ final class TaskMoveTests: XCTestCase {
         XCTAssertEqual(engine.get(a.id)?.str("status"), "next")
         XCTAssertEqual(engine.get(a.id)?.fields["done_at"] ?? .null, .null)
 
-        // Not done from the Done list: at the end of Next.
+        // Not done from the Done list: at the end of To do.
         await engine.markDone(a.id)
         _ = await engine.reopen(a.id)
         XCTAssertEqual(engine.tasks(status: .next).map(\.id), [b.id, a.id])

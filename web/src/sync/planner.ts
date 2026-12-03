@@ -5,7 +5,7 @@
  * lands in the outbox.
  */
 import type { Entity } from "@everythingapp/shared";
-import { startedTask, taskAlertAt } from "@everythingapp/shared";
+import { shownTaskStatus, startedTask, taskAlertAt } from "@everythingapp/shared";
 import { db } from "./db";
 import { engine } from "./engine";
 import { HubError } from "./api";
@@ -142,7 +142,7 @@ export async function localToday(): Promise<PlannerToday> {
   const day = dayFrom(at, tasks, events, rules, tasks, watches);
   // Only a task you started; the Next tasks are suggestions (CONTRACT.md, The Next line).
   const now = startedTask(tasks);
-  const next = tasks.filter((t) => t.fields.status === "next").sort((a, b) => (a.fields.order as number) - (b.fields.order as number)).slice(0, 10);
+  const next = tasks.filter((t) => shownTaskStatus(t.fields.status) === "next").sort((a, b) => (a.fields.order as number) - (b.fields.order as number)).slice(0, 10);
   const base = {
     now,
     blocks: day.blocks,

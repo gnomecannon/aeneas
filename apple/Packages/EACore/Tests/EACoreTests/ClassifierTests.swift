@@ -29,7 +29,7 @@ final class ClassifierTests: XCTestCase {
         let r = Classifier.classify("call the vet")
         XCTAssertEqual(r.kind, .task)
         XCTAssertEqual(r.fields["title"], "call the vet")
-        XCTAssertEqual(r.fields["status"], "inbox")
+        XCTAssertEqual(r.fields["status"], "next", "To do: the old Inbox is part of it since 2026-12-03")
     }
 
     func testOthers() {
