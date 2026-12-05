@@ -363,6 +363,11 @@ test("outbox: the settings in one encrypted archive, each picture and recording 
     assert.deepEqual(again.gallery, { sealed: 0, kept: 1, removed: 0 });
     assert.deepEqual(again.audio, { sealed: 0, kept: 1, removed: 0 });
     assert.ok(fs.readFileSync(enc).equals(first));
+    // A time in a second's last half millisecond (rounded up to the next second by Stats' Date) still counts as unchanged.
+    const edge = Math.floor(Date.now() / 1000) - 60 + 0.9997;
+    fs.utimesSync(path.join(d, "ai-images", "kept.png"), edge, edge);
+    assert.deepEqual((await fillOutbox(d, t.hub.backupKey, ["kept.png"])).gallery, { sealed: 1, kept: 0, removed: 0 });
+    assert.deepEqual((await fillOutbox(d, t.hub.backupKey, ["kept.png"])).gallery, { sealed: 0, kept: 1, removed: 0 });
     const later = new Date(Date.now() + 5000);
     fs.writeFileSync(path.join(d, "audio", "idea.wav"), "hum-recording-bytes-retaken");
     fs.utimesSync(path.join(d, "audio", "idea.wav"), later, later);

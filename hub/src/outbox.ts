@@ -44,7 +44,10 @@ async function mirror(srcDir: string, names: string[], dstDir: string, recipient
     const dst = path.join(dstDir, out);
     try { if (sameSecond(fs.statSync(dst).mtimeMs, st.mtimeMs)) { n.kept++; continue; } } catch { /* not there yet */ }
     await encryptFile(src, dst, recipient);
-    fs.utimesSync(dst, st.atime, st.mtime);
+    // The copy gets the source's whole second, the unit sameSecond compares. Not st.mtime: that Date is rounded to
+    // the nearest millisecond, so a time in a second's last half millisecond became the next second and the file was
+    // encrypted again every night.
+    fs.utimesSync(dst, st.atime, Math.floor(st.mtimeMs / 1000));
     n.sealed++;
   }
   for (const name of fs.readdirSync(dstDir)) {
