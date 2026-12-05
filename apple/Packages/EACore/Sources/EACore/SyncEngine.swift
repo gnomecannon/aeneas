@@ -82,6 +82,9 @@ public final class SyncEngine: ObservableObject {
     @Published public private(set) var deviceRemoved = false
     /// Whose hub this device is paired with (name and color), kept from the last time the hub said.
     @Published public private(set) var hubIdentity: HubIdentity? = SyncEngine.loadHubIdentity()
+    /// Whether the hub runs commands on machines (`ai.hosts` in `GET /health`), kept from the last time it said; nil
+    /// until a hub says. An instant action has a place in the bottom bar only while this is not false.
+    @Published public private(set) var hostCommands: Bool? = UserDefaults.standard.object(forKey: SyncEngine.hostCommandsKey) as? Bool
     /// The alert switches from the hub (Settings, Notifications), in its order, starting from the app group's copy.
     /// Empty from a hub that has none (before 2026-11-20): every kind is then on and Settings lists no switches.
     @Published public private(set) var alerts: [AlertInfo] = []
@@ -242,6 +245,7 @@ public final class SyncEngine: ObservableObject {
     }
 
     private static let hubIdentityKey = "ea.hubIdentity"
+    static let hostCommandsKey = "ea.hostCommands"
     private static func loadHubIdentity() -> HubIdentity? {
         guard let d = UserDefaults.standard.data(forKey: hubIdentityKey) else { return nil }
         return try? JSONDecoder().decode(HubIdentity.self, from: d)
@@ -252,6 +256,10 @@ public final class SyncEngine: ObservableObject {
         // The Watch relays through the iPhone, which shows it; nothing to show on the wrist.
         guard makeClient == nil, let c = client else { return }
         guard let h = try? await withDeadline(15, { try await c.health() }), h.version != nil else { return }
+        if let cmds = h.ai?.hosts, cmds != hostCommands {
+            hostCommands = cmds
+            UserDefaults.standard.set(cmds, forKey: Self.hostCommandsKey)
+        }
         let next = h.hub.flatMap { ($0.name ?? "").isEmpty && ($0.color ?? "").isEmpty ? nil : $0 }
         guard next != hubIdentity else { return }
         hubIdentity = next
@@ -607,6 +615,8 @@ public final class SyncEngine: ObservableObject {
         clearRejected()
         hubIdentity = nil
         UserDefaults.standard.removeObject(forKey: Self.hubIdentityKey)
+        hostCommands = nil
+        UserDefaults.standard.removeObject(forKey: Self.hostCommandsKey)
         lastSync = nil
     }
 

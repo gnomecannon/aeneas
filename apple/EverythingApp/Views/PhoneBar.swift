@@ -15,8 +15,21 @@ extension AppModel {
         [LibraryArea(id: "main", title: BarText.main, sections: [.today, .assistant, .capture, .library, .search])] + libraryAreas
     }
 
-    /// The ids of the screens the bar can show on this device now.
-    var barScreensOn: Set<String> { Set(barChoices.flatMap(\.sections).map(\.rawValue)) }
+    /// The ids of the places the bar can show on this device now: its screens, and its instant actions
+    /// (`barActionsOn`).
+    var barScreensOn: Set<String> { Set(barChoices.flatMap(\.sections).map(\.rawValue)).union(barActionsOn) }
+
+    /// The instant actions the bar can show now, by place id (`BarScreen.actionId`): each that exists (not deleted)
+    /// while Machines is on and the hub runs commands on machines (CONTRACT.md, Feel, bar).
+    var barActionsOn: Set<String> {
+        #if DEBUG
+        let forced = UserDefaults.standard.string(forKey: "EABarAction").map { !$0.isEmpty } ?? false
+        #else
+        let forced = false
+        #endif
+        guard isOn(.homelab), forced || engine.hostCommands != false else { return [] }
+        return Set(engine.list(.instant_action, space: .personal).map { BarScreen.actionId($0.id) })
+    }
 
     /// The bottom bar as this device draws it now: the setting's places without the screens that are off here.
     func barLayout(_ bar: BarSetting) -> BarLayout {
@@ -30,6 +43,33 @@ extension BarLayout {
     func tab(for s: Section) -> Section {
         Section(rawValue: tab(for: s.rawValue, home: s.barHome?.rawValue)) ?? .library
     }
+}
+
+/// One place of the bar as it is drawn: a screen, which has a tab of its own, or an instant action, whose press opens
+/// its sheet over the screen that is showing and never switches screens (since 2026-12-05).
+enum BarEntry: Hashable, Identifiable {
+    case screen(Section)
+    /// The action's entity id.
+    case action(String)
+
+    init?(_ placeId: String) {
+        if let s = Section(rawValue: placeId) { self = .screen(s) }
+        else if let a = BarScreen.actionOf(placeId) { self = .action(a) }
+        else { return nil }
+    }
+
+    var id: String {
+        switch self {
+        case .screen(let s): return s.rawValue
+        case .action(let a): return BarScreen.actionId(a)
+        }
+    }
+}
+
+/// How an instant action's place looks: its title as the name, its icon as the symbol.
+struct BarActionLook: Equatable {
+    var title: String
+    var symbol: String
 }
 
 private struct PhoneBarKey: EnvironmentKey { static let defaultValue: BarLayout? = nil }
@@ -142,7 +182,11 @@ struct PhoneBar: View {
     @Binding var open: Bool
     /// The room the device keeps free at the bottom of the screen (for the home indicator), in points.
     var bottomInset: CGFloat
+    /// The instant actions with a place, by entity id.
+    var actions: [String: BarActionLook] = [:]
     var choose: (Section) -> Void
+    /// An instant action pressed: its sheet opens.
+    var press: (String) -> Void = { _ in }
 
     @Environment(\.eaTheme) private var theme
     @Environment(\.colorScheme) private var scheme
@@ -187,8 +231,8 @@ struct PhoneBar: View {
 
     var body: some View {
         let size = BarSize.of(count: layout.count)
-        let first = layout.first.compactMap(Section.init(rawValue:))
-        let second = layout.second.compactMap(Section.init(rawValue:))
+        let first = layout.first.compactMap(BarEntry.init)
+        let second = layout.second.compactMap(BarEntry.init)
         let rise = second.isEmpty ? 0 : Self.rise(pulled: pulled, full: moreHeight)
 
         container {
@@ -264,7 +308,7 @@ struct PhoneBar: View {
     /// The one panel: the grabber's band, the second row and the first, as tall as the folded bar and what it has
     /// risen. The rest of the second row is above the panel's top edge, out of sight; it comes in with the glass, not
     /// before it: from a third of the way up it fades in, grows to its size and sharpens.
-    private func panel(first: [Section], second: [Section], size: BarSize, rise: CGFloat) -> some View {
+    private func panel(first: [BarEntry], second: [BarEntry], size: BarSize, rise: CGFloat) -> some View {
         let hasMore = !second.isEmpty
         let full = moreHeight
         let shape = LiquidPanel(rise: rise, full: full)
@@ -300,36 +344,61 @@ struct PhoneBar: View {
         .contentShape(shape)
         // Inside the glass's content, or the glass draws over it.
         .overlay(alignment: .top) {
-            if hasMore { grabber(lit: second.contains(current)) }
+            if hasMore { grabber(lit: second.contains(.screen(current))) }
         }
         .modifier(BarGlass(shape: shape))
     }
 
-    /// A row of screens. `marks`: whether the capsule of the screen showing may be drawn in it (the second row's only
+    /// A row of places. `marks`: whether the capsule of the screen showing may be drawn in it (the second row's only
     /// while it is out).
-    private func row(_ screens: [Section], size: BarSize, marks: Bool) -> some View {
+    private func row(_ entries: [BarEntry], size: BarSize, marks: Bool) -> some View {
         HStack(spacing: 0) {
-            ForEach(screens) { s in
-                let selected = s == current
-                let count = s == .library ? badge : 0
-                Button { pick(s) } label: {
-                    // The screen's place reaches the panel's edges, so a press anywhere on the bar lands on a screen.
-                    BarItemLabel(title: s.title, symbol: s.symbol, size: size, badge: count)
-                        .padding(.top, Self.padTop)
-                        .padding(.bottom, Self.padBottom)
-                        .background {
-                            if selected, marks { bubble }
-                        }
-                        .contentShape(Rectangle())
+            ForEach(entries) { entry in
+                switch entry {
+                case .screen(let s): screenItem(s, size: size, marks: marks)
+                case .action(let a): actionItem(a, size: size)
                 }
-                .buttonStyle(BarItemStyle())
-                .foregroundStyle(selected ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
-                .accessibilityLabel(s.title)
-                .accessibilityValue(count > 0 ? "\(count) to sort" : "")
-                .accessibilityAddTraits(selected ? .isSelected : [])
-                .accessibilityShowsLargeContentViewer { Label(s.title, systemImage: s.symbol) }
             }
         }
+    }
+
+    /// A screen in the bar: in the accent color while it is the one showing, with the capsule behind it.
+    private func screenItem(_ s: Section, size: BarSize, marks: Bool) -> some View {
+        let selected = s == current
+        let count = s == .library ? badge : 0
+        return Button { pick(s) } label: {
+            // The screen's place reaches the panel's edges, so a press anywhere on the bar lands on a screen.
+            BarItemLabel(title: s.title, symbol: s.symbol, size: size, badge: count)
+                .padding(.top, Self.padTop)
+                .padding(.bottom, Self.padBottom)
+                .background {
+                    if selected, marks { bubble }
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(BarItemStyle())
+        .foregroundStyle(selected ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+        .accessibilityLabel(s.title)
+        .accessibilityValue(count > 0 ? "\(count) to sort" : "")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityShowsLargeContentViewer { Label(s.title, systemImage: s.symbol) }
+    }
+
+    /// An instant action in the bar: its icon over its title, never in the accent color as the screen showing is, since
+    /// a press opens its sheet and the screen stays.
+    private func actionItem(_ id: String, size: BarSize) -> some View {
+        let look = actions[id] ?? BarActionLook(title: InstantActions.Texts.one, symbol: InstantActions.Icon.bolt.symbol)
+        return Button { pressAction(id) } label: {
+            BarItemLabel(title: look.title, symbol: look.symbol, size: size)
+                .padding(.top, Self.padTop)
+                .padding(.bottom, Self.padBottom)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(BarItemStyle())
+        .foregroundStyle(.secondary)
+        .accessibilityLabel(look.title)
+        .accessibilityHint("Opens it, to run with a slide")
+        .accessibilityShowsLargeContentViewer { Label(look.title, systemImage: look.symbol) }
     }
 
     /// The screen showing, as the system's bar marks it: a capsule 4 points in from the bar's edges and 4 points past
@@ -390,6 +459,11 @@ struct PhoneBar: View {
         choose(s)
     }
 
+    private func pressAction(_ id: String) {
+        if open { set(open: false) }
+        press(id)
+    }
+
     /// Opens or folds the panel with its spring; with Reduce Motion at once, and the second row fades.
     private func set(open now: Bool) {
         withAnimation(reduceMotion ? nil : Self.liquid) { open = now }
@@ -404,6 +478,9 @@ struct LiquidPanel: Shape {
     var rise: CGFloat
     /// The second row's height: how far the panel rises to open.
     var full: CGFloat
+    /// The corners' largest radius. The bar's are a capsule's ends; the Assistant's message bar, which grows with a long
+    /// message, keeps its corners this round instead.
+    var maxRadius: CGFloat = .infinity
 
     var animatableData: CGFloat {
         get { rise }
@@ -412,7 +489,7 @@ struct LiquidPanel: Shape {
 
     func path(in rect: CGRect) -> Path {
         let w = rect.width, h = rect.height
-        let r = max(0, min(w, h, h - rise) / 2)
+        let r = max(0, min(min(w, h, h - rise) / 2, maxRadius))
         let lag = min(Self.lag(rise: rise, full: full), max(0, h - 2 * r))
         let x0 = rect.minX, y0 = rect.minY
         var p = Path()
@@ -505,6 +582,8 @@ struct PhoneRoot: View {
     /// The bar's own height as it is folded, from its top edge to the room kept for the home indicator.
     @State private var barHeight: CGFloat = 57
     @State private var reselect = BarReselect()
+    /// An instant action pressed in the bar: its sheet, over the screen that is showing.
+    @State private var barAction: PressedAction?
 
     /// `-EABarOpen YES` (DebugHooks): the second row shows at launch, for screenshots.
     private static var opensAtLaunch: Bool {
@@ -520,7 +599,7 @@ struct PhoneRoot: View {
         let current = layout.tab(for: model.section)
         // The slots as they are once `current` shows: worked out here too, so the tab is there in the same pass
         // that selects it, and kept below.
-        let shown = slots.showing(current.rawValue, among: layout.tabs)
+        let shown = slots.showing(current.rawValue, among: layout.screens)
         let showsBar = !keyboard.visible
         // The room the screens leave free for the bar as it is folded. The second row, when out, covers the screen
         // as a sheet would.
@@ -562,7 +641,8 @@ struct PhoneRoot: View {
         // that takes its touches. It leaves while the keyboard is up: it would ride on top of the keyboard.
         .overlay(alignment: .bottom) {
             if showsBar {
-                PhoneBarHost(layout: layout, current: current, open: $barOpen, bottomInset: bottomInset) { choose($0, current: current) }
+                PhoneBarHost(layout: layout, current: current, open: $barOpen, bottomInset: bottomInset,
+                             choose: { choose($0, current: current) }, press: { barAction = PressedAction(id: $0) })
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { barHeight = $0 }
                     .accessibilityAction(.escape) { fold() }
             }
@@ -571,8 +651,20 @@ struct PhoneRoot: View {
             slots = shown
             bottomInset = PhoneBar.homeIndicatorInset()
         }
-        .onChange(of: current) { _, c in slots = slots.showing(c.rawValue, among: layout.tabs) }
-        .onChange(of: layout.tabs) { _, tabs in slots = slots.showing(current.rawValue, among: tabs) }
+        .onChange(of: current) { _, c in slots = slots.showing(c.rawValue, among: layout.screens) }
+        .onChange(of: layout.screens) { _, tabs in slots = slots.showing(current.rawValue, among: tabs) }
+        // An instant action pressed in the bar: its sheet over the screen that is showing, which stays.
+        .sheet(item: $barAction) { p in
+            InstantActionSheet(id: p.id).environmentObject(model).environmentObject(engine)
+        }
+        #if DEBUG
+        // `-EAInstantSheet <id>` (DebugHooks): the action's sheet, as a press in the bar opens it.
+        .task {
+            guard let id = UserDefaults.standard.string(forKey: "EAInstantSheet"), !id.isEmpty else { return }
+            try? await Task.sleep(for: .seconds(1.5))
+            barAction = PressedAction(id: id)
+        }
+        #endif
         .onChange(of: keyboard.visible) { _, up in if up { barOpen = false } }
         .sheet(isPresented: $model.showingSettings) {
             NavigationStack {
@@ -759,9 +851,20 @@ private struct PhoneBarHost: View {
     @Binding var open: Bool
     var bottomInset: CGFloat
     var choose: (Section) -> Void
+    var press: (String) -> Void
+
+    /// The instant actions with a place in the bar, each with its title and icon.
+    private var actions: [String: BarActionLook] {
+        var out: [String: BarActionLook] = [:]
+        for id in layout.tabs.compactMap(BarScreen.actionOf) {
+            if let e = engine.get(id), let a = InstantActions.Action(e) { out[id] = BarActionLook(title: a.title, symbol: a.icon.symbol) }
+        }
+        return out
+    }
 
     var body: some View {
-        PhoneBar(layout: layout, current: current, badge: engine.unprocessedCaptures.count, open: $open, bottomInset: bottomInset, choose: choose)
+        PhoneBar(layout: layout, current: current, badge: engine.unprocessedCaptures.count, open: $open, bottomInset: bottomInset,
+                 actions: actions, choose: choose, press: press)
     }
 }
 

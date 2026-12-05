@@ -8,6 +8,9 @@ public enum Kind: String, Codable, CaseIterable, Sendable {
     case music_profile
     /// An invitation waiting for the owner's answer, or answered in the last 7 days (since 2026-11-25, Invitations).
     case invitation
+    /// A button that runs one saved command on one of the owner's machines after a slide (since 2026-12-05, Tech:
+    /// instant actions; InstantActions.swift).
+    case instant_action
 }
 
 extension Kind {

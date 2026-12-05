@@ -3,11 +3,16 @@ import { ESCAPE_EVENT } from "../lib/keys";
 import { settlesOpen } from "../lib/bar";
 import { ScreenIcon } from "./ScreenIcon";
 
-/** One screen in the bar: its id (for the icon), where it leads, and its name. */
+/**
+ * One place in the bar: its id (for the icon), where it leads, and its name. An instant action's place (since
+ * 2026-12-05) has `onPress`, which opens the action's sheet, and `icon`, the action's own; it leads to no screen.
+ */
 export interface BarItem {
   id: string;
   path: string;
   label: string;
+  onPress?: () => void;
+  icon?: string | null;
 }
 
 /** How far a press must move, mostly up or down, before it is a drag on the bar and no longer a tap on a screen. */
@@ -17,6 +22,16 @@ function Row({ items, lit, inbox, onChoose }: { items: BarItem[]; lit: string; i
   return (
     <>
       {items.map((t) => {
+        // An instant action opens its sheet over the screen that is showing: a button, never lit, never the page.
+        if (t.onPress) {
+          const press = t.onPress;
+          return (
+            <button key={t.id} type="button" className="tab-action" onClick={() => { onChoose(); press(); }}>
+              <ScreenIcon id={t.id} action={t.icon} />
+              <span className="tab-name">{t.label}</span>
+            </button>
+          );
+        }
         const on = t.id === lit;
         return (
           <a key={t.id} href={`#${t.path}`} draggable={false} className={on ? "active" : ""} aria-current={on ? "page" : undefined} onClick={onChoose}>

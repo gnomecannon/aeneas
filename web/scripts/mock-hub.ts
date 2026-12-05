@@ -31,6 +31,12 @@
  * Feel: GET and PUT /prefs/feel, kept in memory, with `effective` from the newest keyed music idea when following music.
  * Image shapes: POST /prefs/feel/images?name= (raw PNG or WebP, 512 KB at most; 413, 415 and 422 as the hub answers),
  * GET and DELETE /prefs/feel/images/:id. An older `{ theme: "custom", colors }` becomes the palette "My colors".
+ * Instant actions: /instant-actions/hosts, /instant-actions/:id/approve|unapprove|run, /instant-actions/:id/runs[/:run_id]
+ * (`wait` held), the `instant_action` kind healed on every write as the hub does (approval kept by a digest of the
+ * machine, shell, command and time limit; risk; last_run), and two seeded actions, one saved and one the assistant
+ * wrote. A run prints a line every 0.7 s and ends after about 3 s; a command with "fail" in it exits 1, one with "sleep"
+ * runs 20 s, and one on nas01 with "unreachable" exits 255. A chat message asking for a button, an instant action or a kill
+ * switch gets an action the assistant wrote, with its card (`instant_action`, streamed and on the stored turn).
  */
 import http from "node:http";
 import { randomUUID } from "node:crypto";
@@ -168,12 +174,89 @@ function applyPatch(p: Patch): { ok: boolean; reason?: string } {
     }
   }
   if (touched && p.ts > e.updated_at) e.updated_at = p.ts;
+  if (e.kind === "instant_action") healInstant(e);
   if (e.kind === "note") deriveLinks(e);
   if (e.kind === "project" && live(e) && "parts" in p.fields) matchParts(e);
   record(e);
   if (e.kind === "watch" && live(e)) ensureWatchReminder(e);
   if (e.kind === "pet_event" && live(e)) ensurePetReminder(e);
   return { ok: true };
+}
+
+// ---------- Instant actions ----------
+type MockRun = { id: string; action_id: string; host: string; local?: boolean; state: "running" | "done" | "failed" | "interrupted"; started_at: string; ended_at?: string; exit_code: number | null; timed_out: boolean; ms?: number; output: string; journal_id: string };
+const instantRuns = new Map<string, MockRun[]>();
+/** The approval of each action, as the hub keeps it apart from the synced fields: a digest of what was slid. */
+const instantApprovals = new Map<string, { digest: string; at: string; device: string }>();
+const instantRequests = new Map<string, string>();
+function instantHostList() {
+  return mockMachines.map((m) => ({
+    name: m.name, os: (m.os ?? "linux") as "linux" | "macos" | "windows", local: !!m.local,
+    via: m.local ? "this machine" : `ssh ${m.ssh ?? m.name}`, shells: m.os === "windows" ? ["default", "python"] : ["default", "bash", "python"],
+  }));
+}
+function instantDigest(id: string, f: Record<string, unknown>): string {
+  const h = instantHostList().find((x) => x.name === String(f.host ?? "").toLowerCase());
+  return JSON.stringify(["aeneas-instant-action/1", id, h?.name, h?.local, h?.os, f.shell ?? "default", f.command, f.timeout_s ?? 600]);
+}
+/** As the hub heals its display fields after every write: approval from the digest, then risk; only what differs. */
+function healInstant(e: Entity) {
+  const a = instantApprovals.get(e.id);
+  if (a && a.digest !== instantDigest(e.id, e.fields)) instantApprovals.delete(e.id);
+  const kept = instantApprovals.get(e.id);
+  const command = String(e.fields.command ?? "");
+  const want: Record<string, unknown> = {
+    approved_at: kept?.at, approved_on: kept?.device,
+    risk: /\b(rm -rf|zfs destroy|mkfs|dd if=|wipefs)\b/.test(command) ? "high" : /^(uptime|df -h|free -m|ls\b)/.test(command.trim()) ? "low" : "medium",
+    reads_only: /^(uptime|df -h|free -m|ls\b)/.test(command.trim()),
+  };
+  const at = now();
+  for (const [k, v] of Object.entries(want)) {
+    if (e.fields[k] === v) continue;
+    if (v === undefined) delete e.fields[k];
+    else e.fields[k] = v;
+    e.field_ts[k] = at;
+  }
+}
+function instantLastRun(r: MockRun) {
+  return { id: r.id, at: r.started_at, state: r.state, exit_code: r.exit_code, ...(r.ms !== undefined ? { ms: r.ms } : {}), ...(r.timed_out ? { timed_out: true } : {}), ...(r.local ? { local: true } : {}) };
+}
+function startInstantRun(e: Entity): MockRun {
+  const host = instantHostList().find((x) => x.name === e.fields.host)!;
+  const command = String(e.fields.command);
+  const r: MockRun = { id: randomUUID(), action_id: e.id, host: host.name, local: host.local || undefined, state: "running", started_at: now(), exit_code: null, timed_out: false, output: "", journal_id: randomUUID() };
+  instantRuns.set(e.id, [r, ...(instantRuns.get(e.id) ?? [])]);
+  const t0 = Date.now();
+  const lines = /sleep/.test(command) ? 28 : 4;
+  let n = 0;
+  const tick = setInterval(() => {
+    n++;
+    r.output += `${new Date().toISOString().slice(11, 19)} step ${n} of ${lines}\n`;
+    if (n < lines) return;
+    clearInterval(tick);
+    const unreachable = !host.local && /unreachable/.test(command);
+    r.exit_code = unreachable ? 255 : /fail/.test(command) ? 1 : 0;
+    r.state = r.exit_code === 0 ? "done" : "failed";
+    if (unreachable) r.output = `ssh: connect to host ${host.name} port 22: No route to host\n`;
+    r.ended_at = now();
+    r.ms = Date.now() - t0;
+    patchFields(e, { last_run: instantLastRun(r) });
+  }, 700);
+  patchFields(e, { last_run: instantLastRun(r) });
+  return r;
+}
+const withoutOutput = ({ output: _o, ...r }: MockRun) => r;
+function seedInstant() {
+  const restart = create("instant_action", { title: "Restart Jellyfin", host: "server", shell: "default", command: "sudo systemctl restart jellyfin", timeout_s: 120, icon: "restart", color: "accent", source: "owner" });
+  instantApprovals.set(restart.id, { digest: instantDigest(restart.id, restart.fields), at: hoursAgo(30), device: "Alex's phone" });
+  healInstant(restart);
+  record(restart);
+  const scratch = create("instant_action", {
+    title: "Clear the scratch folder", host: "nas01", shell: "bash", command: "rm -rf /tank/scratch/*\necho cleared", timeout_s: 600,
+    rollback: "Restore /tank/scratch from last night's snapshot.", icon: "trash", color: "danger", source: "assistant",
+  });
+  healInstant(scratch);
+  record(scratch);
 }
 
 // ---------- Module 5: creative and builds ----------
@@ -1225,6 +1308,7 @@ function gamePick(b: { players?: string[]; hours?: number; coop?: boolean; exclu
 seed();
 seedOps();
 seedAdmin();
+seedInstant();
 setInterval(() => {
   for (const m of monitorsLive()) if (m.fields.enabled !== false && !silent.has(m.id)) runCheck(m);
 }, 60_000);
@@ -1688,6 +1772,7 @@ const server = http.createServer(async (req, res) => {
       let ledger_id: string | undefined;
       let procedure_id: string | undefined;
       let pending_action: MockAction | undefined;
+      let instantMade: string | undefined;
       let ran = false;
       const sid = typeof b.session_id === "string" ? b.session_id : "";
       let chat = sid ? chats.get(sid) : undefined;
@@ -1706,8 +1791,15 @@ const server = http.createServer(async (req, res) => {
         // Any other reply sets a waiting command aside.
         chat.pending_action = null;
         if (last) chat.messages.push({ role: "user", content: last, at: now() });
-        const proposed = proposeCommand(last);
-        if (proposed) {
+        const proposed = /\b(instant action|button|kill switch)\b/i.test(last) ? null : proposeCommand(last);
+        if (/\b(instant action|button|kill switch)\b/i.test(last)) {
+          // As save_instant_action does: written by the assistant, never saved for running; the card does that.
+          const made = create("instant_action", { title: "Restart Jellyfin now", host: "server", shell: "default", command: "sudo systemctl restart jellyfin", timeout_s: 120, icon: "restart", color: "accent", source: "assistant", source_session: sid });
+          healInstant(made);
+          record(made);
+          instantMade = made.id;
+          reply = "I wrote an instant action that restarts Jellyfin on server. It can run only after you slide Slide up to save on the card below.";
+        } else if (proposed) {
           chat.pending_action = proposed;
           pending_action = proposed;
           reply = `I can ${proposed.purpose} on ${proposed.host} with this command. It waits for your approval.`;
@@ -1727,19 +1819,20 @@ const server = http.createServer(async (req, res) => {
         patchFields(l, { tried: [...(l.fields.tried as unknown[]), { at: now(), what: last.slice(0, 80), result: "mock" }], ruled_out: [...(l.fields.ruled_out as string[]), "restarting it"] });
         ledger_id = l.id;
       }
-      const out = { reply, model: "mock", backend: "ollama", redactions: /password|token/i.test(last) ? 1 : 0, rules_applied: [], ledger_id, procedure_id, ...(pending_action ? { pending_action } : {}) };
+      const out = { reply, model: "mock", backend: "ollama", redactions: /password|token/i.test(last) ? 1 : 0, rules_applied: [], ledger_id, procedure_id, ...(pending_action ? { pending_action } : {}), ...(instantMade ? { instant_action: { id: instantMade } } : {}) };
       aiCalls.push({ at: now(), backend: "ollama", ms: 40 * reply.split(/\s/).length });
       /** The reply goes into the chat when it is done, as the hub stores it. */
       const keep = () => {
         if (!chat) return;
         const a = pending_action;
-        chat.messages.push({ role: "assistant", content: reply, at: now(), model: "mock", backend: "ollama", ...(a ? { approval: { action_id: a.id, host: a.host, command: a.command, status: "pending" } } : {}) });
+        chat.messages.push({ role: "assistant", content: reply, at: now(), model: "mock", backend: "ollama", ...(a ? { approval: { action_id: a.id, host: a.host, command: a.command, status: "pending" } } : {}), ...(instantMade ? { instant_action: { id: instantMade } } : {}) });
         chat.last_at = now();
       };
       if (path === "/ai/chat") { keep(); return json(res, 200, out); }
       res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", ...cors() });
       const words = reply.split(/(?<=\s)/);
       let i = 0;
+      if (instantMade) res.write(`event: instant_action\ndata: ${JSON.stringify({ id: instantMade })}\n\n`);
       const t = setInterval(() => {
         if (i < words.length) res.write(`event: token\ndata: ${JSON.stringify({ token: words[i++] })}\n\n`);
         else {
@@ -1936,6 +2029,62 @@ const server = http.createServer(async (req, res) => {
       }
       patchFields(inc, patch);
       return json(res, 200, entities.get(inc.id));
+    }
+    // ---------- Instant actions ----------
+    if (path === "/instant-actions/hosts" && req.method === "GET") return json(res, 200, { hosts: instantHostList() });
+    const inst = /^\/instant-actions\/([^/]+)\/(approve|unapprove|run|runs)(?:\/([^/]+))?$/.exec(path);
+    if (inst) {
+      const id = decodeURIComponent(inst[1]);
+      let e = entities.get(id);
+      if (e && e.kind !== "instant_action") return json(res, 409, { error: "That id is another kind of item." });
+      if (inst[2] === "approve" && req.method === "POST") {
+        const b = await readBody(req);
+        const f = (b.fields ?? {}) as Record<string, unknown>;
+        const host = instantHostList().find((x) => x.name === String(f.host ?? "").trim().toLowerCase());
+        if (!host) return json(res, 422, { error: `${String(f.host)} is not in Machines.` });
+        if (!host.shells.includes(String(f.shell ?? "default"))) return json(res, 422, { error: `That shell does not run on ${host.name}.` });
+        if (!e && !b.create) return json(res, 404, { error: "not found" });
+        if (!e) { const at = now(); e = { id, kind: "instant_action", space: "personal", created_at: at, updated_at: at, deleted_at: null, fields: {}, field_ts: {} }; }
+        for (const [k, v] of Object.entries({ ...f, host: host.name, source: "owner" })) { e.fields[k] = v; e.field_ts[k] = now(); }
+        e.deleted_at = null;
+        instantApprovals.set(id, { digest: instantDigest(id, e.fields), at: now(), device: "Web" });
+        healInstant(e);
+        record(e);
+        return json(res, 200, { action: e });
+      }
+      if (!e || e.deleted_at) return json(res, 404, { error: "not found" });
+      if (inst[2] === "unapprove" && req.method === "POST") {
+        instantApprovals.delete(id);
+        healInstant(e);
+        record(e);
+        return json(res, 200, { action: e });
+      }
+      const runs = instantRuns.get(id) ?? [];
+      if (inst[2] === "run" && req.method === "POST") {
+        const b = await readBody(req);
+        const seen = typeof b.request_id === "string" ? instantRequests.get(b.request_id) : undefined;
+        const again = seen ? runs.find((r) => r.id === seen) : undefined;
+        if (again) return json(res, again.state === "running" ? 202 : 200, { run: withoutOutput(again) });
+        const a = instantApprovals.get(id);
+        if (!a) return json(res, 409, { error: "Save it with the slide before it runs.", needs_approval: true, reason: e.fields.source === "assistant" ? "never" : "changed" });
+        const going = runs.find((r) => r.state === "running");
+        if (going) return json(res, 409, { error: "It is running already.", run: withoutOutput(going) });
+        const r = startInstantRun(e);
+        if (typeof b.request_id === "string") instantRequests.set(b.request_id, r.id);
+        await new Promise((ok) => setTimeout(ok, 1500));
+        return json(res, r.state === "running" ? 202 : 200, { run: withoutOutput(r) });
+      }
+      if (inst[2] === "runs" && req.method === "GET" && !inst[3]) {
+        const limit = Math.min(50, Math.max(1, Number(url.searchParams.get("limit") ?? 10) || 10));
+        return json(res, 200, { runs: runs.slice(0, limit).map(withoutOutput) });
+      }
+      if (inst[2] === "runs" && req.method === "GET" && inst[3]) {
+        const r = runs.find((x) => x.id === decodeURIComponent(inst[3]));
+        if (!r) return json(res, 404, { error: "not found" });
+        const until = Date.now() + Math.min(20, Math.max(0, Number(url.searchParams.get("wait") ?? 0))) * 1000;
+        while (r.state === "running" && Date.now() < until) await new Promise((ok) => setTimeout(ok, 250));
+        return json(res, 200, { run: r });
+      }
     }
     // ---------- Module 2 ----------
     if (path === "/hosts") return json(res, 200, deriveHosts(allLive()));

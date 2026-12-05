@@ -228,6 +228,10 @@ async function main(): Promise<void> {
   // Commands the last run left running (a change that restarted the hub or rebooted its machine): interrupted.
   const interrupted = hub.ai.hosts.recoverInterrupted();
   if (interrupted) console.log(`[ai] ${interrupted} command(s) the last run left running marked interrupted`);
+  // Instant actions follow: a run left going shows as stopped by the restart, and every approval is checked against
+  // Machines as it is now (hosts.json may have changed while the hub was off).
+  const stopped = hub.instant.recover();
+  if (stopped) console.log(`[instant] ${stopped} instant action run(s) the last run left going marked interrupted`);
   const rec = hub.vault.reconcile();
   if (rec.imported || rec.exported) console.log(`[vault] reconciled: ${rec.imported} imported from disk, ${rec.exported} written to disk`);
   // Sign in with Google is retired: an address that also has an app password is one account from this start on (its

@@ -6,6 +6,7 @@ import EACore
 /// Saved to the feel setting at once, so every device follows; the iPad and Mac edit the phone's bar here too.
 struct BottomBarSettingsView: View {
     @EnvironmentObject var model: AppModel
+    @EnvironmentObject var engine: SyncEngine
     @ObservedObject private var feel = FeelController.shared
     /// The place whose screen is being chosen.
     @State private var choosing: BarPlace?
@@ -43,7 +44,7 @@ struct BottomBarSettingsView: View {
             }
             .themedRow()
             SwiftUI.Section {
-                BarPreview(bar: bar, on: model.barScreensOn) { choosing = $0 }
+                BarPreview(bar: bar, on: model.barScreensOn, actions: BarActionNames.of(engine)) { choosing = $0 }
             } header: {
                 Text(BarText.preview)
             } footer: {
@@ -78,13 +79,36 @@ struct BottomBarSettingsView: View {
     }
 }
 
+/// The instant actions a place may hold (since 2026-12-05), by entity id, with how each is drawn; and how a place is
+/// named whose action is gone: "Deleted instant action".
+enum BarActionNames {
+    @MainActor
+    static func of(_ engine: SyncEngine) -> [String: BarActionLook] {
+        var out: [String: BarActionLook] = [:]
+        for e in engine.list(.instant_action, space: .personal) {
+            if let a = InstantActions.Action(e) { out[e.id.lowercased()] = BarActionLook(title: a.title, symbol: a.icon.symbol) }
+        }
+        return out
+    }
+
+    /// A place's name and symbol: a screen's, an action's, or the words for an action that is gone.
+    static func look(_ id: String, actions: [String: BarActionLook]) -> BarActionLook? {
+        if let s = Section(rawValue: id) { return BarActionLook(title: s.title, symbol: s.symbol) }
+        guard let a = BarScreen.actionOf(id) else { return nil }
+        return actions[a] ?? BarActionLook(title: InstantActions.Texts.deleted, symbol: "bolt.slash")
+    }
+}
+
 /// Both rows of the bar as the phone draws them, at the size the count gives, the second row above the first. Each
 /// place is a button that opens the list of screens for it; a free place shows a plus, and a screen that is off on
-/// this device is drawn faint with "(off)".
+/// this device is drawn faint with "(off)". A place holding an instant action shows its icon and title, or "Deleted
+/// instant action" once it is gone.
 private struct BarPreview: View {
     var bar: BarSetting
-    /// The screens this device can show now.
+    /// The places this device can show now.
     var on: Set<String>
+    /// The instant actions, by entity id.
+    var actions: [String: BarActionLook] = [:]
     var choose: (BarPlace) -> Void
 
     var body: some View {
@@ -113,13 +137,15 @@ private struct BarPreview: View {
 
     private func place(_ p: BarPlace, size: BarSize) -> some View {
         let id = bar.screen(at: p)
-        let section = id.flatMap(Section.init(rawValue:))
+        let look = id.flatMap { BarActionNames.look($0, actions: actions) }
+        let gone = id.flatMap(BarScreen.actionOf).map { actions[$0] == nil } ?? false
         let shows = id.map { $0 == BarScreen.library || on.contains($0) } ?? false
-        let name = id == nil ? BarText.free : (section?.title ?? id ?? "")
-        let off = id != nil && !shows
+        let name = id == nil ? BarText.free : (look?.title ?? id ?? "")
+        // A deleted action says so in its name; it is not "off".
+        let off = id != nil && !shows && !gone
         // Several buttons in one row of a form: borderless, so each takes only its own taps.
         return Button { choose(p) } label: {
-            BarItemLabel(title: off ? "\(name) (\(BarText.off))" : name, symbol: id == nil ? "plus" : (section?.symbol ?? "square"), size: size)
+            BarItemLabel(title: off ? "\(name) (\(BarText.off))" : name, symbol: id == nil ? "plus" : (look?.symbol ?? "square"), size: size)
                 .overlay {
                     if id == nil {
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -127,7 +153,7 @@ private struct BarPreview: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                .opacity(off ? 0.5 : 1)
+                .opacity(off || gone ? 0.5 : 1)
         }
         .buttonStyle(.borderless)
         .foregroundStyle(id == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tint))
@@ -140,6 +166,7 @@ private struct BarPreview: View {
 /// is dimmed. A place of the second row can also be emptied.
 private struct BarPlaceChooser: View {
     @EnvironmentObject var model: AppModel
+    @EnvironmentObject var engine: SyncEngine
     @ObservedObject private var feel = FeelController.shared
     var place: BarPlace
     var done: (BarSetting) -> Void
@@ -158,7 +185,15 @@ private struct BarPlaceChooser: View {
             .themedRow()
             ForEach(model.barChoices) { group in
                 SwiftUI.Section(group.title) {
-                    ForEach(group.sections) { s in choice(s, there: there) }
+                    ForEach(group.sections) { s in choice(s.rawValue, title: s.title, symbol: s.symbol, there: there) }
+                }
+                .themedRow()
+            }
+            // The instant actions, under their own heading after the areas, by title (CONTRACT.md, Feel, bar).
+            let actions = actionChoices
+            if !actions.isEmpty {
+                SwiftUI.Section(InstantActions.Texts.title) {
+                    ForEach(actions, id: \.0) { id, look in choice(id, title: look.title, symbol: look.symbol, there: there) }
                 }
                 .themedRow()
             }
@@ -166,17 +201,25 @@ private struct BarPlaceChooser: View {
         .navigationTitle(BarText.place(place))
     }
 
-    private func choice(_ s: Section, there: String?) -> some View {
-        let id = s.rawValue
+    /// The actions the bar can show now, by place id, in title order.
+    private var actionChoices: [(String, BarActionLook)] {
+        let on = model.barActionsOn
+        return BarActionNames.of(engine)
+            .map { (BarScreen.actionId($0.key), $0.value) }
+            .filter { on.contains($0.0) }
+            .sorted { $0.1.title.localizedCaseInsensitiveCompare($1.1.title) == .orderedAscending }
+    }
+
+    private func choice(_ id: String, title: String, symbol: String, there: String?) -> some View {
         let can = bar.canPick(id, for: place)
         return Button { done(bar.picking(id, for: place)) } label: {
             HStack(spacing: 12) {
-                Image(systemName: s.symbol)
+                Image(systemName: symbol)
                     .font(.body.weight(.medium))
                     .foregroundStyle(.tint)
                     .frame(width: 28)
                 // Plain colors: inside a button the hierarchical .primary and .secondary would take the tint.
-                Text(s.title).foregroundStyle(Color.primary)
+                Text(title).foregroundStyle(Color.primary)
                 Spacer(minLength: 8)
                 if let now = whereNow(id) {
                     Text(now).font(.caption).foregroundStyle(Color.secondary)

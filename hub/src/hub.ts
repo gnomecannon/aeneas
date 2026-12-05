@@ -50,6 +50,7 @@ import { errCode } from "./logsafe.js";
 import { Helpers } from "./helpers.js";
 import { generatePassword } from "./keepass.js";
 import { helpedHosts, runOnHelped } from "./helping.js";
+import { InstantActions } from "./instant-actions.js";
 
 const require = createRequire(import.meta.url);
 export const VERSION: string = (require("../package.json") as { version: string }).version;
@@ -103,6 +104,8 @@ export interface Hub {
   backupKey: BackupKey;
   /** Outbound HTTP for imports (Steam, Letterboxd). Tests replace it so nothing leaves the process. */
   fetch: typeof fetch;
+  /** Instant actions: the owner's approvals, the runs and the display fields the hub keeps (instant-actions.ts). */
+  instant: InstantActions;
   close(): void;
 }
 
@@ -177,7 +180,7 @@ export function createHub(cfg: Config): Hub {
     hub.connections.update((c) => { c.helper_vault = { password, created_at: nowIso() }; });
     return password;
   });
-  const hub: Hub = { helpers, cfg, db, chatDb, mailDb, bus, store, vault, ai, map, devices, deviceKeys: new DeviceKeys(path.join(cfg.dataDir, "device-keys.json")), work: new WorkSpace(path.join(cfg.dataDir, "work-space.json")), feel: new FeelStore(path.join(cfg.dataDir, "feel.json")), sources: new SourcesStore(path.join(cfg.dataDir, "sources.json")), dashboard: new DashboardStore(path.join(cfg.dataDir, "dashboard.json")), startedAt: nowIso(), tlsProbe: (url) => probeTls(url), checkers: { ...defaultCheckers, backup: backupChecker(sshRunner, cfg.backupJobs) }, connections: new ConnectionStore(path.join(cfg.dataDir, "connections.json"), secretBox), secretBox, profile: new ProfileStore(path.join(cfg.dataDir, "profile.json"), cfg.ownerName), wiki: new WikiStore(path.join(cfg.dataDir, "wiki.json")), feedKeys: new FeedKeys(path.join(cfg.dataDir, "feed-keys.json")), backupKey: new BackupKey(cfg.backupKeyFile, path.join(cfg.dataDir, "backup-recovery.json")),alerts: new AlertStore(path.join(cfg.dataDir, "alerts.json")), modules: new ModuleStore(path.join(cfg.dataDir, "modules.json"), { preset: cfg.modulesPreset, existing: () => store.hasOwnerData() }), fetch: (input, init) => fetch(input, init), close: () => { stopOutbox(hub); db.close(); chatDb.close(); mailDb.close(); } };
+  const hub: Hub = { helpers, cfg, db, chatDb, mailDb, bus, store, vault, ai, map, devices, deviceKeys: new DeviceKeys(path.join(cfg.dataDir, "device-keys.json")), work: new WorkSpace(path.join(cfg.dataDir, "work-space.json")), feel: new FeelStore(path.join(cfg.dataDir, "feel.json")), sources: new SourcesStore(path.join(cfg.dataDir, "sources.json")), dashboard: new DashboardStore(path.join(cfg.dataDir, "dashboard.json")), startedAt: nowIso(), tlsProbe: (url) => probeTls(url), checkers: { ...defaultCheckers, backup: backupChecker(sshRunner, cfg.backupJobs) }, connections: new ConnectionStore(path.join(cfg.dataDir, "connections.json"), secretBox), secretBox, profile: new ProfileStore(path.join(cfg.dataDir, "profile.json"), cfg.ownerName), wiki: new WikiStore(path.join(cfg.dataDir, "wiki.json")), feedKeys: new FeedKeys(path.join(cfg.dataDir, "feed-keys.json")), backupKey: new BackupKey(cfg.backupKeyFile, path.join(cfg.dataDir, "backup-recovery.json")),alerts: new AlertStore(path.join(cfg.dataDir, "alerts.json")), modules: new ModuleStore(path.join(cfg.dataDir, "modules.json"), { preset: cfg.modulesPreset, existing: () => store.hasOwnerData() }), fetch: (input, init) => fetch(input, init), instant: new InstantActions(() => hub), close: () => { stopOutbox(hub); db.close(); chatDb.close(); mailDb.close(); } };
   keepSeqMark(store, path.join(cfg.dataDir, "sync-mark.json"));
   // Tasks in an Apple Reminders list that is switched off are hidden from every list people and the assistant see.
   store.shows = (e) => hub.sources.shows(e);
@@ -197,12 +200,15 @@ export function createHub(cfg: Config): Hub {
   const sshOrLocal = ai.hosts.runner;
   ai.hosts.runner = (host, command, timeoutS, meta) => (host.helper ? runOnHelped(hub, host, command, timeoutS, meta) : sshOrLocal(host, command, timeoutS, meta));
   // An approved command that names a password manager item gets its value only when it runs.
-  ai.hosts.fillSecrets = (command, host) => fillSecrets(hub, command, host.os);
+  ai.hosts.fillSecrets = (command, host, quote) => fillSecrets(hub, command, host.os, quote);
   // A machine the assistant was approved to add: the password is read from the item now, in the hub, and used once.
   ai.hosts.setupMachine = async (req) => setupMachineAccess(hub, { address: req.address, user: req.user, password: await secretValue(hub, req.secret), ...(req.name ? { name: req.name } : {}) });
   // No command shows the hub's own secrets: reads of its folders wait for approval, and its values are cut from output.
   ai.hosts.hiddenValues = () => hubSecretValues(hub);
   for (const p of [cfg.dataDir, path.dirname(cfg.workKeyFile), path.dirname(cfg.backupKeyFile)]) addSensitivePath(path.resolve(p));
+  // Instant actions: every write of one, by any route, sync included, is checked against the owner's approval and its
+  // display fields put right (instant-actions.ts heal).
+  hub.instant.install();
   ai.owner = () => hub.profile.get().name;
   ai.pet = () => hub.profile.get().pet;
   ai.moduleOn = hub.modules.check;

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { SLIDE_START, SLIDE_TEXTS, slideStep, type Slide, type SlideInput } from "../lib/slideToRun";
+import { SLIDE_START, slideStep, slideTexts, type Slide, type SlideInput, type SlideTexts } from "../lib/slideToRun";
 
 /** A thumbs up on the 24 by 24 grid the app's other line drawings use (ScreenIcon), in the color of the knob's words. */
 export function ThumbsUpIcon() {
@@ -22,9 +22,11 @@ function travelOf(track: HTMLElement | null, knob: HTMLElement | null): number {
  * Slide up to run (lib/slideToRun.ts has the rules): a vertical track with a thumbs-up knob at the bottom. Dragging the
  * knob up (mouse, touch or pen) and letting go near the top calls `onRun` once; the knob then stays at the top and the
  * words say Running. `running` is the chat's own busy state. If `onRun` settles while the card is still showing (the
- * hub could not be reached), the knob goes back down so it can be tried again.
+ * hub could not be reached), the knob goes back down so it can be tried again. `texts` changes its words: Instant
+ * actions slide to save and to run with the same control.
  */
-export function SlideToRun({ onRun, running = false, danger = false }: { onRun: () => void | Promise<unknown>; running?: boolean; danger?: boolean }) {
+export function SlideToRun({ onRun, running = false, danger = false, texts: over }: { onRun: () => void | Promise<unknown>; running?: boolean; danger?: boolean; texts?: Partial<SlideTexts> }) {
+  const texts = slideTexts(over);
   const [s, setS] = useState<Slide>(SLIDE_START);
   // Pointer events come faster than React draws: each step starts from the last one, not from the last drawing.
   const live = useRef<Slide>(SLIDE_START);
@@ -54,8 +56,8 @@ export function SlideToRun({ onRun, running = false, danger = false }: { onRun: 
   return (
     <div className={`slide-run${danger ? " danger" : ""}${locked ? " done" : ""}${s.drag ? " dragging" : ""}`}>
       <div className="slide-run-words">
-        <div className="slide-run-label" role="status">{locked ? SLIDE_TEXTS.running : SLIDE_TEXTS.label}</div>
-        {!locked && <div className="small muted">{SLIDE_TEXTS.skip}</div>}
+        <div className="slide-run-label" role="status">{locked ? texts.running : texts.label}</div>
+        {!locked && texts.skip && <div className="small muted">{texts.skip}</div>}
       </div>
       <div className="slide-run-track" ref={track} style={{ "--slide": value / 100 } as CSSProperties}>
         <div className="slide-run-fill" aria-hidden="true" />
@@ -72,7 +74,7 @@ export function SlideToRun({ onRun, running = false, danger = false }: { onRun: 
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={value}
-          aria-label={SLIDE_TEXTS.aria}
+          aria-label={texts.aria}
           aria-disabled={locked || undefined}
           onPointerDown={(e) => {
             if (locked || (e.pointerType === "mouse" && e.button !== 0)) return;

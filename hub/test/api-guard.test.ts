@@ -21,6 +21,11 @@ test("tool calls cannot climb out of their path or reach the vault, pairing, set
   for (const [m, p] of [["GET", "/connections"], ["GET", "/connections/password-manager"], ["GET", "/profile"], ["POST", "/connections/steam/sync"], ["POST", "/calc/split"], ["PATCH", "/entities/abc"], ["GET", "/search?q=a/b"]] as const) {
     assert.equal(refuseToolCall(m, p), null, `${m} ${p}`);
   }
+  // Instant actions (since 2026-12-05): saving one to run, taking that back and running it are the owner's slide alone.
+  for (const [m, p] of [["POST", "/instant-actions/abc/approve"], ["POST", "/instant-actions/abc/unapprove"], ["POST", "/instant-actions/abc/run"], ["POST", "/instant-%61ctions/abc/run"], ["DELETE", "/instant-actions/abc"]] as const) {
+    assert.notEqual(refuseToolCall(m, p), null, `${m} ${p}`);
+  }
+  for (const p of ["/instant-actions/hosts", "/instant-actions/abc/runs", "/instant-actions/abc/runs/r1"]) assert.equal(refuseToolCall("GET", p), null, p);
 });
 
 test("the calculator tool only reaches the calculators; a path in its type is refused before the hub sees it", async () => {

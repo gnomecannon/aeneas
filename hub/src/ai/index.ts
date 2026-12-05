@@ -1,10 +1,10 @@
 import { personalBackend, personalBackends } from "../profile.js";
-import { applyStyle, classifyCapture, nowIso, redact } from "@everythingapp/shared";
+import { applyStyle, classifyCapture, instantApproved, nowIso, redact } from "@everythingapp/shared";
 import type { Entity } from "@everythingapp/shared";
 import type { Config } from "../config.js";
 import type { DB } from "../db.js";
 import { Store, StoreError } from "../store.js";
-import { buildBackends, cloudScrubber, fastestFirst, getBackendOverride, GaveWayError, withPriority, type AiMessage, type Backend, type BackendSet, type Usage } from "./backends.js";
+import { buildBackends, cloudScrubber, fastestFirst, getBackendOverride, GaveWayError, withPriority, withThinking, type AiMessage, type Backend, type BackendSet, type Usage } from "./backends.js";
 import { buildSystemPrompt, CLASSIFY_SYSTEM, loadMemory, turnContext, type Memory } from "./prompt.js";
 import { appendPending, openLedger, recordFailure } from "./ledger.js";
 import { insertPreflight, recordPlanned } from "../preflight.js";
@@ -43,6 +43,11 @@ export interface ChatInput {
   allow_work?: boolean;
   /** What the sending device can do: `photos` when the iPhone app may read its photo library. */
   device?: { photos?: boolean };
+  /**
+   * The chat's Think harder switch: true has a local model reason before it answers this turn; false or absent leaves
+   * the hub's default (EA_OLLAMA_THINK). Sent with every turn by the apps and kept with the chat; the Watch never sends it.
+   */
+  think?: boolean;
   /** Hub-internal: no web tools and no web instructions this turn, whatever the Web lookups module says (capture
    * filing: a private diary line must never become a search query or a page fetch). */
   no_web?: boolean;
@@ -76,6 +81,8 @@ export interface ChatOutput {
   reply_images?: string[];
   /** A mail the assistant wrote for the owner to send (propose_mail): its card goes under this reply. */
   mail_proposal?: { id: string };
+  /** An instant action the assistant wrote (save_instant_action): its card, to read and save with the slide, goes under this reply. */
+  instant_action?: { id: string };
 }
 
 /** A mail kept for the owner to send, as propose_mail answers it. */
@@ -83,6 +90,13 @@ export type MailProposal = { id: string; from: string; to: string[]; cc: string[
 
 /** Said under a reply that proposed a mail when the reply itself did not say it plainly. */
 export const MAIL_NOT_SENT = "Nothing is sent until you tap Send on the mail below.";
+
+/** Said under a reply that wrote an instant action when the reply did not say plainly that it cannot run yet. */
+export const INSTANT_NOT_APPROVED = "It can run only after you slide Slide up to save on the card below.";
+/** A reply that says plainly the action cannot run yet. */
+const SAYS_NOT_YET = /\b(?:can(?:no|')t|cannot|will not|won'?t|does not|doesn'?t|is not|isn'?t)\s+(?:be\s+)?(?:run|ran|runs|saved|approved)\b[^.!?\n]{0,80}\b(?:until|before|unless)\b|\b(?:runs?|run it|save it|saved to run)\s+only\s+(?:after|once|when)\b|\bonly\s+(?:after|once|when)\s+you\s+slide\b/i;
+/** A reply that says the action was saved to run, approved or ran: only the owner's slide does that. */
+const SAYS_DONE = /\b(?:i(?:'ve| have)?|i just|it(?:'s| has| is)?(?: been)?|has been|was|is now)\s+(?:saved|approved|run|ran|executed|started|triggered)\b(?![^.!?\n]{0,40}\b(?:as a draft|until|once you|after you|for you to)\b)|\bi (?:ran|executed|triggered) it\b/i;
 
 /** A chat on a hub with no model chosen yet (the model step of setup was skipped). */
 export const NO_MODEL = "No model is set up yet, so the assistant cannot answer. Choose one in Settings, Set up, The model (in Aeneas on the web, Windows or Android), then ask again.";
@@ -129,6 +143,8 @@ export type ChatEvent =
   | { type: "approval"; action: PendingApproval }
   /** A mail for the owner to send: its card (GET /mail/proposals/:id) goes under this reply. */
   | { type: "mail_proposal"; id: string }
+  /** An instant action the assistant wrote: its card (the entity, saved with POST /instant-actions/:id/approve) goes under this reply. */
+  | { type: "instant_action"; id: string }
   | { type: "status"; text: string }
   /** The assistant wants recent photos from the iPhone that is streaming this chat; it answers on POST /ai/photos/:id. */
   | { type: "photos_request"; id: string; count: number; since_days?: number };
@@ -845,7 +861,14 @@ export class Gateway {
       throw new StoreError(503, ONLY_CLOUD);
     }
     // Store the user's turn now, so the chat is on every device (and in every list) while the reply is worked on.
-    if (!req.messages?.length && mode !== "classify") this.sessions.save(req.session_id, mode, history);
+    if (!req.messages?.length && mode !== "classify") {
+      this.sessions.save(req.session_id, mode, history);
+      // The switch as the sending device had it, so another device opening the chat shows the same.
+      if (typeof req.think === "boolean") this.sessions.setThink(req.session_id, req.think);
+    }
+    // Only this turn's own word turns thinking on: a turn that says nothing of it (the Watch, a capture being filed)
+    // answers at the usual speed even in a chat whose switch is on.
+    const thinking = req.think === true && mode !== "classify";
 
     let ledger: Entity | null = null;
     if (mode === "troubleshoot") {
@@ -859,6 +882,8 @@ export class Gateway {
     let pending: PendingApproval | undefined;
     // A mail the assistant wrote this turn for the owner to send: shown as a card under the reply, sent only from there.
     let proposal: string | undefined;
+    // An instant action the assistant wrote this turn: shown as a card under the reply, saved to run only from there.
+    let instantCard: string | undefined;
     // Images a tool made this turn (generate_image): shown under the reply on every device.
     const replyImages: string[] = [];
     const modelImages: { note: string; images: string[] }[] = [];
@@ -949,13 +974,23 @@ export class Gateway {
             return r;
           },
         } : {}),
+        // The same for an instant action: only a chat with the owner, never a capture being filed or an alert's chat.
+        ...(!req.filing && !req.messages?.length ? {
+          proposeInstantAction: (id: string) => {
+            if (instantCard && instantCard !== id) throw new StoreError(409, "One instant action per reply: this reply already shows one for {{owner}} to save.");
+            if (instantCard === id) return;
+            instantCard = id;
+            onEvent?.({ type: "instant_action", id });
+          },
+          instantActionShown: () => instantCard ?? null,
+        } : {}),
       };
       const t0 = Date.now();
       const actions: ToolAction[] = [];
       try {
-        const result = tools
+        const result = await withThinking(thinking, async () => tools
           ? await this.toolLoop(backend, messages, ctx, onToken ?? (() => {}), onEvent, actions, mode === "troubleshoot")
-          : onToken ? await backend.stream(messages, onToken) : await backend.chat(messages);
+          : onToken ? await backend.stream(messages, onToken) : await backend.chat(messages));
         const ms = Date.now() - t0;
         const styled = applyStyle(result.text, [...this.filterRules(), ...(SLEEP_ASKED.test(lastUser) ? [] : [UNASKED_BEDTIME])]);
         this.record({ session_id: req.session_id, task_type: mode, backend: backend.name, model: backend.model, redactions, usage: result.usage, ms, ok: true });
@@ -975,6 +1010,11 @@ export class Gateway {
         if (proposal && (!/(nothing|not)\b[^.]{0,20}\bsent|until you tap send/i.test(reply) || /\b(i('ve| have)?|i just|has been|was|it's been)\s+sent\b/i.test(reply))) {
           reply = `${reply.trimEnd()}\n\n${MAIL_NOT_SENT}`;
         }
+        // An instant action written in this reply and not saved to run (only the owner's slide on its card does that):
+        // the reply says so plainly, and one that says it was saved, approved or ran is set right.
+        if (instantCard && !instantApproved(this.store.get(instantCard)?.fields ?? {}) && (!SAYS_NOT_YET.test(reply) || SAYS_DONE.test(reply))) {
+          reply = `${reply.trimEnd()}\n\n${INSTANT_NOT_APPROVED}`;
+        }
         // Module 2: once the owner says it worked, the commands that fixed it go to Snippets on their own.
         const saved = !pending && this.moduleOn("homelab") && saysWorked(lastUser) ? this.harvest(req.session_id, topic, history) : [];
         if (saved.length) reply += `\n\nSaved to Snippets: ${saved.map((s) => String(s.fields.title)).join("; ")}.`;
@@ -987,7 +1027,7 @@ export class Gateway {
         if (mode !== "classify") {
           // Cancel tapped while this reply still streamed: the action says so, and the chat must too.
           const pendingStatus = pending ? (this.hosts.get(pending.id)?.status ?? "pending") : undefined;
-          const answer: StoredMessage = { role: "assistant", content: reply, at: nowIso(), ...(replyImages.length ? { images: [...replyImages] } : {}), ...(actions.length ? { actions } : {}), ...(pending ? { approval: { action_id: pending.id, host: pending.host, command: pending.command, status: pendingStatus } } : {}), ...(proposal ? { mail_proposal: { id: proposal } } : {}) };
+          const answer: StoredMessage = { role: "assistant", content: reply, at: nowIso(), ...(replyImages.length ? { images: [...replyImages] } : {}), ...(actions.length ? { actions } : {}), ...(pending ? { approval: { action_id: pending.id, host: pending.host, command: pending.command, status: pendingStatus } } : {}), ...(proposal ? { mail_proposal: { id: proposal } } : {}), ...(instantCard ? { instant_action: { id: instantCard } } : {}) };
           this.sessions.save(req.session_id, mode, [...kept(history), answer], req.messages?.length ? {} : { startedAt });
         }
         // Module 5: a reply with three or more numbered steps is offered as a procedure (rules only, never a second model call).
@@ -1004,6 +1044,7 @@ export class Gateway {
           ...(pending ? { pending_action: pending } : {}), ...(imageIds.length ? { images: imageIds } : {}),
           ...(replyImages.length ? { reply_images: [...replyImages] } : {}),
           ...(proposal ? { mail_proposal: { id: proposal } } : {}),
+          ...(instantCard ? { instant_action: { id: instantCard } } : {}),
         };
       } catch (e) {
         lastErr = e as Error;
@@ -1014,9 +1055,12 @@ export class Gateway {
         const wrote = actions.filter((a) => a.ok && a.writes);
         if (wrote.length) {
           const named = wrote.flatMap((a) => (a.items ?? []).map((i) => String(i.title ?? "")).filter(Boolean));
-          const reply = `Done before the model stopped answering: ${(named.length ? named : wrote.map((a) => a.tool)).join(", ")}. The rest of the reply did not come; ask again for anything missing.`;
-          if (mode !== "classify") this.sessions.save(req.session_id, mode, [...kept(history), { role: "assistant", content: reply, at: nowIso(), actions }]);
-          return { reply, model: backend.model, backend: backend.name, redactions, rules_applied: [], session_id: req.session_id, mode, actions };
+          let reply = `Done before the model stopped answering: ${(named.length ? named : wrote.map((a) => a.tool)).join(", ")}. The rest of the reply did not come; ask again for anything missing.`;
+          // An instant action it wrote keeps its card, and says it is not saved to run.
+          const card = instantCard ? { instant_action: { id: instantCard } } : {};
+          if (instantCard && !instantApproved(this.store.get(instantCard)?.fields ?? {})) reply += `\n\n${INSTANT_NOT_APPROVED}`;
+          if (mode !== "classify") this.sessions.save(req.session_id, mode, [...kept(history), { role: "assistant", content: reply, at: nowIso(), actions, ...card }]);
+          return { reply, model: backend.model, backend: backend.name, redactions, rules_applied: [], session_id: req.session_id, mode, actions, ...card };
         }
       }
     }

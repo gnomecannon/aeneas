@@ -65,7 +65,19 @@ final class ChatStore: ObservableObject {
     func newChat() {
         let now = ISO8601DateFormatter().string(from: Date())
         wanted = nil
-        current = AISession(session_id: UUID().uuidString.lowercased(), title: "New chat", task_type: "auto", created_at: now, last_at: now, messages: [], summary: nil, pending_action: nil)
+        current = AISession(session_id: UUID().uuidString.lowercased(), title: "New chat", task_type: "auto", created_at: now, last_at: now, messages: [], summary: nil, pending_action: nil, think: false)
+    }
+
+    /// Think harder for the chat on screen. A chat the hub has gets it at once, so another device opening it shows the
+    /// same; a new one takes it with its first message. Each turn carries it too, so a switch the hub missed is not lost.
+    func setThink(_ on: Bool, client: HubClient?) {
+        guard var s = current else { return }
+        s.think = on
+        current = s
+        if cache[s.session_id] != nil { cache[s.session_id] = s }
+        guard let client, !s.messages.isEmpty || items.contains(where: { $0.session_id == s.session_id }) else { return }
+        let id = s.session_id
+        Task { try? await client.setAIChatThink(id, on) }
     }
 
     /// Show the user's turn at once, before the hub answers.
@@ -156,6 +168,13 @@ struct AssistantView: View {
     @State private var confirmDelete = false
     @State private var showChats = false
     @State private var busySince = Date()
+    /// The panel of chat options over the message box (Think harder, pictures, New chat), on the iPhone and iPad.
+    @State private var optionsOpen = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    #endif
     /// Set when dictation put words in the box, so the reply to that message is read aloud.
     @State private var voiceTurn = false
     @AppStorage("speakVoiceReplies") private var speakVoiceReplies = true
@@ -164,6 +183,20 @@ struct AssistantView: View {
     @ObservedObject private var speaker = ReplySpeaker.shared
 
     private var sessionId: String? { store.current?.session_id }
+    /// Think harder in the chat on screen: its own switch, off for a new chat.
+    private var thinks: Bool { store.current?.think == true }
+    private var thinkHarder: Binding<Bool> {
+        Binding(get: { thinks }, set: { store.setThink($0, client: engine.client) })
+    }
+    /// New chat in the top bar: on the Mac and in a wide window. On the iPhone it is in the options over the message box,
+    /// where the thumb already is.
+    private var newChatInBar: Bool {
+        #if os(iOS)
+        return sizeClass == .regular
+        #else
+        return true
+        #endif
+    }
     /// Use Claude for the chat on screen: its own choice, and only while the hub has a cloud model.
     private var allowCloud: Bool { ai?.cloud == true && store.usesCloud(sessionId) }
     private var useClaude: Binding<Bool> {
@@ -229,8 +262,10 @@ struct AssistantView: View {
         #endif
         .toolbar {
             // Switching chats mid-reply would show the reply in the wrong chat, so both wait until it is stored.
-            ToolbarItem(placement: .primaryAction) {
-                Button { startChat() } label: { Label("New chat", systemImage: "square.and.pencil") }.disabled(busy)
+            if newChatInBar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button { startChat() } label: { Label("New chat", systemImage: "square.and.pencil") }.disabled(busy)
+                }
             }
             ToolbarItem(placement: .primaryAction) {
                 Button { showChats = true } label: { Label("Chats", systemImage: "list.bullet") }.disabled(busy)
@@ -269,6 +304,10 @@ struct AssistantView: View {
             if UserDefaults.standard.bool(forKey: "EAChatSample") { store.debugSample() }
             // -EAMailProposalDemo: a made-up chat whose reply has a mail for you to send (MailProbe).
             if UserDefaults.standard.bool(forKey: "EAMailProposalDemo") { store.current = MailProbe.demoChat() }
+            // -EAInstantCard <id>: a made-up chat whose reply wrote that instant action, with its card.
+            if let id = UserDefaults.standard.string(forKey: "EAInstantCard"), !id.isEmpty { store.current = InstantActionCard.demoChat(id) }
+            // -EAAssistantPanel: the chat options open over the message box, for screenshots.
+            if UserDefaults.standard.bool(forKey: "EAAssistantPanel") { optionsOpen = true }
             #endif
             // The hub reads the shared start of every chat into the model's cache while the owner types.
             if let c = engine.client { Task { try? await c.warmAssistant() } }
@@ -301,6 +340,10 @@ struct AssistantView: View {
             syncPending()
         }
         .onChange(of: photoItems) { _, items in loadPhotos(items) }
+        #if os(iOS)
+        // However the options opened (a drag, the grabber, VoiceOver), the keyboard goes: it would cover them.
+        .onChange(of: optionsOpen) { _, open in if open { KeyboardWatcher.dismiss() } }
+        #endif
         .sheet(isPresented: $creatingImage) { ImageComposerView() }
         .photosPicker(isPresented: $pickingPhotos, selection: $photoItems, maxSelectionCount: max(1, 4 - images.count), matching: .images)
         .sheet(isPresented: $pickingFromGallery) {
@@ -391,6 +434,25 @@ struct AssistantView: View {
             }
             .onChange(of: pending) { _, p in if p != nil { proxy.scrollTo("approval", anchor: .bottom) } }
         }
+        #if os(iOS)
+        // While the chat options are open, a tap on the conversation folds them, as a tap outside the bottom bar does.
+        // In light mode the conversation also dims a little, so the open panel stands apart from it.
+        .overlay {
+            if optionsOpen {
+                Rectangle()
+                    .fill(Color.black.opacity(colorScheme == .light ? 0.08 : 0))
+                    .contentShape(Rectangle())
+                    .onTapGesture { setOptions(false) }
+                    // Out to the screen's sides, up to the header and down behind the message bar (drawn over it),
+                    // past the column's margins, so the dimmed part is not a box of its own.
+                    .padding(.horizontal, -16)
+                    .padding(.top, -10)
+                    .padding(.bottom, -400)
+                    .accessibilityHidden(true)
+                    .transition(.opacity)
+            }
+        }
+        #endif
     }
 
     /// A new chat with nothing in it yet, and a model to answer: the starters show. With no model, the card that
@@ -469,22 +531,21 @@ struct AssistantView: View {
                 Text(n).font(.caption).foregroundStyle(.warnText)
             }
             ImageJobsStrip()
+            #if os(iOS)
+            // The message bar is the glass panel the chat options grow out of, as the bottom bar's second row does.
+            LiquidChatBar(open: $optionsOpen, lit: thinks, input: { inputRow }, options: { optionRows })
+            #else
+            inputRow
+            #endif
+        }
+    }
+
+    /// The message box with the mic and send buttons (and on the Mac the options menu at its left).
+    private var inputRow: some View {
             HStack(alignment: .bottom, spacing: 8) {
-                // One button for pictures: attach from Photos or the gallery, or create a new image.
-                Menu {
-                    Button { creatingImage = true } label: { Label("Create image", systemImage: "wand.and.stars") }
-                    if ai?.images != false {
-                        // A PhotosPicker inside a Menu closes with the menu and never opens; the picker hangs off the screen instead.
-                        Button { pickingPhotos = true } label: { Label("Attach photo", systemImage: "photo") }
-                        Button { pickingFromGallery = true } label: { Label("Attach from Image Gallery", systemImage: "photo.on.rectangle") }
-                    }
-                } label: {
-                    Image(systemName: "plus.circle").font(.system(size: 26))
-                }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-                .disabled(busy)
-                .accessibilityLabel("Pictures")
+                #if os(macOS)
+                optionsMenu
+                #endif
                 TextField("Message", text: $input, axis: .vertical).textFieldStyle(.roundedBorder).font(.title3).lineLimit(1...6)
                     .focused($inputFocused)
                 // Voice off (Settings, Modules): no microphone button.
@@ -509,10 +570,61 @@ struct AssistantView: View {
                         .keyboardShortcut(.return, modifiers: .command)
                 }
             }
+    }
+
+    #if os(macOS)
+    /// On the Mac (no touch, no bottom bar to echo) the chat options are a menu left of the message box.
+    private var optionsMenu: some View {
+        Menu {
+            Toggle(isOn: thinkHarder) { Label("Think harder", systemImage: "brain") }
+                .help("Slower, more careful answers in this chat.")
+            Divider()
+            Button { creatingImage = true } label: { Label("Create image", systemImage: "wand.and.stars") }.disabled(busy)
+            if ai?.images != false {
+                // A PhotosPicker inside a Menu closes with the menu and never opens; the picker hangs off the screen instead.
+                Button { pickingPhotos = true } label: { Label("Attach photo", systemImage: "photo") }.disabled(busy)
+                Button { pickingFromGallery = true } label: { Label("Attach from Image Gallery", systemImage: "photo.on.rectangle") }.disabled(busy)
+            }
+            Divider()
+            Button { startChat() } label: { Label("New chat", systemImage: "square.and.pencil") }.disabled(busy)
+        } label: {
+            // A dot while Think harder is on, so the slower answers that follow are not a surprise.
+            Image(systemName: "plus.circle")
+                .font(.system(size: 26))
+                .overlay(alignment: .topTrailing) {
+                    if thinks { Circle().fill(.tint).frame(width: 9, height: 9).offset(x: 2, y: -1).accessibilityHidden(true) }
+                }
         }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .accessibilityLabel("Chat options")
+        .accessibilityValue(thinks ? "Think harder on" : "")
+    }
+    #endif
+
+    #if os(iOS)
+    /// The rows the message bar grows to show. A choice folds the bar first.
+    private var optionRows: some View {
+        ChatOptionRows(
+            think: thinkHarder, images: ai?.images != false, busy: busy,
+            createImage: { setOptions(false); creatingImage = true },
+            attachPhoto: { setOptions(false); pickingPhotos = true },
+            attachFromGallery: { setOptions(false); pickingFromGallery = true },
+            newChat: { startChat() })
+    }
+    #endif
+
+    private func setOptions(_ open: Bool) {
+        guard open != optionsOpen else { return }
+        #if os(iOS)
+        withAnimation(reduceMotion ? nil : PhoneBar.liquid) { optionsOpen = open }
+        #else
+        optionsOpen = open
+        #endif
     }
 
     private func startChat() {
+        setOptions(false)
         store.newChat()
         pending = nil
         error = nil
@@ -595,14 +707,14 @@ struct AssistantView: View {
         store.current?.pending_action = nil
         let spoken = voiceTurn
         voiceTurn = false
-        run(ChatRequest(session_id: store.current!.session_id, message: text, images: b64.isEmpty ? nil : b64, allow_cloud: allowCloud), spoken: spoken)
+        run(ChatRequest(session_id: store.current!.session_id, message: text, images: b64.isEmpty ? nil : b64, allow_cloud: allowCloud, think: thinks), spoken: spoken)
     }
 
     private func approve(_ a: PendingAction) {
         // The thumb reaches the top a moment before this: a message sent in that moment has set the command aside.
         guard let id = sessionId, pending?.id == a.id, !busy else { return }
         store.appendLocal(AIStoredMessage(role: .user, content: "Yes, run it.", approval: .init(action_id: a.id, host: a.host, command: a.command, status: "running", exit_code: nil)))
-        run(ChatRequest(session_id: id, message: nil, approve_action_id: a.id, allow_cloud: allowCloud))
+        run(ChatRequest(session_id: id, message: nil, approve_action_id: a.id, allow_cloud: allowCloud, think: thinks))
     }
 
     /// The answer to the assistant's photo request: the newest photos on Send, none otherwise.
@@ -654,6 +766,8 @@ struct AssistantView: View {
                         toolStatus = "Waiting for you to send photos"
                         photoClient = client
                         photoAsk = r
+                    // The reply wrote an instant action: its card comes with the stored reply, read again below.
+                    case .instantAction: break
                     }
                 }
             } catch {
@@ -861,6 +975,8 @@ struct ChatBubble: View {
             }
             // A mail the assistant wrote for the owner to send: its card, with Send, Edit and Cancel.
             if message.role == .assistant, let p = message.mail_proposal { MailProposalCard(p: p).frame(maxWidth: 560, alignment: .leading) }
+            // An instant action the assistant wrote: its card, with the slide that saves it for running.
+            if message.role == .assistant, let a = message.instant_action { InstantActionCard(ref: a).frame(maxWidth: 560, alignment: .leading) }
             if let id = speakId, message.role == .assistant, !message.content.isEmpty {
                 let reading = speaker.speakingId == id
                 Button { speaker.toggle(styled(message.content), id: id) } label: {
@@ -901,117 +1017,6 @@ struct ApprovalCard: View {
         }
         .padding(12)
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(action.risk == "high" ? StatusStyle.danger : StatusStyle.warn, lineWidth: 1.5))
-    }
-}
-
-/// Approving a command: a thumb slid up a short track. A slide that stops short of the top springs back, so a brush
-/// while scrolling runs nothing. Once it reaches the top the thumb stays there and the words say it is running.
-/// VoiceOver reads it as one control with a Run action (swiping up does it too); on the Mac the up arrow runs it when
-/// it has keyboard focus, never Return.
-struct SlideToRun: View {
-    /// A high risk command: the thumb and its track in the danger color, as the card's border is.
-    var danger = false
-    var onRun: () -> Void
-    @State private var ran = false
-    /// How far the thumb is up its track while a finger or the mouse moves it, 0 to `travel`. Back to 0 with a spring
-    /// when the slide ends short or is taken over (a scroll can cancel it, and then no end is reported).
-    @GestureState(reset: { _, t in t.animation = SlideToRun.springBack }) private var lift: CGFloat = 0
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    static let trackWidth: CGFloat = 64
-    static let trackHeight: CGFloat = 136
-    static let knob: CGFloat = 52
-    static let inset = (trackWidth - knob) / 2
-    /// How far the thumb moves from the bottom of the track to the top.
-    static let travel = trackHeight - knob - 2 * inset
-    /// Let go above this share of the travel and the command runs.
-    static let runsAt: CGFloat = 0.85
-
-    /// The thumb's way back down: a spring, or none with Reduce Motion. Read from the system, as a gesture's reset
-    /// is set up before the view has its environment.
-    static var springBack: Animation? {
-        #if os(iOS)
-        let calm = UIAccessibility.isReduceMotionEnabled
-        #else
-        let calm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        #endif
-        return calm ? nil : .spring(response: 0.35, dampingFraction: 0.6)
-    }
-
-    private var shown: CGFloat { ran ? Self.travel : lift }
-    private var fill: AnyShapeStyle { danger ? AnyShapeStyle(StatusStyle.danger) : AnyShapeStyle(.tint) }
-    private var onFill: AnyShapeStyle { danger ? AnyShapeStyle(StatusStyle(tone: .danger, use: .on)) : AnyShapeStyle(.onAccent) }
-
-    var body: some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .trailing, spacing: 4) {
-                Text(ran ? "Running\u{2026}" : "Slide up to run").font(.subheadline.weight(.semibold))
-                // In the text color, not the lighter gray: it is the only way to say no.
-                if !ran { Text("Or type a reply to skip it.").font(.footnote) }
-            }
-            .multilineTextAlignment(.trailing)
-            .fixedSize(horizontal: false, vertical: true)
-            track
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Slide up to run this command")
-        .accessibilityValue(ran ? "Running" : "")
-        .accessibilityHint(ran ? "" : "Or type a reply to skip it.")
-        .accessibilityAction(named: "Run") { run() }
-        .accessibilityAdjustableAction { if $0 == .increment { run() } }
-        #if os(iOS)
-        .sensoryFeedback(.success, trigger: ran) { _, now in now }
-        #endif
-    }
-
-    private var track: some View {
-        ZStack(alignment: .bottom) {
-            Capsule().fill(Color.secondary.opacity(0.15))
-            Capsule().strokeBorder(Color.secondary.opacity(0.35), lineWidth: 1)
-            // The track fills behind the thumb as it rises.
-            Capsule().fill(fill.opacity(0.3))
-                .frame(height: Self.knob + 2 * Self.inset + shown)
-            Image(systemName: "chevron.up")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .frame(maxHeight: .infinity, alignment: .top)
-                .padding(.top, 12)
-                .opacity(ran ? 0 : 1 - Double(lift / Self.travel))
-            Circle().fill(fill)
-                .frame(width: Self.knob, height: Self.knob)
-                .overlay(Image(systemName: "hand.thumbsup.fill").font(.system(size: 22, weight: .semibold)).foregroundStyle(onFill))
-                .shadow(color: .black.opacity(0.2), radius: 2, y: 1)
-                .padding(.bottom, Self.inset)
-                .offset(y: -shown)
-                .gesture(slide)
-        }
-        .frame(width: Self.trackWidth, height: Self.trackHeight)
-        .allowsHitTesting(!ran)
-        #if os(macOS)
-        // Reached with Tab when the Mac's keyboard navigation is on, as buttons are; the up arrow runs it.
-        .contentShape(.focusEffect, Capsule())
-        .focusable(!ran, interactions: .activate)
-        .onMoveCommand { if $0 == .up { run() } }
-        #endif
-    }
-
-    /// Starts at the first touch, so the conversation does not scroll under a finger that is moving the thumb.
-    private var slide: some Gesture {
-        DragGesture(minimumDistance: 0)
-            .updating($lift) { v, lift, _ in lift = Self.lift(v) }
-            .onEnded { v in if Self.lift(v) >= Self.travel * Self.runsAt { run() } }
-    }
-
-    private static func lift(_ v: DragGesture.Value) -> CGFloat { min(max(-v.translation.height, 0), travel) }
-
-    private func run() {
-        guard !ran else { return }
-        withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { ran = true }
-        // The thumb is seen at the top, with Running, before the card makes way for the command's progress.
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(400))
-            onRun()
-        }
     }
 }
 
@@ -1145,4 +1150,373 @@ struct ReplyMarkdown: View {
         .textSelection(.enabled)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
+}
+
+#if os(iOS)
+/// The message bar drawn as the bottom bar is (PhoneBar): one glass panel around the message box, with a grabber in its
+/// top edge. A press on the bar outside the box and its buttons, dragged up, stretches the panel upward like a liquid:
+/// the middle of its top edge bulges up first, then the whole top rises with the finger and the chat options fade in
+/// inside it above the box. Past open the glass stretches on with growing resistance and springs back. It stays open
+/// once it would come to rest more than half open (a flick counts), and folds on a drag down, a tap on the conversation,
+/// a choice or the grabber. The grabber is a button that opens and folds it too, in the accent color while Think harder
+/// is on. With Reduce Motion the panel does not stretch: the options fade in and out.
+///
+/// The drag is only on the bar's own surface, the grabber and the options, never on the message box: its taps,
+/// selection and cursor drags stay its own. The bar sits below the conversation's scroll view, so the two never meet.
+struct LiquidChatBar<Input: View, Options: View>: View {
+    @Binding var open: Bool
+    /// Think harder is on: the grabber is lit.
+    var lit: Bool
+    @ViewBuilder var input: Input
+    @ViewBuilder var options: Options
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// How far the finger has moved up since it pressed the bar; back to 0 with the bar's spring when it lifts.
+    @GestureState(resetTransaction: Transaction(animation: PhoneBar.liquid)) private var pull: CGFloat = 0
+    /// The options' own height, measured once they are laid out: how far the panel rises to open.
+    @State private var moreHeight: CGFloat = 260
+    /// With Reduce Motion: whether the panel is drawn open, and how far the options have faded in (as PhoneBar).
+    @State private var calmOpen = false
+    @State private var calmShown: CGFloat = 0
+
+    /// The band at the top of the bar the grabber sits in.
+    static var strip: CGFloat { 12 }
+    /// The corners of a message bar, which grows with a long message, stay this round instead of a capsule's ends.
+    static var radius: CGFloat { 26 }
+
+    #if DEBUG
+    /// `-EAChatBarReveal <points>` (DebugHooks): the bar held as if pulled up that far, to photograph a stage of the pull.
+    private static var heldPull: CGFloat? { UserDefaults.standard.string(forKey: "EAChatBarReveal").flatMap(Double.init).map { CGFloat($0) } }
+    #endif
+
+    var body: some View {
+        let full = moreHeight
+        let rise = PhoneBar.rise(pulled: pulled, full: full)
+        let shape = LiquidPanel(rise: rise, full: full, maxRadius: Self.radius)
+        let shown = reduceMotion ? calmShown : Self.shown(rise: rise, full: full)
+        panel(full: full, rise: rise, shown: shown)
+            .clipShape(shape)
+            .contentShape(shape)
+            .overlay(alignment: .top) { grabber(full: full) }
+            .modifier(ChatBarGlass(shape: shape, lift: shown))
+            // What the panel has risen is above the bar's own height, so the conversation does not move as it opens.
+            .padding(.top, -rise)
+            .onAppear { calmOpen = open; calmShown = open ? 1 : 0 }
+            .onChange(of: open) { _, now in calm(now) }
+    }
+
+    /// How far the options have come in for a rise: from a third of the way up they fade in, grow and sharpen.
+    static func shown(rise: CGFloat, full: CGFloat) -> CGFloat {
+        full > 0 ? PhoneBar.ease((rise / full - 0.3) / 0.6) : 0
+    }
+
+    /// The options above the box, as tall as the folded bar and what it has risen; the rest of the options are above the
+    /// panel's top edge, out of sight.
+    private func panel(full: CGFloat, rise: CGFloat, shown: CGFloat) -> some View {
+        VStack(spacing: 0) {
+            options
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { if $0 > 0 { moreHeight = $0 } }
+                .opacity(shown)
+                .scaleEffect(reduceMotion ? 1 : 0.92 + 0.08 * shown, anchor: .bottom)
+                .blur(radius: 5 * (1 - shown))
+                .allowsHitTesting(open)
+                .accessibilityHidden(!open)
+                .highPriorityGesture(drag(full: full))
+            input
+                .padding(.horizontal, 12)
+                .padding(.bottom, 8)
+                .accessibilityElement(children: .contain)
+                .accessibilityActions {
+                    Button(open ? "Show less" : "Show more") { set(open: !open) }
+                }
+        }
+        .padding(.top, Self.strip)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.top, rise - full)
+        // The bar's own surface: between and around the box and its buttons, and the grabber's band.
+        .background { Color.clear.contentShape(Rectangle()).gesture(drag(full: full)) }
+    }
+
+    private func calm(_ now: Bool) {
+        guard reduceMotion else { calmOpen = now; calmShown = now ? 1 : 0; return }
+        if now {
+            calmOpen = true
+            withAnimation(.easeInOut(duration: 0.2)) { calmShown = 1 }
+        } else {
+            withAnimation(.easeInOut(duration: 0.2)) { calmShown = 0 } completion: { if !open { calmOpen = false } }
+        }
+    }
+
+    /// How far up the panel is pulled: open or folded, and the finger's pull. With Reduce Motion it does not follow the finger.
+    private var pulled: CGFloat {
+        #if DEBUG
+        if let held = Self.heldPull { return held }
+        #endif
+        if reduceMotion { return calmOpen ? moreHeight : 0 }
+        return (open ? moreHeight : 0) + pull
+    }
+
+    /// As the bottom bar's grabber: a short pill in the top band whose box reaches up past the edge, never over the box.
+    private func grabber(full: CGFloat) -> some View {
+        let reach: CGFloat = 14
+        let state = [open ? BarText.opened : BarText.closed, lit ? "Think harder on" : ""].filter { !$0.isEmpty }
+        return Button { set(open: !open) } label: {
+            Capsule()
+                .fill(lit ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary.opacity(0.7)))
+                .frame(width: 36, height: 5)
+                .padding(.top, reach + 4)
+                .frame(width: 120, height: reach + Self.strip, alignment: .top)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .highPriorityGesture(drag(full: full))
+        .padding(.top, -reach)
+        .accessibilityLabel("Chat options")
+        .accessibilityValue(state.joined(separator: ", "))
+        .accessibilityHint("Think harder, pictures and New chat")
+    }
+
+    private func drag(full: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 10, coordinateSpace: .global)
+            .updating($pull) { value, pull, _ in pull = -value.translation.height }
+            .onEnded { value in
+                // Where the panel would come to rest: past half way it stays open; a flick carries on (PhoneBar).
+                let rest = (open ? full : 0) - value.predictedEndTranslation.height
+                set(open: rest > full / 2)
+            }
+    }
+
+    /// Opens or folds the panel with the bar's spring; with Reduce Motion at once, and the options fade.
+    private func set(open now: Bool) {
+        withAnimation(reduceMotion ? nil : PhoneBar.liquid) { open = now }
+    }
+}
+
+/// The message bar's glass. Dark mode: Liquid Glass from iOS 26, as the bottom bar (not `interactive()`, which drew a
+/// second outline while pressed), and before it the bar material or the theme's card color. Light mode: the same while
+/// folded, and as it opens a near-opaque card (white, or the theme's card color) with a hairline edge and a soft shadow,
+/// since glass over a white conversation hardly stood apart from it.
+private struct ChatBarGlass: ViewModifier {
+    var shape: LiquidPanel
+    /// 0 folded to 1 open.
+    var lift: CGFloat
+    @Environment(\.eaTheme) private var theme
+    @Environment(\.colorScheme) private var scheme
+
+    func body(content: Content) -> some View {
+        let k: CGFloat = scheme == .light ? min(max(lift, 0), 1) : 0
+        let ink = theme?.text ?? .primary
+        glass(content.background { shape.fill(cardStyle).opacity(0.97 * k) })
+            .overlay { shape.stroke(ink.opacity(0.16 * k), lineWidth: 0.5) }
+            .shadow(color: .black.opacity(0.18 * k), radius: 18, y: 6)
+            .modifier(ChatBarInk())
+    }
+
+    private var cardStyle: AnyShapeStyle {
+        theme.map { AnyShapeStyle($0.surface) } ?? AnyShapeStyle(Color(uiColor: .systemBackground))
+    }
+
+    /// The card is inside the glass's content, so it is drawn over the glass and the words over the card.
+    @ViewBuilder private func glass<V: View>(_ v: V) -> some View {
+        if #available(iOS 26.0, *) {
+            v.glassEffect(.regular, in: shape)
+        } else {
+            v.background {
+                shape
+                    .fill(theme.map { AnyShapeStyle($0.surface) } ?? AnyShapeStyle(.bar))
+                    .overlay { shape.stroke((theme?.text ?? .primary).opacity(0.1), lineWidth: 0.5) }
+                    .shadow(color: .black.opacity(0.12), radius: 10, y: 3)
+            }
+        }
+    }
+}
+
+/// The bar's words in the theme's text color, as the bottom bar's; Classic is left to the system.
+private struct ChatBarInk: ViewModifier {
+    @Environment(\.eaTheme) private var theme
+
+    func body(content: Content) -> some View {
+        if let theme { content.foregroundStyle(theme.text) } else { content }
+    }
+}
+
+/// The chat options inside the message bar: rows big enough for a thumb. Think harder, the picture choices and New chat.
+/// A choice folds the bar; the switch leaves it open, so its new state shows.
+struct ChatOptionRows: View {
+    @Binding var think: Bool
+    /// Pictures can go with a message (the hub's model reads images).
+    var images: Bool
+    var busy: Bool
+    var createImage: () -> Void
+    var attachPhoto: () -> Void
+    var attachFromGallery: () -> Void
+    var newChat: () -> Void
+
+    @Environment(\.eaTheme) private var theme
+    @Environment(\.colorScheme) private var scheme
+
+    /// The line under Think harder. In light mode darker than the system's secondary gray (3.4:1 on white): 72 percent
+    /// of the text color is about 9:1 on the bar's white card. Dark mode keeps the system's.
+    private var quiet: AnyShapeStyle {
+        scheme == .light ? AnyShapeStyle((theme?.text ?? .primary).opacity(0.72)) : AnyShapeStyle(.secondary)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Toggle(isOn: $think) {
+                Label {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Think harder")
+                        Text("Slower, more careful answers in this chat.").font(.footnote).foregroundStyle(quiet)
+                    }
+                } icon: {
+                    Image(systemName: "brain").foregroundStyle(.tint).frame(width: 28)
+                }
+            }
+            .toggleStyle(.switch)
+            .padding(.horizontal, 16)
+            .frame(maxWidth: .infinity, minHeight: 60)
+            Divider().padding(.leading, 60)
+            row("Create image", "wand.and.stars", createImage)
+            if images {
+                row("Attach photo", "photo", attachPhoto)
+                row("Attach from Image Gallery", "photo.on.rectangle", attachFromGallery)
+            }
+            Divider().padding(.leading, 60)
+            row("New chat", "square.and.pencil", newChat)
+            Divider().padding(.horizontal, 12).padding(.bottom, 8)
+        }
+    }
+
+    private func row(_ title: String, _ symbol: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label {
+                Text(title).frame(maxWidth: .infinity, alignment: .leading)
+            } icon: {
+                Image(systemName: symbol).foregroundStyle(.tint).frame(width: 28)
+            }
+            .padding(.horizontal, 16)
+            .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(OptionRowStyle())
+        // Waits while a reply is written, as New chat in the top bar always has.
+        .disabled(busy)
+    }
+}
+
+/// A row while it is pressed: a faint band behind it, as a list row shows a press.
+private struct OptionRowStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(configuration.isPressed ? Color.primary.opacity(0.08) : .clear)
+            .opacity(enabled ? 1 : 0.4)
+    }
+}
+#endif
+
+/// An instant action the assistant wrote in a reply (`save_instant_action`), never saved for running: the card under
+/// the reply says so, shows what it runs and where (the command, machine, shell and time limit, how to undo it, and the
+/// pre-flight lines when it is destructive), and has the slide that saves it for running with exactly those fields.
+/// Once saved: where to run it from, and Add to bottom bar. The card reads the action itself, so a later change shows.
+struct InstantActionCard: View {
+    @EnvironmentObject var engine: SyncEngine
+    @ObservedObject private var hosts = InstantHosts.shared
+    var ref: ChatInstantAction
+    @State private var fetched = false
+    @State private var error: String?
+    @State private var preflight: PreflightHit?
+    @State private var slideKey = 0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let e = engine.get(ref.id), !e.isDeleted, let a = InstantActions.Action(e) {
+                card(a)
+                    .task(id: "\(a.risk?.rawValue ?? "")|\(a.command)") {
+                        preflight = a.risk == .high ? await engine.client?.preflightQuietly(text: a.command) : nil
+                    }
+            } else if fetched {
+                Text(InstantActions.Texts.deleted).font(.footnote).foregroundStyle(.secondary)
+            } else {
+                ProgressView().controlSize(.small)
+            }
+        }
+        .padding(12)
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.secondary.opacity(0.35), lineWidth: 1))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(InstantActions.Texts.one)
+        .task {
+            if engine.get(ref.id) == nil, let c = engine.client, let e = try? await c.entity(ref.id) { await engine.absorb(e) }
+            fetched = true
+            await hosts.load(engine)
+        }
+    }
+
+    @ViewBuilder
+    private func card(_ a: InstantActions.Action) -> some View {
+        if !a.approved { Text(InstantActions.Texts.assistantWrote).font(.footnote.weight(.semibold)) }
+        HStack(spacing: 10) {
+            InstantActionBadge(icon: a.icon, color: a.color, size: 28)
+            Text(StyleGuard.dashes(a.title)).font(.subheadline.weight(.semibold))
+        }
+        Text(verbatim: a.command)
+            .font(.callout.monospaced())
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(8)
+            .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+        Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 4) {
+            row("Machine", a.host)
+            row("Shell", InstantActions.shellLabel(a.shell, os: hosts.os(of: a.host)))
+            row("Time limit", InstantActions.durationWords(Double(a.timeoutS)))
+            if let r = a.rollback { row("To undo", r) }
+        }
+        .font(.footnote)
+        if a.risk == .high { InstantRiskLines(preflight: preflight) }
+        if let error { Text(verbatim: error).font(.footnote).foregroundStyle(.dangerText) }
+        if a.approved {
+            Text(InstantActions.Texts.savedFromChat).font(.footnote)
+            InstantAddToBar(actionId: ref.id).font(.footnote).buttonStyle(.borderless)
+        } else {
+            SlideToRun(danger: false, label: InstantActions.Texts.slideSave, running: InstantActions.Texts.saving, skip: nil,
+                       voiceLabel: "Slide up to save \(a.title) for running", actionName: "Save") { save(a) }
+                .id(slideKey)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+    }
+
+    private func row(_ name: String, _ value: String) -> some View {
+        GridRow {
+            Text(name).foregroundStyle(.secondary).gridColumnAlignment(.trailing)
+            Text(verbatim: value).textSelection(.enabled)
+        }
+    }
+
+    /// The approve route with exactly the fields on the card.
+    private func save(_ a: InstantActions.Action) {
+        guard let c = engine.client else { error = "Connect to your hub to save it for running."; slideKey += 1; return }
+        error = nil
+        Task {
+            do {
+                let saved = try await c.approveInstantAction(ref.id, fields: a.approveFields)
+                await engine.absorb(saved)
+            } catch {
+                self.error = Homelab.errorText(error)
+                slideKey += 1
+            }
+        }
+    }
+
+    #if DEBUG
+    /// `-EAInstantCard <id>` (AssistantView): a made-up chat whose reply wrote that action, for screenshots.
+    static func demoChat(_ id: String) -> AISession {
+        let now = ISO.now()
+        return AISession(session_id: "demo-instant", title: "A button for the download cache", task_type: "auto", created_at: now, last_at: now, messages: [
+            AIStoredMessage(role: .user, content: "Make me a button that clears the download cache on the server.", at: now),
+            AIStoredMessage(role: .assistant, content: "Here it is. It can run only after you slide Slide up to save on the card below.", at: now,
+                            instant_action: ChatInstantAction(id: id)),
+        ])
+    }
+    #endif
 }

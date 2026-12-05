@@ -12,6 +12,8 @@ crash reports sent to us. Your data goes only between your own devices and the h
 
 - **On your hub.** Everything you make in the app (captures, tasks, notes, reminders, logs, chats with the assistant)
   is kept on the hub, a program you install on a computer you own. Backups are encrypted with a key only you hold.
+  Instant actions run on your own machines from the hub; what they print stays on the hub, and your devices keep
+  only the command and whether it worked.
 - **On your devices.** Each app keeps a copy so it works offline. Removing a device from the hub wipes that copy the
   next time it connects. The Apple apps keep their copy out of iCloud Backup, Spotlight and the lock screen unless you
   turn those on in Settings, Privacy.

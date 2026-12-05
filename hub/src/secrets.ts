@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { Hub } from "./hub.js";
 import { StoreError } from "./store.js";
-import { commandArgv, type Host, type HostOs } from "./ai/hosts.js";
+import { commandArgv, type Host, type HostOs, type SecretQuote } from "./ai/hosts.js";
 import { KeePassVault, generatePassword, keepassPath } from "./keepass.js";
 import { readAiSettings } from "./setup.js";
 import { feedStdin } from "./child.js";
@@ -423,14 +423,31 @@ export async function secretValue(hub: Hub, ref: string): Promise<string> {
   return readSecret(hub, c, ref.trim());
 }
 
-/** Put the named secrets into a command, quoted for the host's shell. Returns the values so the output can be cleaned. */
-export async function fillSecrets(hub: Hub, command: string, os: HostOs): Promise<{ command: string; values: string[] }> {
+export type { SecretQuote };
+
+/** The quoting a host's own shell needs: PowerShell on Windows, a POSIX shell elsewhere. */
+export const shellQuote = (os: HostOs): SecretQuote => (os === "windows" ? "powershell" : "posix");
+
+/**
+ * A value quoted for `quote`. JSON's string literal is one Python reads as the same text: quotes, backslashes and
+ * line breaks escaped, everything else as it is.
+ */
+export function quoteSecret(quote: SecretQuote, value: string): string {
+  if (quote === "python") return JSON.stringify(value);
+  return quoteFor(quote === "powershell" ? "windows" : "linux", value);
+}
+
+/**
+ * Put the named secrets into a command, quoted for the host's shell (or as `quote` says). Returns the values so the
+ * output can be cleaned.
+ */
+export async function fillSecrets(hub: Hub, command: string, os: HostOs, quote: SecretQuote = shellQuote(os)): Promise<{ command: string; values: string[] }> {
   const c = conn(hub);
   if (!c) throw new Error("the command names a secret but no password manager is linked");
   const refs = [...new Set([...command.matchAll(SECRET_REF)].map((m) => m[1]))];
   const values = new Map<string, string>();
   for (const r of refs) values.set(r, await readSecret(hub, c, r));
-  return { command: command.replace(SECRET_REF, (_, r: string) => quoteFor(os, values.get(r)!)), values: [...values.values()] };
+  return { command: command.replace(SECRET_REF, (_, r: string) => quoteSecret(quote, values.get(r)!)), values: [...values.values()] };
 }
 
 // ---------- the built-in vault's items, managed from Settings ----------

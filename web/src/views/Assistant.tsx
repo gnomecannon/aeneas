@@ -23,10 +23,15 @@ import { NO_LOCAL_VOICE, localVoiceAvailable, setSpeakVoiceReplies, speak, speak
 import { deriveHosts, detectHost, splitPreflight, type LedgerF, type SessionClose } from "../lib/memory";
 import type { Entity } from "@everythingapp/shared";
 import { currentLedger } from "../lib/ledger";
-import { chatsGone } from "../lib/chats";
+import { chatBody, chatsGone, thinkFrom } from "../lib/chats";
 import { ASSISTANT_DRAFT_KEY } from "../lib/reference";
 import { useMediaQuery } from "../lib/useMediaQuery";
 import { SlideToRun } from "../components/SlideToRun";
+import { INSTANT_TEXTS, instantDurationWords, instantShellLabel } from "@everythingapp/shared";
+import { useEntity } from "../sync/hooks";
+import { INSTANT_UI, hostOs, instantCardFace, useInstantHosts } from "../lib/instantActions";
+import { AddToBar, BeforeItRuns, SAVE_SLIDE, saveForRunning } from "../components/InstantActionSheet";
+import { ActionIcon } from "../components/ScreenIcon";
 
 type ChatMeta = { reply: string; model: string; backend: string; redactions: number; rules_applied: string[]; procedure_id?: string; mode?: string; actions?: { tool: string; ok: boolean; writes: boolean }[]; pending_action?: PendingAction; images?: string[] };
 
@@ -51,7 +56,7 @@ const toolLabel = (t: string) => TOOL_LABELS[t] ?? "Working";
 async function newSession(id = uuid(), title = "New chat", task_type: ChatSession["task_type"] = "auto"): Promise<ChatSession> {
   const now = new Date().toISOString();
   // Only on this device until the hub has it.
-  const s: ChatSession = { id, title, task_type, allow_cloud: false, messages: [], created_at: now, updated_at: now, on_hub: false };
+  const s: ChatSession = { id, title, task_type, allow_cloud: false, think: false, messages: [], created_at: now, updated_at: now, on_hub: false };
   await db.sessions.put(s);
   return s;
 }
@@ -60,8 +65,9 @@ async function newSession(id = uuid(), title = "New chat", task_type: ChatSessio
 function fromHub(h: AiSession, prev?: ChatSession): ChatSession {
   return {
     id: h.session_id, title: h.title, task_type: (h.task_type as ChatSession["task_type"]) ?? "auto", allow_cloud: prev?.allow_cloud ?? false,
+    think: thinkFrom(h, prev),
     created_at: h.created_at, updated_at: h.last_at, on_hub: true,
-    messages: h.messages.map((m) => ({ role: m.role, content: m.content, at: m.at ?? h.last_at, ...(m.images?.length ? { images: m.images } : {}), ...(m.actions?.length ? { actions: m.actions } : {}), ...(m.approval ? { approval: m.approval } : {}), ...(m.mail_proposal ? { mail_proposal: m.mail_proposal } : {}) })),
+    messages: h.messages.map((m) => ({ role: m.role, content: m.content, at: m.at ?? h.last_at, ...(m.images?.length ? { images: m.images } : {}), ...(m.actions?.length ? { actions: m.actions } : {}), ...(m.approval ? { approval: m.approval } : {}), ...(m.mail_proposal ? { mail_proposal: m.mail_proposal } : {}), ...(m.instant_action?.id ? { instant_action: { id: m.instant_action.id } } : {}) })),
   };
 }
 
@@ -161,6 +167,56 @@ function MailProposalCard({ p }: { p: ChatMailProposal }) {
         <div className="row">
           {face.buttons.map((b, i) => <button key={b} type="button" className={i === 0 ? "primary small" : "small"} disabled={busy} onClick={() => void tap(b)}>{PROPOSAL_BUTTONS[b]}</button>)}
         </div>
+      )}
+      {err && <div className="error small" role="alert">{err}</div>}
+    </div>
+  );
+}
+
+/**
+ * An instant action the assistant wrote (since 2026-12-05, CONTRACT.md AI, Instant actions from the assistant): it can
+ * never save one for running, so the card under its reply shows what it wrote (the command, machine, shell and time
+ * limit, the pre-flight lines when it is destructive) for the owner to read, and Slide up to save, which sends exactly
+ * that to the hub. Once saved it says where to run it from, with Add to bottom bar.
+ */
+export function InstantActionCard({ id }: { id: string }) {
+  const e = useEntity(id);
+  const [missing, setMissing] = useState(false);
+  const [err, setErr] = useState("");
+  const { hosts } = useInstantHosts(engine.client);
+  // Written on the hub a moment ago: ask for it when sync has not brought it yet.
+  useEffect(() => {
+    if (e !== undefined || missing) return;
+    const t = setTimeout(() => { void engine.refetch(id).catch(() => undefined).finally(() => setMissing(true)); }, 400);
+    return () => clearTimeout(t);
+  }, [e, id, missing]);
+  const face = instantCardFace(e === undefined && missing ? null : e);
+  if (face.state === "loading" || face.state === "gone") return <div className="card col ia-card small muted" role="status">{face.line}</div>;
+  const a = face.action;
+  const os = hostOs(hosts, a.host);
+  const high = a.risk === "high";
+  const save = async () => {
+    setErr("");
+    try { await saveForRunning(id, a); } catch (x) { setErr(plainError(x)); }
+  };
+  return (
+    <div className={`card col ia-card${high ? " danger" : ""}`} role="group" aria-label={INSTANT_TEXTS.one}>
+      {face.state === "draft" && <div className="small">{INSTANT_TEXTS.assistantWrote}</div>}
+      <div className={`ia-title tone-${a.color}`}><ActionIcon icon={a.icon} /><b>{a.title}</b></div>
+      <pre className="ia-command" aria-label={INSTANT_UI.command}>{a.command}</pre>
+      <dl className="ia-facts small">
+        <dt>{INSTANT_UI.machine}</dt><dd className="mono">{a.host}</dd>
+        <dt>{INSTANT_UI.shell}</dt><dd>{instantShellLabel(a.shell, os)}</dd>
+        <dt>{INSTANT_UI.timeLimit}</dt><dd>{instantDurationWords(a.timeout_s)}</dd>
+      </dl>
+      <BeforeItRuns action={a} />
+      {face.state === "draft" ? (
+        <SlideToRun onRun={save} danger={high} texts={SAVE_SLIDE} />
+      ) : (
+        <>
+          <div className="small" role="status">{face.line}</div>
+          <AddToBar id={id} />
+        </>
       )}
       {err && <div className="error small" role="alert">{err}</div>}
     </div>
@@ -448,6 +504,8 @@ export function Assistant({ id }: { id?: string }) {
   const [cloudAvailable, setCloudAvailable] = useState(false);
   const [imagesOk, setImagesOk] = useState(true);
   const [pending, setPending] = useState<PendingAction | null>(null);
+  /** An instant action the reply being written saved (the stream's `instant_action` event): its card shows at once. */
+  const [liveInstant, setLiveInstant] = useState<string | null>(null);
   const abort = useRef<AbortController | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const boxRef = useRef<HTMLTextAreaElement | null>(null);
@@ -492,9 +550,10 @@ export function Assistant({ id }: { id?: string }) {
       await db.transaction("rw", db.sessions, async () => {
         for (const r of remote) {
           const local = await db.sessions.get(r.session_id);
-          if (!local) await db.sessions.put({ id: r.session_id, title: r.title, task_type: "auto", allow_cloud: false, messages: [], created_at: r.created_at, updated_at: r.last_at, on_hub: true });
-          else if (local.updated_at < r.last_at || local.title !== r.title) await db.sessions.update(r.session_id, { title: r.title, updated_at: r.last_at, on_hub: true });
-          else if (!local.on_hub) await db.sessions.update(r.session_id, { on_hub: true });
+          const think = thinkFrom(r, local);
+          if (!local) await db.sessions.put({ id: r.session_id, title: r.title, task_type: "auto", allow_cloud: false, think, messages: [], created_at: r.created_at, updated_at: r.last_at, on_hub: true });
+          else if (local.updated_at < r.last_at || local.title !== r.title) await db.sessions.update(r.session_id, { title: r.title, updated_at: r.last_at, on_hub: true, think });
+          else if (!local.on_hub || (local.think ?? false) !== think) await db.sessions.update(r.session_id, { on_hub: true, think });
         }
         // A chat deleted on another device goes here too. One the hub never had stays, with what was typed in it.
         await db.sessions.bulkDelete(chatsGone(await db.sessions.toArray(), ids, inFlight));
@@ -557,6 +616,16 @@ export function Assistant({ id }: { id?: string }) {
     await db.sessions.update(session.id, { ...p, updated_at: new Date().toISOString() });
   };
 
+  /**
+   * Think harder for this chat. A chat the hub has gets it at once, so another device opening it shows the same; a new
+   * one takes it with its first message. Either way each turn carries it, so a failed switch here is not lost.
+   */
+  const setThink = async (on: boolean) => {
+    if (!session) return;
+    await db.sessions.update(session.id, { think: on });
+    if (session.on_hub) await engine.client?.setAiSessionThink(session.id, on).catch(() => { /* sent with the next message */ });
+  };
+
   const addFiles = async (files: FileList | File[]) => {
     const picked = [...files].filter((f) => f.type.startsWith("image/")).slice(0, 4 - images.length);
     try {
@@ -575,6 +644,7 @@ export function Assistant({ id }: { id?: string }) {
     setRemote(null);
     inFlight.add(session.id);
     setPending(null);
+    setLiveInstant(null);
     if (optimistic) {
       await db.sessions.update(session.id, { messages: [...session.messages, optimistic], title: session.messages.length ? session.title : optimistic.content.slice(0, 60) || "Image", updated_at: optimistic.at });
     }
@@ -582,7 +652,7 @@ export function Assistant({ id }: { id?: string }) {
     abort.current = ac;
     let meta: ChatMeta | null = null;
     let streamed = "";
-    const full = { session_id: session.id, allow_cloud: session.allow_cloud, ...(session.task_type !== "auto" ? { task_type: session.task_type } : {}), ...body };
+    const full = chatBody(session, body);
     try {
       try {
         const res = await engine.client.sse("/ai/chat/stream", { method: "POST", body: full, signal: ac.signal });
@@ -606,6 +676,8 @@ export function Assistant({ id }: { id?: string }) {
             try { setToolStatus((JSON.parse(ev.data) as { text: string }).text); } catch { /* ignore */ }
           } else if (ev.event === "approval") {
             try { setPending((JSON.parse(ev.data) as { action: PendingAction }).action); } catch { /* ignore */ }
+          } else if (ev.event === "instant_action") {
+            try { const id = (JSON.parse(ev.data) as { id?: unknown }).id; if (typeof id === "string" && id) setLiveInstant(id); } catch { /* ignore */ }
           } else if (ev.event === "done") {
             meta = JSON.parse(ev.data) as ChatMeta;
           } else if (ev.event === "error") {
@@ -638,6 +710,7 @@ export function Assistant({ id }: { id?: string }) {
     } finally {
       setPartial("");
       setToolStatus("");
+      setLiveInstant(null);
       setBusy(false);
       inFlight.delete(session.id);
       abort.current = null;
@@ -794,6 +867,7 @@ export function Assistant({ id }: { id?: string }) {
                   </div>
                 )}
                 {m.role === "assistant" && m.mail_proposal && <MailProposalCard p={m.mail_proposal} />}
+                {m.role === "assistant" && m.instant_action?.id && <InstantActionCard id={m.instant_action.id} />}
                 {m.procedure_id && (
                   <div style={{ marginTop: 8 }}>
                     <button className="small primary" onClick={() => go(`/procedures/${encodeURIComponent(m.procedure_id!)}`)}>
@@ -822,9 +896,10 @@ export function Assistant({ id }: { id?: string }) {
                 )}
               </div>
             ))}
-            {partial && (
+            {(partial || liveInstant) && (
               <div className="msg assistant">
-                <Reply text={partial} />
+                {partial && <Reply text={partial} />}
+                {liveInstant && <InstantActionCard id={liveInstant} />}
               </div>
             )}
             {busy && <Working status={toolStatus || (partial ? "Writing" : "Thinking")} since={busySince} />}
@@ -906,6 +981,9 @@ export function Assistant({ id }: { id?: string }) {
                       <input type="checkbox" checked={speakReplies} onChange={(e) => { setSpeakReplies(e.target.checked); setSpeakVoiceReplies(e.target.checked); if (!e.target.checked) stopSpeaking(); }} /> speak answers
                     </label>
                   )}
+                  <label className="small" style={{ margin: 0 }} title="Slower, more careful answers in this chat.">
+                    <input type="checkbox" checked={session.think === true} onChange={(e) => void setThink(e.target.checked)} /> think harder
+                  </label>
                   {busy && (
                     <button type="button" className="small" onClick={() => abort.current?.abort()}>
                       Stop

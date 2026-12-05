@@ -12,7 +12,7 @@ import { addressKey, factsAbout, findPeople, mergeList, resolvePerson } from "..
 import { relatedItems } from "../related.js";
 import { diaryDay, readDiary } from "../diary.js";
 import type { Entity } from "@everythingapp/shared";
-import { completeTaskPatch, FactCategory, FieldsByKind, GONE_KINDS, invitationList, MUSIC_PROFILE_ID, musicCountsLine, nowIso, organizerName, personFactGroups, personFactKey, readMusicProfile, replyLine, shownTaskStatus, type MusicProfile } from "@everythingapp/shared";
+import { completeTaskPatch, FactCategory, FieldsByKind, GONE_KINDS, INSTANT_ICONS, instantApproved, instantShellAllowed, instantShellLabel, instantShellsFor, invitationList, MUSIC_PROFILE_ID, musicCountsLine, nowIso, organizerName, personFactGroups, personFactKey, readInstantAction, readMusicProfile, replyLine, shownTaskStatus, type MusicProfile } from "@everythingapp/shared";
 import type { z } from "zod";
 import type { Config } from "../config.js";
 import type { Store } from "../store.js";
@@ -131,6 +131,14 @@ export interface ToolContext {
   proposeMail?: (input: Record<string, unknown>) => { id: string; from: string; to: string[]; cc: string[]; subject: string; files: { name: string; size: number }[]; expires_at: string };
   /** Answer an invitation (invitations.ts) the way the owner's press would; answer_invitation calls it only after their yes. Absent outside a chat with them. */
   answerInvitation?: (id: string, answer: string) => Promise<{ invitation: { fields: Record<string, unknown> } }>;
+  /**
+   * Show an instant action's card under this reply (save_instant_action), for the owner to read and save with the
+   * slide: one per reply, and only in a chat with them (never while a capture is filed, nor in an alert's chat). Throws
+   * when this reply already shows another. Absent outside a chat with them.
+   */
+  proposeInstantAction?: (id: string) => void;
+  /** The instant action this reply's card already shows, or null. */
+  instantActionShown?: () => string | null;
 }
 
 export interface DevicePhoto { b64: string; taken_at?: string; width?: number; height?: number }
@@ -296,7 +304,7 @@ export function pastTime(v: unknown): string | null {
 }
 
 export const ITEM_KINDS = ["task", "note", "event", "log", "fact", "rule", "runbook", "project", "watch", "plan_rule", "journal", "snippet",
-  "pet_event", "sensor", "food_option", "inventory", "music_idea", "monitor", "checklist", "game", "film"] as const;
+  "pet_event", "sensor", "food_option", "inventory", "music_idea", "monitor", "checklist", "game", "film", "instant_action"] as const;
 
 /**
  * Kinds with a tool of their own, which does what create_item skips: create_task finds an open task like it, remember
@@ -304,6 +312,8 @@ export const ITEM_KINDS = ["task", "note", "event", "log", "fact", "rule", "runb
  */
 export const OWN_TOOL: Partial<Record<(typeof ITEM_KINDS)[number], string>> = {
   task: "create_task", note: "save_note", log: "log_health", fact: "remember", journal: "journal_entry", music_idea: "music_idea", pet_event: "log_pet",
+  // Never approved when the assistant writes it, and its card is how the owner reads and saves it.
+  instant_action: "save_instant_action",
 };
 const CREATE_ITEM_KINDS = ITEM_KINDS.filter((k) => !OWN_TOOL[k]);
 
@@ -478,7 +488,7 @@ const SETTLED = /\b(work(s|ed|ing)( now| again)?|fixed|solved|did (it|the trick)
 const midnight = (v: unknown) => /T00:00(:00(\.0+)?)?(Z|[+-]\d\d:?\d\d)?$/.test(String(v ?? ""));
 
 const READ_KINDS = ["task", "note", "project", "watch", "checklist", "journal", "snippet", "runbook", "inventory", "procedure",
-  "music_idea", "game", "film", "food_option", "pet_event", "log", "event", "monitor", "incident", "fact", "plan_rule", "rule", "capture"] as const;
+  "music_idea", "game", "film", "food_option", "pet_event", "log", "event", "monitor", "incident", "fact", "plan_rule", "rule", "capture", "instant_action"] as const;
 
 export const TOOLS: ToolDef[] = [
   // ---------- read ----------
@@ -642,12 +652,20 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: "ops_status", writes: false,
-    description: "Tech status (machines and services): every monitor (hosts, services, backups and their verifications) with id, state, detail and last error; open incidents with id and {{owner}}'s notes; uptime below 100% today; recent changes. Renewals and bills are not here: use list_items with kind watch. filter narrows the monitors by name, type or host (e.g. backup, nas). history_hours (up to 168) adds each matching monitor's outages over that window, for questions like how often or since when something failed.",
+    description: "Tech status (machines and services): every monitor (hosts, services, backups and their verifications) with id, state, detail and last error; open incidents with id and {{owner}}'s notes; uptime below 100% today; recent changes; instant actions (saved to run or not, last run). Renewals and bills are not here: use list_items with kind watch. filter narrows the monitors by name, type or host (e.g. backup, nas). history_hours (up to 168) adds each matching monitor's outages over that window, for questions like how often or since when something failed.",
     parameters: { type: "object", properties: { filter: { type: "string" }, history_hours: { type: "number" } } },
-    run: async (api, a) => {
+    run: async (api, a, ctx) => {
       const d = await call(api, "GET", "/ops");
       if (!d || typeof d !== "object" || "error" in d) return d;
-      const view = opsForModel(d as OpsData, str(a.filter)) as { monitors: { id?: string; history?: unknown }[] };
+      const view = opsForModel(d as OpsData, str(a.filter)) as { monitors: { id?: string; history?: unknown }[]; instant_actions?: unknown[] };
+      // The buttons in Tech, Instant actions: what each runs on, whether it is saved for running, how it last went.
+      const f = str(a.filter)?.toLowerCase();
+      const instant = ctx.store.list({ kind: "instant_action", limit: 200 }).flatMap((e) => {
+        const x = readInstantAction(e.fields);
+        if (!x || (f && ![x.title, x.host].some((v) => v.toLowerCase().includes(f)))) return [];
+        return [{ id: e.id, title: x.title, host: x.host, approved: instantApproved(e.fields), last_run: x.last_run?.state ?? null }];
+      });
+      if (instant.length) view.instant_actions = instant;
       const hours = num(a.history_hours);
       if (hours && hours > 0) {
         const h = Math.min(168, hours);
@@ -1218,7 +1236,7 @@ export const TOOLS: ToolDef[] = [
     run: (api, a, ctx) => {
       const kind = str(a.kind);
       const own = kind ? OWN_TOOL[kind as keyof typeof OWN_TOOL] : undefined;
-      if (own && kind) return Promise.resolve({ error: `a ${kind.replace("_", " ")} is made with ${own}, which checks what create_item would skip; call ${own} instead` });
+      if (own && kind) return Promise.resolve({ error: `${/^[aeiou]/.test(kind) ? "an" : "a"} ${kind.replace("_", " ")} is made with ${own}, which checks what create_item would skip; call ${own} instead` });
       if (!kind || !(CREATE_ITEM_KINDS as readonly string[]).includes(kind)) return Promise.resolve({ error: `kind must be one of ${CREATE_ITEM_KINDS.join(", ")}` });
       const owner = moduleOfKind(kind);
       if (owner && ctx.moduleOn && !ctx.moduleOn(owner)) return Promise.resolve({ error: `${moduleDef(owner).title} is switched off (Settings, Modules), so there is no ${kind} to make; save it as a note or a task instead, or tell {{owner}} it can be switched on` });
@@ -1715,6 +1733,48 @@ export const TOOLS: ToolDef[] = [
     },
   },
   {
+    name: "save_instant_action", writes: true, maxChars: 3000,
+    available: (cfg) => cfg.hostActions,
+    description: "Write an instant action: a button in Tech that runs one command on one of {{owner}}'s machines (list_hosts) after a slide. Only when {{owner}} asks for one (a button, a kill switch, one tap to do something). You never save it to run: a card under your reply shows the command, and it runs only after {{owner}} reads it and slides Slide up to save there. You can never run one. To change one, give its id (list_items kind=instant_action). shell: default (PowerShell on Windows, the login shell elsewhere), bash or python. timeout_s: 5 to 3600, 600 when left out. A password goes in as {{secret:Name}}.",
+    parameters: { type: "object", properties: { id: { type: "string" }, title: { type: "string", description: "short, shown on the button" }, host: { type: "string" }, shell: { type: "string", enum: ["default", "bash", "python"] }, command: { type: "string" }, rollback: { type: "string", description: "how to undo it" }, timeout_s: { type: "number" }, icon: { type: "string", enum: [...INSTANT_ICONS] } }, required: ["title", "host", "command"] },
+    run: async (api, a, ctx) => {
+      if (!ctx.proposeInstantAction) return { error: "An instant action can only be written in a chat with {{owner}}." };
+      if (!ctx.hosts) return { error: "host commands are off" };
+      const id = str(a.id);
+      const shown = ctx.instantActionShown?.() ?? null;
+      if (shown && shown !== id) return { error: "One instant action per reply: this reply already shows one for {{owner}} to save. Write the next one in a later reply." };
+      if (id && ctx.store.get(id)?.kind !== "instant_action") return { error: "no instant action has that id; leave id out to write a new one" };
+      const host = ctx.hosts.host(str(a.host) ?? "");
+      const own = ctx.hosts.hosts().filter((h) => !h.helper);
+      if (!host || host.helper) return { error: `unknown machine (an instant action runs only on {{owner}}'s own machines); known: ${own.map((h) => h.name).join(", ")}` };
+      const shell = normalize(a.shell, { default: ["powershell", "pwsh", "sh", "shell", "zsh", "login"], bash: [], python: ["python3", "py"] }) ?? "default";
+      if (!["default", "bash", "python"].includes(shell)) return { error: "shell is default, bash or python" };
+      if (!instantShellAllowed(shell, host.os)) return { error: `${instantShellLabel(shell, host.os)} does not run on ${host.name}; use ${instantShellsFor(host.os).join(" or ")}` };
+      const command = typeof a.command === "string" ? a.command.replace(/\r\n?/g, "\n") : "";
+      if (!command.trim()) return { error: "command is required" };
+      // Only the fields a writer may set: the hub keeps the approval and its display copies, and puts back any other.
+      const fields: Record<string, unknown> = { title: str(a.title), host: host.name, shell, command, source: "assistant", source_session: ctx.sessionId.slice(0, 200) };
+      if (str(a.rollback)) fields.rollback = str(a.rollback);
+      if (num(a.timeout_s) !== undefined) fields.timeout_s = Math.round(num(a.timeout_s)!);
+      if (str(a.icon)) fields.icon = str(a.icon);
+      const r = await call(api, id ? "PATCH" : "POST", id ? `/entities/${encodeURIComponent(id)}` : "/entities", id ? { fields } : { kind: "instant_action", fields }) as { id?: string; fields?: Record<string, unknown>; error?: string; detail?: unknown };
+      if (!r || r.error || !r.id) {
+        // The hub's words for a field it refused (a secret typed in, a character that does not show), not its code.
+        const first = Array.isArray(r?.detail) ? (r!.detail[0] as { message?: string } | undefined)?.message : undefined;
+        return { error: first ?? r?.error ?? "not saved" };
+      }
+      try { ctx.proposeInstantAction(r.id); } catch (e) { return { error: (e as Error).message }; }
+      // Writing the same command, machine, shell and time limit again keeps an approval the owner gave.
+      const still = instantApproved(r.fields ?? {});
+      return {
+        status: "waiting_for_owner", id: r.id, host: host.name, command,
+        instruction: still
+          ? "Its command, machine, shell and time limit are as {{owner}} saved them, so it stays saved to run; the card under your reply shows it. Say what you changed in one sentence. You cannot run it: it runs only from Tech, Instant actions, with {{owner}}'s slide."
+          : "Not saved to run. The card under your reply shows the command, and it can run only after {{owner}} reads it and slides Slide up to save there; then it runs from Tech, Instant actions, with another slide. Say that plainly in one or two sentences. Never say it was saved to run, approved or ran, and never offer to run it: you cannot.",
+      };
+    },
+  },
+  {
     name: "approve_command", writes: true, maxChars: 9000, cutMiddle: true,
     available: (cfg) => cfg.hostActions,
     description: "Run the command that is waiting for approval in this conversation, after {{owner}} has just said yes to it. Never call it unless their latest message approves it.",
@@ -1739,7 +1799,7 @@ export const TOOLS: ToolDef[] = [
 /** The module each tool belongs to (any one of a list); a tool not named here is part of the core. */
 export const TOOL_MODULE: Record<string, ModuleId | ModuleId[]> = {
   dashboard: "dashboard",
-  ops_status: "homelab", ops_action: "homelab", list_hosts: "homelab", run_command: "homelab", approve_command: "homelab", helping: "homelab", add_machine: "homelab",
+  ops_status: "homelab", ops_action: "homelab", list_hosts: "homelab", run_command: "homelab", approve_command: "homelab", helping: "homelab", add_machine: "homelab", save_instant_action: "homelab",
   runbook_note: "homelab", journal_entry: "homelab", render_snippet: "homelab", list_secrets: "homelab",
   project_summary: "projects", project_plan: "projects", procedure: "projects",
   music_idea: "music", wiki_search: "wiki", wiki_page: "wiki", generate_image: "images", quiz: "quiz",
@@ -1863,6 +1923,36 @@ function monitorWrite(name: string, args: Record<string, unknown>, ctx: ToolCont
   return "{{owner}}'s latest message does not ask for a monitor or a check address, and only {{owner}} sets those up (the hub reaches that address on its own). Nothing was saved; say what you would set up and ask them";
 }
 
+/**
+ * The owner's latest message asks for an instant action (or says yes to one the assistant offered): words for an
+ * instant action or a button, a kill switch, or one tap.
+ */
+const INSTANT_ASK = /\b(instant actions?|buttons?|kill[- ]?switch(es)?|one[- ]tap|single tap|with a tap)\b/i;
+export function instantChangeAsked(lastUser: string): boolean {
+  return AFFIRMATION.test(lastUser) || lastUser.split(/(?<=[.!?\n])/).some((s) => INSTANT_ASK.test(s));
+}
+
+/**
+ * An instant action is a command on one of the owner's machines, a slide away from running once they save it. Text the
+ * assistant read (a capture, a page, a mail) must not be able to plant one or change one, so it is written only when
+ * the owner's latest message asks, only by the model on the hub, never while a capture is filed, and only with
+ * save_instant_action, whose card the owner reads before they save it. Deleting one needs their ask too.
+ */
+function instantActionWrite(name: string, args: Record<string, unknown>, ctx: ToolContext): string | null {
+  const id = ["id", "task_id", "item_id", "event_id"].map((k) => args[k]).find((v): v is string => typeof v === "string");
+  const existing = id ? ctx.store.get(id)?.kind : undefined;
+  const touches = name === "save_instant_action" || (name === "create_item" && str(args.kind)?.toLowerCase() === "instant_action")
+    || ((name === "update_item" || name === "delete_item") && existing === "instant_action");
+  if (!touches) return null;
+  if (ctx.filing) return "filing a capture never writes an instant action; file it as a note or a task";
+  if (ctx.cloud) return "a cloud model never writes an instant action: commands for {{owner}}'s machines are written only by the model on the hub. Nothing was saved; ask {{owner}} to ask again with the cloud off";
+  if (name === "update_item") return "an instant action is changed with save_instant_action (give its id), which shows {{owner}} the card to save it; update_item cannot change one";
+  if (instantChangeAsked(ctx.lastUser)) return null;
+  return name === "delete_item"
+    ? "{{owner}}'s latest message does not ask to delete this instant action. Nothing was deleted; ask them"
+    : "{{owner}}'s latest message does not ask for an instant action, and only {{owner}} asks for those. Nothing was saved; say what button you would make and ask them";
+}
+
 function cloudWorkWrite(args: Record<string, unknown>, ctx: ToolContext): string | null {
   if (args.work === true || args.space === "work") return "work items are made and changed only by the local model; ask again with the cloud off";
   for (const k of ["id", "task_id", "item_id", "event_id"]) {
@@ -1879,7 +1969,7 @@ export async function runTool(api: ApiCall, call: ToolCall, ctx: ToolContext, to
   if (typeof args === "string") { try { args = JSON.parse(args); } catch { args = {}; } }
   try {
     const a = (args && typeof args === "object" ? args : {}) as Record<string, unknown>;
-    const refused = t.writes ? deletedTarget(t.name, a, ctx) ?? ruleWrite(t.name, a, ctx) ?? monitorWrite(t.name, a, ctx) ?? (ctx.cloud ? cloudWorkWrite(a, ctx) : null) : null;
+    const refused = t.writes ? deletedTarget(t.name, a, ctx) ?? ruleWrite(t.name, a, ctx) ?? monitorWrite(t.name, a, ctx) ?? instantActionWrite(t.name, a, ctx) ?? (ctx.cloud ? cloudWorkWrite(a, ctx) : null) : null;
     if (refused) return { text: JSON.stringify({ error: refused }), ok: false, writes: false };
     const raw = await t.run(api, a, ctx);
     const out = ctx.cloud ? withoutWork(raw) : raw;
@@ -1915,6 +2005,7 @@ export function toolGuide(on: ModuleCheck = () => true, opts: { voiceModel?: boo
     "Memory: when {{owner}} tells you something lasting about themself, their gear, their hosts or their preferences, save it with remember without being asked, then confirm in a few words what you saved; do not start a conversation about it. In troubleshooting, record each result with ledger_update and never suggest anything listed as ruled out." + (on("homelab") ? " When a troubleshooting fix works, or {{owner}} tells you how a host is set up, write it with runbook_note; never for something you only looked up to answer a question. {{owner}} calls these fix notes (on each machine's page under Tech), so say fix notes, not runbook. When {{owner}} says they changed something on a machine themself, write it with journal_entry: it shows in that machine's History." : ""),
     on("web") && has("web_search") && "Facts you do not know: search the web (web_search, then read_web_page on the best result) instead of answering from memory when it is about versions, releases, docs, prices, news, or anything you are unsure of. Name the source. If you still do not know, say so.",
     on("homelab") && has("run_command") && "People {{owner}} helps: their computers are machines too (helping lists them, with the passwords they saved for {{owner}}); when {{owner}} asks about someone's computer or phone, start with helping.",
+    on("homelab") && has("save_instant_action") && "Instant actions: buttons in Tech that run one saved command on a machine after a slide. When {{owner}} asks for one, write it with save_instant_action; a card under your reply shows it, and it runs only once {{owner}} slides Slide up to save there. You can never save one to run or run one: never say it was saved to run, approved or ran.",
     on("homelab") && has("run_command") && "Machines: you can run commands on {{owner}}'s hosts with run_command (list_hosts names them). Check before advising: look at status, logs and config yourself rather than asking them to paste it. Read-only commands run at once: run them yourself, as many as the question needs, and never ask first or describe one as waiting. A change waits for their approval: propose it with run_command, say in a sentence or two what it changes and why, then stop. They approve it in the app with one gesture, and a plain yes typed back runs it too; any other reply sets it aside. Asking for a yes in words without proposing the command gives them nothing to approve. Changes go into that machine's History automatically; a command that needs approval but only reads, counts or lists gets lookup=true, so it stays out.",
     "The hub's own software: when {{owner}} asks about updates or to update the hub (you, the app's server), use update_hub. The apps on their devices (the Windows, Android, iPhone, Mac and Watch apps): update_apps, which also says which version each one runs.",
     "Images {{owner}} sends are attached to their message; read them directly (screenshots, error dialogs, photos of hardware or wiring).",

@@ -123,6 +123,23 @@ CREATE TABLE IF NOT EXISTS jobs (
   label TEXT PRIMARY KEY,
   last_run TEXT NOT NULL
 );
+-- Instant actions (instant-actions.ts, since 2026-12-05): the owner's approval of each one's exact command, machine,
+-- shell and time limit, as a digest. Kept only here: an action's synced fields can be written by any device or the
+-- assistant, so they never decide whether it runs.
+CREATE TABLE IF NOT EXISTS instant_approvals (
+  action_id TEXT PRIMARY KEY,
+  digest TEXT NOT NULL,
+  approved_at TEXT NOT NULL,
+  device_id TEXT
+);
+-- Why the hub took an approval away, once its row above is gone: changed (its command, machine name, shell or time
+-- limit was written anew) or machine_changed (its machine changed in Machines), so a run refused for it can say which.
+-- No row here and none above: never approved, or the owner took it back.
+CREATE TABLE IF NOT EXISTS instant_lapsed (
+  action_id TEXT PRIMARY KEY,
+  reason TEXT NOT NULL,
+  at TEXT NOT NULL
+);
 
 ${FTS_TABLE}
 `;
@@ -155,7 +172,8 @@ CREATE TABLE IF NOT EXISTS sessions (
   title TEXT,
   summary TEXT,
   summary_upto INTEGER NOT NULL DEFAULT 0,
-  deleted_at TEXT
+  deleted_at TEXT,
+  think INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS sessions_last_at ON sessions(last_at);
 CREATE TABLE IF NOT EXISTS ai_calls (
@@ -187,7 +205,9 @@ CREATE TABLE IF NOT EXISTS ai_actions (
   output TEXT,
   journal_id TEXT,
   lookup INTEGER NOT NULL DEFAULT 0,
-  payload TEXT
+  payload TEXT,
+  ms INTEGER,
+  timed_out INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS ai_actions_session ON ai_actions(session_id, created_at);
 `;
@@ -205,6 +225,12 @@ export function openChatDb(dbPath: string): DB {
   if (!cols.has("lookup")) db.exec("ALTER TABLE ai_actions ADD COLUMN lookup INTEGER NOT NULL DEFAULT 0");
   // Since 2026-11-20: a machine setup the assistant proposed (kind setup): its address, user and password item.
   if (!cols.has("payload")) db.exec("ALTER TABLE ai_actions ADD COLUMN payload TEXT");
+  // Since 2026-12-05: how long a command ran and whether its time limit stopped it (an instant action's result line).
+  if (!cols.has("ms")) db.exec("ALTER TABLE ai_actions ADD COLUMN ms INTEGER");
+  if (!cols.has("timed_out")) db.exec("ALTER TABLE ai_actions ADD COLUMN timed_out INTEGER NOT NULL DEFAULT 0");
+  // Since 2026-12-05: the chat's Think harder switch, kept with the chat so every device shows it.
+  const sessionCols = new Set((db.prepare("PRAGMA table_info(sessions)").all() as { name: string }[]).map((c) => c.name));
+  if (!sessionCols.has("think")) db.exec("ALTER TABLE sessions ADD COLUMN think INTEGER NOT NULL DEFAULT 0");
   return db;
 }
 

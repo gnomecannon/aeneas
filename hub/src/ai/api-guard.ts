@@ -26,7 +26,11 @@ const NO_READ = [
 
 /** Paths a tool may change: syncing a linked account now. Every other write under these prefixes is the owner's. */
 /** `/invitations` (since 2026-11-25): an answer tells the organizer, so only the owner's press or answer_invitation after their yes answers one. */
-const OWNER_WRITES = ["/connections", "/space", "/modules", "/setup", "/profile", "/imports", "/devices", "/prefs/feel", "/prefs/sources", "/sync", "/hubs", "/invitations"];
+/**
+ * `/instant-actions` (since 2026-12-05): approving, taking back and running a saved command on a machine are the
+ * owner's slide alone; the routes also refuse any call the hub marks as the assistant's (x-ea-origin).
+ */
+const OWNER_WRITES = ["/connections", "/space", "/modules", "/setup", "/profile", "/imports", "/devices", "/prefs/feel", "/prefs/sources", "/sync", "/hubs", "/invitations", "/instant-actions"];
 const TOOL_WRITES = /^\/connections\/(steam|letterboxd|atlassian|google|icloud)\/sync$/;
 
 /**

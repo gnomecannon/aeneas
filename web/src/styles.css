@@ -925,6 +925,14 @@ ul.ledger-lines li .grow { overflow-wrap: anywhere; }
     -webkit-tap-highlight-color: transparent;
   }
   .tabs a:hover { text-decoration: none; }
+  /* An instant action's place (since 2026-12-05): a button laid out as a screen's place. It opens the action's sheet
+     and never a screen, so it is never lit. */
+  .tabs button.tab-action {
+    flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: flex-start;
+    gap: var(--tab-gap); padding: var(--tab-pad) 2px; position: relative; text-align: center;
+    color: var(--text-2); font: inherit; font-size: var(--tab-text); line-height: 1.15; border-radius: var(--radius);
+    background: none; border: 0; min-height: 44px; cursor: pointer; -webkit-tap-highlight-color: transparent;
+  }
   /* The screen that is showing: the accent as words, and its icon drawn heavier, so it does not rest on color alone.
      The words keep their weight: bold ones are wider, and a name that only then needed a second line moved the bar. */
   .tabs a.active { color: var(--link); }
@@ -2351,3 +2359,44 @@ table.compare tbody th { color: var(--muted); font-weight: 600; width: 22%; }
 @media (min-width: 1200px) { .mailx-bar { padding-right: calc(var(--mailx-rail, 210px) + 16px); } .mailx-bar.selecting { padding-right: 16px; } }
 /* The selection's ✕ is the last on its line, at the right end. */
 .mailx-selbar .mailx-selclear { margin-left: auto; border-radius: 50%; }
+
+/* Instant actions (views/InstantActions.tsx, components/InstantActionSheet.tsx, the assistant's card). The sheet rises
+   from the bottom on a phone and sits in the middle of a wide window. */
+.sheet-back { position: fixed; inset: 0; z-index: 60; background: rgba(0, 0, 0, 0.35); display: flex; align-items: flex-end; justify-content: center; }
+.sheet { display: flex; flex-direction: column; gap: 10px; width: 100%; max-width: 560px; max-height: 85vh; overflow-y: auto; background: var(--surface); border-radius: 14px 14px 0 0; padding: 16px var(--gutter) calc(16px + env(safe-area-inset-bottom)); box-shadow: 0 -8px 28px rgba(0, 0, 0, 0.2); }
+.sheet:focus { outline: none; }
+.sheet h2 { margin: 0; }
+.sheet-foot { justify-content: flex-end; }
+@media (min-width: 768px) { .sheet-back { align-items: center; } .sheet { border-radius: 14px; } }
+.ia-title { display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; min-width: 0; }
+.action-icon { flex: none; }
+.tone-accent .action-icon { color: var(--link); }
+.tone-danger .action-icon { color: var(--danger-text); }
+.tone-warn .action-icon { color: var(--warn-text); }
+.tone-ok .action-icon { color: var(--ok-text); }
+pre.ia-command, pre.ia-output { margin: 0; padding: 8px 10px; background: var(--surface-2); border-radius: var(--radius); font-family: var(--mono); font-size: 13px; white-space: pre-wrap; word-break: break-word; overflow: auto; }
+pre.ia-command { max-height: 40vh; }
+pre.ia-output { font-size: 12px; max-height: 45vh; }
+.ia-preflight { border-left: 3px solid var(--danger); background: var(--surface-2); border-radius: var(--radius); padding: 8px 10px; color: var(--danger-text); display: flex; flex-direction: column; gap: 2px; }
+.ia-undo { gap: 4px; }
+.ia-result-line { font-weight: 600; }
+.ia-result-line.ok { color: var(--ok-text); }
+.ia-result-line.danger { color: var(--danger-text); }
+.item.ia-row { align-items: center; padding: 0; gap: 0; }
+.ia-press { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; background: none; border: 0; padding: 8px 10px; text-align: left; color: inherit; font: inherit; cursor: pointer; }
+.ia-press .body { display: flex; flex-direction: column; gap: 2px; }
+.ia-icon { display: inline-flex; flex: none; }
+.ia-details { flex: none; padding: 8px 12px; }
+.item.ia-run { width: 100%; text-align: left; color: inherit; font: inherit; cursor: pointer; }
+.ia-run .body { display: flex; flex-direction: column; gap: 2px; }
+.ia-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; margin: 0; }
+.ia-facts dt { color: var(--muted); }
+.ia-facts dd { margin: 0; overflow-wrap: anywhere; }
+.ia-field { gap: 4px; }
+.ia-field > span:first-child, .ia-field > label, .ia-field > legend { font-weight: 600; font-size: 14px; }
+fieldset.ia-choices { border: 0; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.ia-choice { display: inline-flex; align-items: center; gap: 6px; }
+.ia-choice.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.ia-command-box { min-height: 120px; }
+.ia-card { margin-top: 8px; border-left: 3px solid var(--accent); }
+.ia-card.danger { border-left-color: var(--danger); }

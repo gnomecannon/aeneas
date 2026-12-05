@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import {
   BAR_COUNTS, BAR_LIBRARY, DEFAULT_BAR, barCanEmpty, barCanPick, barCountChange, barEmpty, barPick, barWhere, barWithLibrary,
-  defaultBar, sameBar, type Bar, type BarCount, type BarRow,
+  INSTANT_TEXTS, barActionOf, defaultBar, sameBar, type Bar, type BarCount, type BarRow,
 } from "@everythingapp/shared";
 import { SCREEN_LABELS, useAreas, useBar } from "../../components/Shell";
 import { ScreenIcon } from "../../components/ScreenIcon";
 import { updateFeel } from "../../feel/store";
 import { screenId } from "../../lib/bar";
+import { useEntities } from "../../sync/hooks";
+import { actionBarIds } from "../../lib/instantActions";
 import { Segmented, SubPage } from "./common";
 
 /**
@@ -51,8 +53,10 @@ const MAIN_GROUP = ["today", "assistant", "capture", BAR_LIBRARY, "search"];
  * chosen to pick its screen from the screens that are on. Saved to the feel setting at once, so every device follows.
  */
 export function BottomBarPage() {
-  const { bar: saved, available, label } = useBar();
+  const { bar: saved, available, label, actions, icon, gone } = useBar();
   const areas = useAreas();
+  // Instant actions that can have a place now, by title (CONTRACT.md, Feel: under their own heading, after the areas).
+  const actionIds = actionBarIds(useEntities("instant_action"), actions);
   // A setting that leaves Library out is drawn with it in the last place of the first row: edit the bar as it is drawn.
   const bar = barWithLibrary(saved);
   const [sel, setSel] = useState<{ row: BarRow; index: number } | null>(null);
@@ -91,6 +95,7 @@ export function BottomBarPage() {
   const groups = [
     { title: BAR_TEXT.main, ids: MAIN_GROUP },
     ...areas.map((a) => ({ title: a.title, ids: a.items.map((i) => screenId(i.path)) })),
+    ...(actionIds.length ? [{ title: INSTANT_TEXTS.title, ids: actionIds }] : []),
     { title: "System", ids: ["status"] },
   ];
   const whereNow = (id: string): string => {
@@ -103,8 +108,10 @@ export function BottomBarPage() {
     <div className="bar-edit-row" role="group" aria-label={ROW_NAME[r]}>
       {Array.from({ length: bar.count }, (_, i) => {
         const id = bar[r][i] ?? null;
-        const on = id !== null && (id === BAR_LIBRARY || available.has(id));
-        const name = id === null ? BAR_TEXT.free : SCREEN_LABELS[id] ? label(id) : id;
+        // A place whose instant action was deleted says so, and is not "off": it can only be chosen away.
+        const deleted = id !== null && gone(id);
+        const on = id !== null && (id === BAR_LIBRARY || available.has(id) || deleted);
+        const name = id === null ? BAR_TEXT.free : SCREEN_LABELS[id] || barActionOf(id) ? label(id) : id;
         const picked = sel?.row === r && sel.index === i;
         return (
           <button
@@ -116,7 +123,7 @@ export function BottomBarPage() {
             aria-label={`${ROW_NAME[r]}, place ${i + 1}: ${name}${id !== null && !on ? `, ${BAR_TEXT.off}` : ""}`}
             onClick={() => setSel(picked ? null : { row: r, index: i })}
           >
-            {id === null ? <span className="bar-plus" aria-hidden="true">+</span> : <ScreenIcon id={id} />}
+            {id === null ? <span className="bar-plus" aria-hidden="true">+</span> : <ScreenIcon id={id} action={icon(id)} />}
             <span className="tab-name">{name}{id !== null && !on ? ` (${BAR_TEXT.off})` : ""}</span>
           </button>
         );
@@ -175,7 +182,7 @@ export function BottomBarPage() {
                       disabled={!barCanPick(bar, sel.row, sel.index, id)}
                       onClick={() => done(barPick(bar, sel.row, sel.index, id))}
                     >
-                      <ScreenIcon id={id} />
+                      <ScreenIcon id={id} action={icon(id)} />
                       <span className="body"><span className="t">{label(id)}</span></span>
                       {now && <span className="meta">{now}</span>}
                     </button>

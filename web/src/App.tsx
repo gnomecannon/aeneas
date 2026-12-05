@@ -47,6 +47,9 @@ const Health = screen(() => import("./views/Health").then((m) => m.Health));
 const Pet = screen(() => import("./views/Pet").then((m) => m.Pet));
 const Sensors = screen(() => import("./views/Sensors").then((m) => m.Sensors));
 const Ops = screen(() => import("./views/Ops").then((m) => m.Ops));
+const InstantActions = screen(() => import("./views/InstantActions").then((m) => m.InstantActions));
+// A pop-out window has no Shell, so it draws an instant action's sheet itself.
+const InstantActionSheetHost = screen(() => import("./components/InstantActionSheet").then((m) => m.InstantActionSheetHost));
 const Food = screen(() => import("./views/Food").then((m) => m.Food));
 const Lists = screen(() => import("./views/Lists").then((m) => m.Lists));
 const Games = screen(() => import("./views/Games").then((m) => m.Games));
@@ -190,6 +193,7 @@ export function App() {
   else if (p.startsWith("/pet")) view = <Pet />;
   else if (p.startsWith("/sensors")) view = <Sensors />;
   else if (p.startsWith("/ops")) view = <Ops focus={route.params.get("focus")} />;
+  else if (p === "/actions" || p.startsWith("/actions/")) view = <InstantActions id={route.parts[1]} sub={route.parts[2]} host={route.params.get("host")} />;
   else if (p.startsWith("/food")) view = <Food />;
   else if (p.startsWith("/lists")) view = <Lists id={route.parts[1]} />;
   else if (p.startsWith("/games")) view = <Games key={route.params.get("q") ?? ""} q={route.params.get("q") ?? ""} />;
@@ -216,6 +220,7 @@ export function App() {
     return (
       <div className="popout">
         <main className="main"><ModuleGate path={p}><Suspense fallback={null}>{view}</Suspense></ModuleGate></main>
+        <Suspense fallback={null}><InstantActionSheetHost /></Suspense>
       </div>
     );
   }

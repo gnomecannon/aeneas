@@ -39,6 +39,12 @@ test("every module's routes, tools and kinds name a real module, and paths map t
   assert.equal(moduleOfPath("/library/films"), "films");
   assert.equal(moduleOfKind("pet_event"), "pet");
   assert.equal(moduleOfKind("task"), null);
+  // Instant actions are Machines' (since 2026-12-05): their routes and kind, and Tech's summary names them.
+  assert.equal(moduleOfPath("/instant-actions/hosts"), "homelab");
+  assert.equal(moduleOfPath("/instant-actions/abc/run"), "homelab");
+  assert.equal(moduleOfKind("instant_action"), "homelab");
+  assert.equal(TOOL_MODULE.save_instant_action, "homelab");
+  assert.match(moduleDef("homelab").summary, /instant actions \(buttons that each run a command you saved, after a slide\)/);
 });
 
 test("GET and PUT /modules switch a module for every device; its routes answer 404 while it is off", async () => {

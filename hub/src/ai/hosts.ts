@@ -11,6 +11,13 @@ import type { Store } from "../store.js";
 import { detectDestructive } from "../preflight.js";
 
 /**
+ * How a secret's value is written where it goes (secrets.ts quoteSecret): single-quoted for a POSIX shell or for
+ * PowerShell, or as a Python string literal (an instant action whose shell is Python: its text is a script, not a
+ * shell command line).
+ */
+export type SecretQuote = "posix" | "powershell" | "python";
+
+/**
  * Host commands for the assistant (Module 2 made live).
  *
  * The hub runs on its own machine and reaches the other machines with the SSH keys and aliases already in that machine's
@@ -1442,8 +1449,15 @@ export interface ActionRow {
   created_at: string; ran_at: string | null; exit_code: number | null; output: string | null; journal_id: string | null;
   /** 1: the model said it only looks (it still needed approval); its journal entry is marked so History leaves it out. */
   lookup?: number;
-  /** kind setup: the machine to set up, JSON { address, user, secret, name? } (machinesetup.ts). */
+  /**
+   * kind setup: the machine to set up, JSON { address, user, secret, name? } (machinesetup.ts). An instant action's run:
+   * JSON { local, request_id? } (instant-actions.ts).
+   */
   payload?: string | null;
+  /** How long it ran, once it ended (since 2026-12-05; null before, and for one that never started). */
+  ms?: number | null;
+  /** 1: its time limit stopped it (status interrupted). */
+  timed_out?: number;
 }
 
 /** A machine setup the assistant proposes: where, as whom, and the password manager item that holds the password. */
@@ -1460,8 +1474,11 @@ export const AFFIRMATION = /^\s*(y|yes|yep|yeah|yup|ok|okay|sure|do it|do that|f
 
 export class HostActions {
   runner: Runner = spawnRunner;
-  /** Puts `{{secret:Item}}` values into an approved command (secrets.ts); unset, such a command cannot run. */
-  fillSecrets: ((command: string, host: Host) => Promise<{ command: string; values: string[] }>) | null = null;
+  /**
+   * Puts `{{secret:Item}}` values into an approved command (secrets.ts), quoted for the host's shell or as `quote` says
+   * (an instant action in Python takes them as string literals); unset, such a command cannot run.
+   */
+  fillSecrets: ((command: string, host: Host, quote?: SecretQuote) => Promise<{ command: string; values: string[] }>) | null = null;
   /** The hub's own secret values (its token, API keys, linked accounts' keys): cut out of every command's output. */
   hiddenValues: () => string[] = () => [];
   /** Seconds an approved change may run (never less than a read's limit). */
@@ -1596,13 +1613,44 @@ export class HostActions {
     if (a.kind === "setup") return this.approveSetup(a);
     const host = this.host(a.host);
     if (!host) throw new Error(`host ${a.host} is no longer known`);
-    // Secrets go in only now, after approval; the stored command and the journal keep the {{secret:...}} names.
+    return this.execute(a, host, Math.max(this.cfg.commandTimeoutS, this.changeTimeoutS));
+  }
+
+  /**
+   * Run a command the owner already approved, outside a chat: an instant action (instant-actions.ts), whose approval
+   * the hub checked against its digest just before. Its row is made here, running, and the work goes on as an approved
+   * change does (secrets, journal entry first, the run, output cleaned, outcome). Returns the row's id at once, while
+   * it runs; `done` ends with the result, or throws when it could not start (a secret that did not fill), with the
+   * row marked failed and the reason in its output.
+   */
+  runApproved(o: {
+    sessionId: string; host: Host; command: string; purpose: string; rollback: string | null; timeoutS: number;
+    /** Only reads: its row is kind read and its journal entry a lookup at risk low (History leaves it out). */
+    lookup: boolean;
+    quote?: SecretQuote;
+    /** Wraps the command, its secrets filled in, just before it runs (bash -c, python3 -c); the row keeps it unwrapped. */
+    wrap?: (filled: string) => string;
+    payload?: string;
+  }): { id: string; done: Promise<{ action: ActionRow; result: RunResult; journal: Entity }> } {
+    const id = crypto.randomUUID();
+    this.insert({ id, session_id: o.sessionId, host: o.host.name, command: o.command, purpose: o.purpose, rollback: o.rollback, kind: o.lookup ? "read" : "change", status: "running", created_at: nowIso(), lookup: o.lookup ? 1 : 0, payload: o.payload ?? null });
+    return { id, done: this.execute(this.get(id)!, o.host, o.timeoutS, { quote: o.quote, wrap: o.wrap }) };
+  }
+
+  /**
+   * The work of an approved command (approve and runApproved), from its row on. Secrets go in only now; the stored
+   * command and the journal keep the {{secret:...}} names. The journal entry is written before the command runs
+   * (outcome running), so a change that restarts the hub or reboots its machine still has one; it is updated when the
+   * command returns: done, failed, or interrupted when it was stopped at its time limit.
+   */
+  private async execute(a: ActionRow, host: Host, timeoutS: number, how: { quote?: SecretQuote; wrap?: (filled: string) => string } = {}): Promise<{ action: ActionRow; result: RunResult; journal: Entity }> {
+    const id = a.id;
     let filled = { command: a.command, values: [] as string[] };
     // A helped person's computer: their own hub fills the secret from the passwords they saved for their helper.
     if (/\{\{\s*secret:/i.test(a.command) && !host.helper) {
       try {
         if (!this.fillSecrets) throw new Error("the command names a secret but no password manager is linked");
-        filled = await this.fillSecrets(a.command, host);
+        filled = await this.fillSecrets(a.command, host, how.quote);
       } catch (e) {
         this.db.prepare("UPDATE ai_actions SET status = 'failed', ran_at = ?, output = ? WHERE id = ?").run(nowIso(), (e as Error).message, id);
         throw e;
@@ -1618,7 +1666,7 @@ export class HostActions {
     this.db.prepare("UPDATE ai_actions SET status = 'running', ran_at = ?, journal_id = ? WHERE id = ?").run(nowIso(), journal.id, id);
     let raw: RunResult;
     try {
-      raw = await this.runner(host, filled.command, Math.max(this.cfg.commandTimeoutS, this.changeTimeoutS), { purpose: a.purpose, kind: "change" });
+      raw = await this.runner(host, how.wrap ? how.wrap(filled.command) : filled.command, timeoutS, { purpose: a.purpose, kind: "change" });
     } catch (e) {
       this.finish(id, journal.id, "failed", null, (e as Error).message);
       throw e;
@@ -1626,12 +1674,13 @@ export class HostActions {
     const result = { ...raw, output: redactValues(plainClixml(raw.output), [...filled.values, ...this.hiddenValues()]) };
     // Stopped at the time limit, it may have done part of its work: interrupted, not failed.
     const status = result.timed_out ? "interrupted" : result.exit_code === 0 ? "done" : "failed";
-    const done = this.finish(id, journal.id, status, result.exit_code, result.output);
+    const done = this.finish(id, journal.id, status, result.exit_code, result.output, { ms: result.ms, timed_out: result.timed_out });
     return { action: this.get(id)!, result, journal: done };
   }
 
-  private finish(id: string, journalId: string, status: "done" | "failed" | "interrupted", exitCode: number | null, output: string): Entity {
-    this.db.prepare("UPDATE ai_actions SET status = ?, ran_at = ?, exit_code = ?, output = ? WHERE id = ?").run(status, nowIso(), exitCode, output.slice(0, 20_000), id);
+  private finish(id: string, journalId: string, status: "done" | "failed" | "interrupted", exitCode: number | null, output: string, run: { ms?: number; timed_out?: boolean } = {}): Entity {
+    this.db.prepare("UPDATE ai_actions SET status = ?, ran_at = ?, exit_code = ?, output = ?, ms = ?, timed_out = ? WHERE id = ?")
+      .run(status, nowIso(), exitCode, output.slice(0, 20_000), typeof run.ms === "number" && Number.isFinite(run.ms) ? Math.max(0, Math.round(run.ms)) : null, run.timed_out ? 1 : 0, id);
     return this.store.patch(journalId, { outcome: status });
   }
 

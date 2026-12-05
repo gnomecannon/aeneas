@@ -259,6 +259,11 @@ extension SyncEngine {
             return n(names.count, "machine", "machines")
         case .journal: return n(count(.journal), "entry", "entries")
         case .snippets: return n(count(.snippet), "snippet", "snippets")
+        case .actions:
+            let all = list(.instant_action)
+            if all.isEmpty { return "Buttons that run a command on a machine" }
+            let waiting = all.filter { !InstantActions.approved($0.fields) }.count
+            return n(all.count, "button", "buttons") + (waiting > 0 ? ", \(waiting) not saved for running" : "")
         case .projects:
             let c = list(.project).filter { $0.str("status") == "active" }.count
             return n(c, "active", "active")
@@ -441,6 +446,7 @@ struct SearchView: View {
         case .music_idea: return .music
         case .quiz: return .quiz
         case .monitor, .incident: return .ops
+        case .instant_action: return .actions
         case .checklist: return .lists
         // Nothing shows it since Job search was taken out on 2026-11-25 (`Kind.gone`); Lists is where it was.
         case .application: return .lists
@@ -470,6 +476,7 @@ extension Section {
         case .hosts: [.runbook, .journal, .snippet, .monitor]
         case .journal: [.journal]
         case .snippets: [.snippet]
+        case .actions: [.instant_action]
         case .projects: [.project]
         case .procedures: [.procedure]
         case .music: [.music_idea]

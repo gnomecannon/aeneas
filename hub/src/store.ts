@@ -106,6 +106,8 @@ export function ftsText(kind: string, f: Record<string, any>): { title: string; 
     case "rule": return { title: s(f.text).slice(0, 120), text: s(f.text) };
     case "food_option": return { title: s(f.name), text: [arr(f.items), arr(f.tags), s(f.notes)].join("\n") };
     case "pet_event": return { title: [s(f.pet), s(f.type)].join(" "), text: s(f.note) };
+    // A kind new on 2026-12-05, so no index holds an older form of it and FTS_VERSION stays.
+    case "instant_action": return { title: s(f.title), text: [s(f.host), s(f.command), s(f.rollback)].join("\n") };
     default: return { title: "", text: "" };
   }
 }

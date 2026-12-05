@@ -12,6 +12,55 @@ const priorityContext = new AsyncLocalStorage<ModelPriority>();
 export function withPriority<T>(priority: ModelPriority, fn: () => Promise<T>): Promise<T> { return priorityContext.run(priority, fn); }
 export function currentPriority(): ModelPriority { return priorityContext.getStore() ?? "chat"; }
 
+/**
+ * A chat turn with Think harder on (the chat's own switch, POST /ai/chat `think`): the local model reasons before it
+ * answers, whatever EA_OLLAMA_THINK says. Carried like the priority, so every model call of the turn (each tool round)
+ * thinks without each call site passing it on. Calls outside it use the hub's configured default.
+ */
+const thinkContext = new AsyncLocalStorage<boolean>();
+export function withThinking<T>(on: boolean, fn: () => Promise<T>): Promise<T> { return on ? thinkContext.run(true, fn) : fn(); }
+export function thinkingNow(): boolean { return thinkContext.getStore() === true; }
+
+/**
+ * A model call that thinks first can be silent for minutes before its first word. The hub's usual limit
+ * (EA_AI_TIMEOUT_MS, 2 minutes) would cut it off, so a thinking call gets at least 8 minutes: still under the
+ * 10 minutes of silence the apps' streams wait before they give up.
+ */
+export const THINK_TIMEOUT_MS = 480_000;
+
+/**
+ * The answer without reasoning a model wrote into it: a model or server that does not keep its thinking in a field of
+ * its own puts it first, between <think> tags. That is never shown or stored as the reply. `partial` is for text still
+ * streaming: a block not yet closed, or a tag still arriving ("<thi"), shows nothing until it is done.
+ */
+export function withoutThinking(text: string, partial = false): string {
+  const lead = text.length - text.trimStart().length;
+  const body = text.slice(lead);
+  if (body.startsWith("<think>")) {
+    const end = body.indexOf("</think>");
+    if (end < 0) return "";
+    return body.slice(end + "</think>".length).replace(/^\s+/, "");
+  }
+  if (partial && body.length < "<think>".length && "<think>".startsWith(body)) return "";
+  return text;
+}
+
+/** Streamed tokens with a leading <think> block held back: `push` returns only what may be shown. */
+function visibleStream(): { push(raw: string): string; text(): string } {
+  let raw = "";
+  let shown = 0;
+  return {
+    push(tok) {
+      raw += tok;
+      const v = withoutThinking(raw, true);
+      const out = v.length > shown ? v.slice(shown) : "";
+      shown = Math.max(shown, v.length);
+      return out;
+    },
+    text: () => withoutThinking(raw),
+  };
+}
+
 /** The model gate stopped a background call so someone's chat could run: a pause, tried again later. */
 export class GaveWayError extends Error {
   constructor() { super("the shared model stopped this for someone's chat"); this.name = "GaveWayError"; }
@@ -126,6 +175,11 @@ const CLOUD_RUN = /(^|[:-])cloud$/i;
 /** Ollama and the adapter share the /api/chat shape. */
 function ollamaLike(name: BackendName, baseUrl: string, model: string, timeoutMs: number, numCtx: number, keepAlive = "", think = ""): Backend {
   const url = `${baseUrl}/api/chat`;
+  // Think harder (thinkingNow): gpt-oss takes an effort level, not true; other models take true. The voice adapter
+  // (name "adapter") is a fine-tuned model for drafts, so it never thinks.
+  const harder: boolean | string = /^(low|medium|high)$/.test(think) || /gpt-oss/i.test(model) ? "high" : true;
+  const thinks = () => name === "ollama" && thinkingNow();
+  const limit = () => (thinks() ? Math.max(timeoutMs, THINK_TIMEOUT_MS) : timeoutMs);
   // Ollama defaults to a 2048 token window, which truncates the memory-laden system prompt.
   // keep_alive stops Ollama unloading the model after its 5 minute default, which otherwise costs about 30 s on the first call after idle.
   // think: "false" turns reasoning off for models that allow it; "low|medium|high" sets gpt-oss effort; empty leaves the model default.
@@ -137,6 +191,19 @@ function ollamaLike(name: BackendName, baseUrl: string, model: string, timeoutMs
   let placedAt = 0;
   let placed: Residency = "cold";
   const headers = () => ({ "content-type": "application/json", "x-aeneas-priority": currentPriority() });
+  /**
+   * One /api/chat request. A thinking turn asks for `think`; a model that cannot think refuses the whole request, so it
+   * is asked again without it and answers as it always has.
+   */
+  const post = async (body: Record<string, unknown>, signal: AbortSignal): Promise<Response> => {
+    const send = (b: Record<string, unknown>) => fetch(url, { method: "POST", signal, headers: headers(), body: JSON.stringify(b) });
+    if (!thinks()) return send(body);
+    const res = await send({ ...body, think: harder });
+    if (res.status !== 400) return res;
+    const why = await res.text();
+    if (!/think/i.test(why)) throw new Error(`${name} 400: ${why.slice(0, 200)}`);
+    return send(body);
+  };
   /** Whether the base URL is a model gate (learned from /gate/status; plain Ollama answers 404). */
   let gateKnown: boolean | null = null;
   /** One look at where the model is loaded (/api/ps) at a time. */
@@ -189,26 +256,21 @@ function ollamaLike(name: BackendName, baseUrl: string, model: string, timeoutMs
     },
     async chat(messages, opts = {}) {
       if (CLOUD_RUN.test(model)) throw new Error(`${model} runs on ollama.com, not on this machine; it is not used`);
-      const { signal, done } = withTimeout(timeoutMs, opts.signal);
+      const { signal, done } = withTimeout(limit(), opts.signal);
       try {
-        const res = await fetch(url, {
-          method: "POST", signal, headers: headers(),
-          body: JSON.stringify({ model, messages, stream: false, ...options, ...(opts.json ? { format: "json" } : {}) }),
-        });
+        const res = await post({ model, messages, stream: false, ...options, ...(opts.json ? { format: "json" } : {}) }, signal);
         if (!res.ok) throw (await gateRefusal(name, res)) ?? new Error(`${name} ${res.status}: ${(await res.text()).slice(0, 200)}`);
+        // Only `content` is the answer: a thinking model's reasoning comes in `message.thinking`, which is never read.
         const data = (await res.json()) as { message?: { content?: string }; prompt_eval_count?: number; eval_count?: number };
-        return { text: data.message?.content ?? "", usage: { prompt_tokens: data.prompt_eval_count, completion_tokens: data.eval_count } };
+        return { text: withoutThinking(data.message?.content ?? ""), usage: { prompt_tokens: data.prompt_eval_count, completion_tokens: data.eval_count } };
       } finally { done(); }
     },
     async stream(messages, onToken, opts = {}) {
-      const { signal, done } = withTimeout(timeoutMs, opts.signal);
+      const { signal, done } = withTimeout(limit(), opts.signal);
       try {
-        const res = await fetch(url, {
-          method: "POST", signal, headers: headers(),
-          body: JSON.stringify({ model, messages, stream: true, ...options }),
-        });
+        const res = await post({ model, messages, stream: true, ...options }, signal);
         if (!res.ok || !res.body) throw (await gateRefusal(name, res)) ?? new Error(`${name} ${res.status}: ${(await res.text()).slice(0, 200)}`);
-        let text = "";
+        const shown = visibleStream();
         const usage: Usage = {};
         for await (const line of ndjson(res.body)) {
           let obj: any;
@@ -216,11 +278,12 @@ function ollamaLike(name: BackendName, baseUrl: string, model: string, timeoutMs
           // An error in the middle of the stream (the model unloaded, out of memory) is a failure, as in streamTools:
           // taken as the end, half a reply came back as an answer and the next backend was never tried.
           if (obj?.error) throw new Error(`${name}: ${String(obj.error).slice(0, 200)}`);
+          // `message.thinking` (a thinking model's reasoning) is left out: only `content` is the answer.
           const tok = obj?.message?.content;
-          if (tok) { text += tok; onToken(tok); }
+          if (tok) { const out = shown.push(tok); if (out) onToken(out); }
           if (obj?.done) { usage.prompt_tokens = obj.prompt_eval_count; usage.completion_tokens = obj.eval_count; }
         }
-        return { text, usage };
+        return { text: shown.text(), usage };
       } finally { done(); }
     },
     async warm(messages, tools) {
@@ -236,14 +299,11 @@ function ollamaLike(name: BackendName, baseUrl: string, model: string, timeoutMs
       } finally { done(); }
     },
     async streamTools(messages, tools, onToken, opts = {}) {
-      const { signal, done } = withTimeout(timeoutMs, opts.signal);
+      const { signal, done } = withTimeout(limit(), opts.signal);
       try {
-        const res = await fetch(url, {
-          method: "POST", signal, headers: headers(),
-          body: JSON.stringify({ model, messages, tools, stream: true, ...options }),
-        });
+        const res = await post({ model, messages, tools, stream: true, ...options }, signal);
         if (!res.ok || !res.body) throw (await gateRefusal(name, res)) ?? new Error(`${name} ${res.status}: ${(await res.text()).slice(0, 200)}`);
-        let text = "";
+        const shown = visibleStream();
         const usage: Usage = { prompt_tokens: 0, completion_tokens: 0 };
         const tool_calls: AiToolCall[] = [];
         for await (const line of ndjson(res.body)) {
@@ -251,7 +311,7 @@ function ollamaLike(name: BackendName, baseUrl: string, model: string, timeoutMs
           try { obj = JSON.parse(line); } catch { continue; }
           if (obj?.error) throw new Error(`${name}: ${String(obj.error).slice(0, 200)}`);
           const tok = obj?.message?.content;
-          if (tok) { text += tok; onToken(tok); }
+          if (tok) { const out = shown.push(tok); if (out) onToken(out); }
           for (const tc of obj?.message?.tool_calls ?? []) {
             const fn = tc?.function;
             if (!fn?.name) continue;
@@ -261,7 +321,7 @@ function ollamaLike(name: BackendName, baseUrl: string, model: string, timeoutMs
           }
           if (obj?.done) { usage.prompt_tokens = obj.prompt_eval_count; usage.completion_tokens = obj.eval_count; }
         }
-        return { text, usage, tool_calls };
+        return { text: shown.text(), usage, tool_calls };
       } finally { done(); }
     },
   };

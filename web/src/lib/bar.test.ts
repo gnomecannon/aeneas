@@ -3,9 +3,10 @@ import path from "node:path";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { BAR_GONE, BAR_LIBRARY, BAR_SCREENS, DEFAULT_BAR, barLayout, barTabs, type Bar } from "@everythingapp/shared";
+import { BAR_GONE, BAR_LIBRARY, BAR_SCREENS, DEFAULT_BAR, barActionId, barLayout, barTabs, type Bar } from "@everythingapp/shared";
 import { AREAS, PRIMARY, SCREEN_LABELS, listedPaths } from "../components/Shell";
-import { SCREEN_ICONS } from "../components/ScreenIcon";
+import { SCREEN_ICONS, ScreenIcon } from "../components/ScreenIcon";
+import { moduleOfScreen } from "./modules";
 import { BottomBar, type BarItem } from "../components/BottomBar";
 import { BAR_TEXT, barSummary } from "../views/settings/BottomBar";
 import { cleanPatch, viewFrom } from "../feel/prefs";
@@ -14,8 +15,10 @@ import { MAIN_SCREENS, barAvailable, barShowing, screenId, screenPath, settlesOp
 const swift = fs.readFileSync(path.join(__dirname, "../../../apple/Packages/EACore/Sources/EACore/Bar.swift"), "utf8");
 const allOn = () => true;
 /** What the phone draws with these modules on, as Shell's useBar works it out. */
-const drawn = (bar: Bar, on: (m: string | undefined) => boolean) => {
-  const available = barAvailable(listedPaths(on));
+const drawn = (bar: Bar, on: (m: string | undefined) => boolean) => drawnWith(bar, on, []);
+/** The same, with the instant actions that can be drawn now (there, Machines on, the hub running commands). */
+const drawnWith = (bar: Bar, on: (m: string | undefined) => boolean, actions: string[]) => {
+  const available = barAvailable(listedPaths(on), actions);
   return barLayout(bar, (id) => available.has(id));
 };
 
@@ -145,5 +148,55 @@ describe("bottom bar, as drawn", () => {
     const html = draw({});
     expect(html).not.toContain("tabs-scrim");
     expect(html).not.toContain(" open");
+  });
+});
+
+describe("bottom bar, instant actions (since 2026-12-05)", () => {
+  const act = barActionId("0f8b5c1e-3a4d-4e2f-9b1a-7c6d5e4f3a2b");
+
+  it("knows the Instant actions screen in Tech, a Machines screen", () => {
+    expect(SCREEN_LABELS.actions).toBe("Instant actions");
+    expect(AREAS.find((a) => a.id === "tech")!.items.map((i) => i.path)).toEqual(["/ops", "/actions", "/sensors"]);
+    expect(moduleOfScreen("/actions")).toBe("homelab");
+    expect(moduleOfScreen("/actions/abc/edit")).toBe("homelab");
+    expect(barShowing("/actions", ["actions", "library"])).toBe("actions");
+  });
+
+  it("draws an action's place only while the action can run here, and never lights it", () => {
+    const bar: Bar = { count: 5, first: ["today", act, "library"], second: [] };
+    const live = drawnWith(bar, allOn, ["0f8b5c1e-3a4d-4e2f-9b1a-7c6d5e4f3a2b"]);
+    expect(live.first).toEqual(["today", act, "library"]);
+    // Deleted, Machines off, or the hub not running commands: the place is skipped and kept in the setting.
+    expect(drawnWith(bar, allOn, []).first).toEqual(["today", "library"]);
+    expect(barShowing(`/${act}`, barTabs(live))).toBe(BAR_LIBRARY);
+    expect(barShowing("/actions/0f8b5c1e-3a4d-4e2f-9b1a-7c6d5e4f3a2b", barTabs(live))).toBe(BAR_LIBRARY);
+  });
+
+  it("draws an action as a button with its own icon and its title, which presses and is never the current page", () => {
+    const pressed: string[] = [];
+    const first: BarItem[] = [...items(["today"]), { id: act, path: "/actions/x", label: "Restart web", icon: "restart", onPress: () => pressed.push("x") }, ...items(["library"])];
+    const html = draw({ first, lit: act });
+    expect(html).toMatch(/<button type="button" class="tab-action"><svg class="screen-icon"[^>]*>.*<\/svg><span class="tab-name">Restart web<\/span><\/button>/);
+    expect(html).not.toMatch(/tab-action[^>]*aria-current/);
+    expect(html).not.toMatch(/tab-action active/);
+    expect(html.match(/<a /g)).toHaveLength(4);
+    // Its icon is the action's own (restart), not the Instant actions screen's bolt.
+    const own = renderToStaticMarkup(createElement(ScreenIcon, { id: act, action: "restart" }));
+    expect(own).not.toBe(renderToStaticMarkup(createElement(ScreenIcon, { id: act })));
+    expect(renderToStaticMarkup(createElement(ScreenIcon, { id: act }))).toBe(renderToStaticMarkup(createElement(ScreenIcon, { id: "actions" })));
+    // Shell gives a place holding an action its press: the sheet, over the screen showing.
+    const shell = fs.readFileSync(path.join(__dirname, "../components/Shell.tsx"), "utf8");
+    expect(shell).toContain("onPress: () => openInstantSheet(action)");
+    expect(shell).toContain("<InstantActionSheetHost />");
+  });
+
+  it("offers the actions in Theme, Bottom bar under their own heading, after the areas and before System", () => {
+    const src = fs.readFileSync(path.join(__dirname, "../views/settings/BottomBar.tsx"), "utf8");
+    const areas = src.indexOf("...areas.map(");
+    const actions = src.indexOf("[{ title: INSTANT_TEXTS.title, ids: actionIds }]");
+    const system = src.indexOf('{ title: "System", ids: ["status"] }');
+    expect(areas).toBeGreaterThan(-1);
+    expect(actions).toBeGreaterThan(areas);
+    expect(system).toBeGreaterThan(actions);
   });
 });

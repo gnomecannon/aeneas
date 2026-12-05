@@ -1,5 +1,5 @@
 import type { ConnectionProblem } from "../lib/connectionProblems";
-import type { AppleReminderAlerts, Entity, Patch, TaskGroup } from "@everythingapp/shared";
+import type { AppleReminderAlerts, Entity, InstantApproveBody, InstantHost, InstantNeedsApproval, InstantRun, Patch, TaskGroup } from "@everythingapp/shared";
 import type { Commitment, PlannerDay, PlannerToday, PlannerWeek } from "../lib/planner";
 import type { HostSummary, SessionClose } from "../lib/memory";
 import type { ProjectSummary } from "../lib/creative";
@@ -202,6 +202,55 @@ export class HubError extends Error {
 }
 
 export type FetchLike = typeof fetch;
+
+/**
+ * The time limit on a press of an instant action and on following its run (CONTRACT.md, Tech: instant actions): the
+ * hub answers a run within 15 seconds and holds a follow up to 20, so 30 seconds without an answer means it was lost.
+ */
+export const INSTANT_WAIT_MS = 30_000;
+/** Statuses a gateway or proxy answers with when the hub's own answer never came: the press may still have run. */
+const ANSWER_LOST = new Set([502, 503, 504]);
+/**
+ * How far a hub's clock may be behind this device's while a run still counts as started after the press. Wide on
+ * purpose: following a run that was going anyway is harmless; starting a second one is what must never happen.
+ */
+export const INSTANT_CLOCK_SLACK_MS = 60_000;
+
+/** What one slide of Slide up to run came to (`HubClient.instantPress`). */
+export type InstantPress =
+  /** The run it started (`followed`: found after a lost answer), or the one already going (`already`). */
+  | { kind: "run"; run: InstantRun; followed?: true; already?: true }
+  /** Not saved for running, or changed since: the reason, and the save slide comes first. */
+  | { kind: "needs_approval"; reason: InstantNeedsApproval; error: string }
+  /** The hub said no for another reason (the machine, the module, commands off): its words. */
+  | { kind: "refused"; status: number; error: string }
+  /** The answer was lost and the hub shows no run started since the press: it did not run, so the slide comes back. */
+  | { kind: "lost" }
+  /** The answer was lost and the hub could not be asked what happened: ask again before anything runs. */
+  | { kind: "unknown"; error: string };
+
+/**
+ * Whether the newest run the hub shows is the one a press started: not the run the device knew before the press, and
+ * started no earlier than the press (allowing for the two clocks).
+ */
+export function runStartedAfterPress(run: Pick<InstantRun, "id" | "started_at">, pressedAt: number, before?: string | null): boolean {
+  if (before && run.id === before) return false;
+  const at = Date.parse(run.started_at);
+  return Number.isFinite(at) && at >= pressedAt - INSTANT_CLOCK_SLACK_MS;
+}
+
+/** A time limit, ended early too by the caller's own signal (closing the sheet). */
+function withLimit(ms: number, signal?: AbortSignal): AbortSignal | undefined {
+  const limit = typeof AbortSignal !== "undefined" && "timeout" in AbortSignal ? AbortSignal.timeout(ms) : undefined;
+  if (!signal || !limit) return signal ?? limit;
+  const both = new AbortController();
+  const stop = (s: AbortSignal) => both.abort(s.reason);
+  for (const s of [signal, limit]) {
+    if (s.aborted) { stop(s); break; }
+    s.addEventListener("abort", () => stop(s), { once: true });
+  }
+  return both.signal;
+}
 
 export function normalizeHubUrl(u: string): string {
   let s = u.trim();
@@ -1184,6 +1233,82 @@ export class HubClient {
   mailGreeting(id: string) {
     return this.req<MailGreeting>("POST", `/mail/messages/${encodeURIComponent(id)}/greeting`, {});
   }
+
+  // ---------- Instant actions (since 2026-12-05, CONTRACT.md Tech: instant actions; module homelab) ----------
+  // Every route answers 409 "Commands on machines are off on this hub." while host commands are off. The approve and
+  // run routes are closed to the assistant: only the owner's slide on a device reaches them.
+
+  /** The machines an action may run on, with the shells each one's OS offers. */
+  instantHosts(signal?: AbortSignal) {
+    return this.req<{ hosts: InstantHost[] }>("GET", "/instant-actions/hosts", undefined, signal);
+  }
+  /**
+   * Slide up to save: writes exactly these fields, as the owner saw them, and records them as approved, in one step on
+   * the hub. `create` makes the action when the hub does not have the id yet (one never saved as a draft).
+   */
+  instantApprove(id: string, body: InstantApproveBody) {
+    return this.req<{ action: Entity }>("POST", `/instant-actions/${encodeURIComponent(id)}/approve`, body);
+  }
+  /** Takes the approval back: the action stays, and runs only after the slide again. */
+  instantUnapprove(id: string) {
+    return this.req<{ action: Entity }>("POST", `/instant-actions/${encodeURIComponent(id)}/unapprove`, {});
+  }
+  /**
+   * Slide up to run: 200 with the run when it ended within 15 seconds, else 202 with it running. A `requestId` the hub
+   * saw for this action in the last 10 minutes answers with the run it started. Never call this again by itself after
+   * a lost answer: `instantPress` follows what the hub did instead.
+   */
+  instantRun(id: string, requestId?: string, signal?: AbortSignal) {
+    return this.req<{ run: InstantRun }>("POST", `/instant-actions/${encodeURIComponent(id)}/run`, requestId ? { request_id: requestId } : {}, withLimit(INSTANT_WAIT_MS, signal));
+  }
+  /** The action's runs, newest first, without their output. */
+  instantRuns(id: string, limit = 10, signal?: AbortSignal) {
+    return this.req<{ runs: InstantRun[] }>("GET", `/instant-actions/${encodeURIComponent(id)}/runs?limit=${Math.min(50, Math.max(1, Math.round(limit)))}`, undefined, withLimit(INSTANT_WAIT_MS, signal));
+  }
+  /** One run with its output. `wait` (0 to 20): the hub holds the answer that many seconds, until the run ends. */
+  instantRunOne(id: string, runId: string, wait = 0, signal?: AbortSignal) {
+    const w = Math.min(20, Math.max(0, Math.round(wait)));
+    return this.req<{ run: InstantRun }>("GET", `/instant-actions/${encodeURIComponent(id)}/runs/${encodeURIComponent(runId)}?wait=${w}`, undefined, withLimit(INSTANT_WAIT_MS, signal));
+  }
+
+  /**
+   * One slide of Slide up to run, start to answer (CONTRACT.md, client obligation 7): never sent twice. When the answer
+   * is lost (no answer in time, the network, a gateway), it reads the action's newest run and follows it when it started
+   * after the press (`before`: the newest run this device knew of then, which is not it); only when the hub shows none
+   * is the slide offered again, and when even that read fails nobody can say, so the device asks again rather than run.
+   */
+  async instantPress(id: string, opts: { requestId: string; pressedAt: number; before?: string | null; signal?: AbortSignal }): Promise<InstantPress> {
+    try {
+      const { run } = await this.instantRun(id, opts.requestId, opts.signal);
+      return { kind: "run", run };
+    } catch (e) {
+      if (opts.signal?.aborted) throw e;
+      if (e instanceof HubError && !ANSWER_LOST.has(e.status)) {
+        const d = (e.detail ?? {}) as { needs_approval?: unknown; reason?: unknown; run?: unknown };
+        if (e.status === 409 && d.needs_approval === true) {
+          const reason = d.reason === "changed" || d.reason === "machine_changed" ? d.reason : "never";
+          return { kind: "needs_approval", reason, error: e.message };
+        }
+        // One at a time: a run of this action is going already (another device, or another press): follow it.
+        if (e.status === 409 && d.run && typeof d.run === "object") return { kind: "run", run: d.run as InstantRun, already: true };
+        return { kind: "refused", status: e.status, error: e.message };
+      }
+      return this.instantAfterLost(id, opts);
+    }
+  }
+
+  /** After a lost answer to a press: the run it started, if the hub shows one; else whether it is safe to slide again. */
+  async instantAfterLost(id: string, opts: { pressedAt: number; before?: string | null; signal?: AbortSignal }): Promise<InstantPress> {
+    try {
+      const { runs } = await this.instantRuns(id, 1, opts.signal);
+      const run = runs[0];
+      if (run && runStartedAfterPress(run, opts.pressedAt, opts.before)) return { kind: "run", run, followed: true };
+      return { kind: "lost" };
+    } catch (e) {
+      if (opts.signal?.aborted) throw e;
+      return { kind: "unknown", error: e instanceof Error ? e.message : String(e) };
+    }
+  }
   /**
    * Delete (trash), Spam (junk), Not spam or Move to Inbox (inbox), or Move to one of the owner's folders (its key).
    * `undo`: this move takes back one just made (the screen's Undo), so the hub puts mail going back to the Inbox
@@ -1454,10 +1579,13 @@ export class HubClient {
   }
 
   chat(body: unknown) {
+    // A turn with Think harder on may be silent for minutes while the model reasons (the hub allows it 8 minutes a call).
+    const thinks = !!body && typeof body === "object" && (body as { think?: unknown }).think === true;
     return this.req<{ reply: string; model: string; backend: string; redactions: number; rules_applied: string[]; ledger_id?: string; procedure_id?: string }>(
       "POST",
       "/ai/chat",
       body,
+      thinks && typeof AbortSignal !== "undefined" && "timeout" in AbortSignal ? AbortSignal.timeout(600_000) : undefined,
     );
   }
 
@@ -1472,6 +1600,11 @@ export class HubClient {
 
   renameAiSession(id: string, title: string) {
     return this.req<AiSession>("PATCH", `/ai/sessions/${encodeURIComponent(id)}`, { title });
+  }
+
+  /** Think harder on or off in a chat the hub already has. */
+  setAiSessionThink(id: string, think: boolean) {
+    return this.req<AiSession>("PATCH", `/ai/sessions/${encodeURIComponent(id)}`, { think });
   }
 
   deleteAiSession(id: string) {
@@ -1607,7 +1740,7 @@ export type PreflightCheck =
   | { destructive: false }
   | { destructive: true; name: string; command: string; backup: string; verify: string; rollback: string; block: string };
 export interface PendingAction { id: string; host: string; command: string; purpose: string; risk?: "medium" | "high"; preflight?: { backup: string; verify: string; rollback: string } }
-export interface AiSessionItem { session_id: string; title: string; task_type: string; created_at: string; last_at: string; message_count: number; preview: string; working?: boolean }
+export interface AiSessionItem { session_id: string; title: string; task_type: string; created_at: string; last_at: string; message_count: number; preview: string; working?: boolean; think?: boolean }
 /** A reply still being worked on for a chat (on any device). */
 export interface AiWorking { since: string; status: string | null; tool: string | null }
 export interface AiStoredMessage {
@@ -1619,8 +1752,10 @@ export interface AiStoredMessage {
   approval?: { action_id: string; host: string; command: string; status?: string; exit_code?: number | null };
   /** A mail the assistant wrote for the owner to send (since 2026-11-24): its card goes under this reply. */
   mail_proposal?: ChatMailProposal;
+  /** An instant action the assistant wrote (since 2026-12-05), never saved for running: its card goes under this reply. */
+  instant_action?: { id: string };
 }
-export interface AiSession { session_id: string; title: string; task_type: string; created_at: string; last_at: string; messages: AiStoredMessage[]; summary: string | null; summary_upto: number; pending_action: PendingAction | null; working?: AiWorking | null }
+export interface AiSession { session_id: string; title: string; task_type: string; created_at: string; last_at: string; messages: AiStoredMessage[]; summary: string | null; summary_upto: number; pending_action: PendingAction | null; working?: AiWorking | null; think?: boolean }
 
 export interface Related {
   id: string;

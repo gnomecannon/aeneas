@@ -50,6 +50,7 @@ import { googleApp } from "./imports/gmail.js";
 import { proposeMail } from "./mail-proposals.js";
 import { answerInvitation, installInvitations } from "./invitations.js";
 import { invitationRoutes } from "./routes/invitations.js";
+import { instantActionRoutes } from "./routes/instant-actions.js";
 
 /**
  * The web app at /app: its own scripts and styles only, pictures and recordings from the hub (and blob: and data: ones
@@ -497,6 +498,7 @@ ${p.contact ? `<h2>Contact</h2>\n<p>${esc(p.contact)}</p>` : ""}
   app.route("/", mailRoutes());
   app.route("/", calendarRoutes());
   app.route("/", invitationRoutes());
+  app.route("/", instantActionRoutes());
   app.route("/", appUpdateRoutes());
   app.route("/", helperRoutes());
   // Assistant tools call this same app in-process, with the hub's own token, so they get the routes' validation and hooks.

@@ -44,6 +44,8 @@ import EACore
 ///   -EABarOpen YES               the bottom bar's second row shows open at launch (PhoneRoot)
 ///   -EABarReveal <points>        the bottom bar's panel held as if pulled up that far (0 folded, the second row's
 ///                                height open, more for a pull past open), to photograph each stage (PhoneBar)
+///   -EAAssistantPanel YES        with -EASection assistant, the message bar opens on the chat options (LiquidChatBar)
+///   -EAChatBarReveal <points>    the message bar held as if pulled up that far, to photograph a stage of the pull
 ///   -EABarCount <3|4|5>          the bottom bar shows that many screens across, as choosing it in Theme, Bottom bar
 ///                                does (rows cut to it); -EASettingsPage bottomBar opens that page
 ///   -EABarReset YES              the bottom bar goes back to its default first, as Reset in Theme, Bottom bar does (a
@@ -61,6 +63,13 @@ import EACore
 ///                                -EAGroupEdit <id, or new> opens the group editor over Tasks
 ///   -EAWeekView, -EAWeekDate, -EAWeekSearch, -EAWeekCalendars, -EAWeekSample, -EAWeekHide  Week's view, day, search,
 ///                                Calendars list and sample calendars (WeekDebug in WeekCalendarViews.swift)
+///   -EAInstantSheet <id>         an instant action's sheet opens, as a press in the bottom bar opens it (PhoneRoot)
+///   -EAInstantFakeRun YES        an instant action's sheet and page show a made-up finished run, with its output
+///   -EABarAction <id>            that instant action takes the last place of the bar's second row, and the bar shows
+///                                actions even where the hub runs no commands (sample mode)
+///   -EAInstantEditor <new|id>    with -EASection actions, the editor opens over Instant actions, new or on that action;
+///                                -EAInstantDetails <id> opens that action's page (InstantActionsView)
+///   -EAInstantCard <id>          with -EASection assistant, a made-up chat whose reply wrote that action, with its card
 @MainActor
 enum DebugHooks {
     /// The machine page `-EAMachine` asked for opens once, not again each time the Overview shows.
@@ -139,6 +148,12 @@ enum DebugHooks {
         if d.bool(forKey: "EABarReset"), feel.settings.shownBar != .standard { feel.setBar(.standard) }
         let n = d.integer(forKey: "EABarCount")
         if BarSetting.counts.contains(n), feel.settings.shownBar.count != n { feel.setBar(feel.settings.shownBar.withLibrary.withCount(n)) }
+        // `-EABarAction <id>`: that instant action in the last place of the second row (in sample mode too, whose hub
+        // runs no commands), to photograph it in the bar.
+        if let id = d.string(forKey: "EABarAction"), !id.isEmpty {
+            let place = BarScreen.actionId(id), b = feel.settings.shownBar.withLibrary
+            if b.position(of: place) == nil { feel.setBar(b.adding(place) ?? b.picking(place, for: BarPlace(.second, b.count - 1))) }
+        }
         TodayDebug.apply()
     }
 

@@ -4,7 +4,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { SlideToRun } from "../components/SlideToRun";
-import { SLIDE_RUN_AT, SLIDE_START, SLIDE_TEXTS, slideStep, type Slide, type SlideInput } from "./slideToRun";
+import { SLIDE_RUN_AT, SLIDE_START, SLIDE_TEXTS, slideStep, slideTexts, type Slide, type SlideInput } from "./slideToRun";
 
 /** Feeds the inputs in order and counts how many times the command would run. */
 function play(inputs: SlideInput[], from: Slide = SLIDE_START): { s: Slide; runs: number; handled: boolean[] } {
@@ -161,5 +161,34 @@ describe("the slide control on the page", () => {
     expect(css).toContain("@media (prefers-reduced-motion: reduce) { .slide-run-knob, .slide-run-fill { transition: none; } }");
     expect(css).toMatch(/^\.slide-run-track \{[^}]*touch-action: none;/m);
     expect(css).toMatch(/^\.slide-run-knob \{[^}]*background: var\(--accent\); color: var\(--accent-text\);/m);
+  });
+});
+
+describe("the slide control's words", () => {
+  const html = (props: Parameters<typeof SlideToRun>[0]) => renderToStaticMarkup(createElement(SlideToRun, props));
+
+  it("are the approval card's by default, and each can be changed on its own", () => {
+    expect(slideTexts()).toEqual(SLIDE_TEXTS);
+    expect(slideTexts({ label: "Slide up to save" })).toEqual({ ...SLIDE_TEXTS, label: "Slide up to save" });
+    expect(slideTexts({ skip: null }).skip).toBeNull();
+    expect(slideTexts({ skip: undefined }).skip).toBe(SLIDE_TEXTS.skip);
+  });
+
+  it("say Slide up to save and Saving for an instant action's save, with no line under them", () => {
+    const texts = { label: "Slide up to save", running: "Saving", skip: null, aria: "Slide up to save this instant action" };
+    const waiting = html({ onRun: () => undefined, texts });
+    expect(waiting).toContain("Slide up to save<");
+    expect(waiting).toContain('aria-label="Slide up to save this instant action"');
+    expect(waiting).not.toContain(SLIDE_TEXTS.skip!);
+    expect(waiting).not.toContain('class="small muted"');
+    const busy = html({ onRun: () => undefined, texts, running: true });
+    expect(busy).toContain(">Saving<");
+    expect(busy).not.toContain("Running");
+  });
+
+  it("say Slide up to run and Running for an instant action's run, in the danger color when it is destructive", () => {
+    const texts = { label: "Slide up to run", running: "Running", skip: null, aria: "Slide up to run this instant action" };
+    expect(html({ onRun: () => undefined, texts, running: true })).toContain(">Running<");
+    expect(html({ onRun: () => undefined, texts, danger: true })).toContain('class="slide-run danger"');
   });
 });

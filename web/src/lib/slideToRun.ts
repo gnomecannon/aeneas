@@ -8,12 +8,39 @@
  * and key events), so it is tested without a page.
  */
 
-export const SLIDE_TEXTS = {
+/**
+ * What the control says. These are the approval card's words; Instant actions (since 2026-12-05) use the same control
+ * to save ("Slide up to save", "Saving") and to run ("Slide up to run", "Running") with no line under it, so each is a
+ * default a caller may change (`slideTexts`).
+ */
+export interface SlideTexts {
+  /** Beside the knob while it waits. */
+  label: string;
+  /** Beside the knob once it is at the top and the work goes on. */
+  running: string;
+  /** A smaller line under the label while it waits; null for none. */
+  skip: string | null;
+  /** The knob's name for a screen reader. */
+  aria: string;
+}
+
+export const SLIDE_TEXTS: SlideTexts = {
   label: "Slide up to run",
   running: "Running…",
   skip: "Or type a reply to skip it.",
   aria: "Slide up to run this command",
-} as const;
+};
+
+/** The control's words: the defaults with what a caller gave in their place (`skip: null` takes the line away). */
+export function slideTexts(over?: Partial<SlideTexts>): SlideTexts {
+  if (!over) return SLIDE_TEXTS;
+  return {
+    label: over.label ?? SLIDE_TEXTS.label,
+    running: over.running ?? SLIDE_TEXTS.running,
+    skip: over.skip === undefined ? SLIDE_TEXTS.skip : over.skip,
+    aria: over.aria ?? SLIDE_TEXTS.aria,
+  };
+}
 
 /** How far up a release must be, in percent of the travel, to run the command. */
 export const SLIDE_RUN_AT = 85;

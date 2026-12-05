@@ -196,6 +196,7 @@ private func sectionContent(_ s: Section) -> some View {
     case .people: PeopleView()
     case .reference: ReferenceView()
     case .ops: OpsView()
+    case .actions: InstantActionsView()
     case .hosts: HostsView()
     case .journal: JournalView()
     case .snippets: SnippetsView()

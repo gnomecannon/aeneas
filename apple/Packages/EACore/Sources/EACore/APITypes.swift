@@ -67,6 +67,8 @@ public struct AISessionItem: Codable, Sendable, Equatable, Identifiable {
     public var message_count: Int
     public var preview: String
     public var working: Bool?
+    /// Think harder is on in this chat (nil from a hub from before it).
+    public var think: Bool?
     public var id: String { session_id }
 }
 
@@ -79,15 +81,26 @@ public struct AIStoredMessage: Codable, Sendable, Equatable {
     public var approval: Approval?
     /// A mail the assistant wrote for the owner to send (since 2026-11-24): its card goes under this reply.
     public var mail_proposal: ChatMailProposal?
+    /// An instant action the assistant wrote in this reply, never approved (since 2026-12-05): its card goes under it.
+    public var instant_action: ChatInstantAction?
     public struct Approval: Codable, Sendable, Equatable {
         public var action_id: String; public var host: String; public var command: String; public var status: String?; public var exit_code: Int?
         public init(action_id: String, host: String, command: String, status: String? = nil, exit_code: Int? = nil) {
             self.action_id = action_id; self.host = host; self.command = command; self.status = status; self.exit_code = exit_code
         }
     }
-    public init(role: ChatMessage.Role, content: String, at: String? = nil, images: [String]? = nil, actions: [ToolAction]? = nil, approval: Approval? = nil, mail_proposal: ChatMailProposal? = nil) {
+    public init(role: ChatMessage.Role, content: String, at: String? = nil, images: [String]? = nil, actions: [ToolAction]? = nil, approval: Approval? = nil, mail_proposal: ChatMailProposal? = nil,
+                instant_action: ChatInstantAction? = nil) {
         self.role = role; self.content = content; self.at = at; self.images = images; self.actions = actions; self.approval = approval; self.mail_proposal = mail_proposal
+        self.instant_action = instant_action
     }
+}
+
+/// What a chat keeps on the reply that wrote an instant action (`save_instant_action`): the action's id. The card under
+/// the reply reads the action itself, so it shows what is saved now.
+public struct ChatInstantAction: Codable, Equatable, Sendable {
+    public var id: String
+    public init(id: String) { self.id = id }
 }
 
 /// A whole chat as the hub keeps it.
@@ -102,9 +115,11 @@ public struct AISession: Codable, Sendable, Equatable {
     public var pending_action: PendingAction?
     /// Set while the hub is still working on a reply in this chat, from any device.
     public var working: AIWorking?
-    public init(session_id: String, title: String, task_type: String, created_at: String, last_at: String, messages: [AIStoredMessage], summary: String? = nil, pending_action: PendingAction? = nil, working: AIWorking? = nil) {
+    /// Think harder: the chat's own switch, kept on the hub (nil from a hub from before it, and off for a new chat).
+    public var think: Bool?
+    public init(session_id: String, title: String, task_type: String, created_at: String, last_at: String, messages: [AIStoredMessage], summary: String? = nil, pending_action: PendingAction? = nil, working: AIWorking? = nil, think: Bool? = nil) {
         self.session_id = session_id; self.title = title; self.task_type = task_type; self.created_at = created_at; self.last_at = last_at
-        self.messages = messages; self.summary = summary; self.pending_action = pending_action; self.working = working
+        self.messages = messages; self.summary = summary; self.pending_action = pending_action; self.working = working; self.think = think
     }
 }
 
@@ -414,12 +429,15 @@ public struct ChatRequest: Codable, Sendable {
     public var allow_work: Bool?
     /// What this device can do for the assistant (photos: full photo library access on).
     public var device: DeviceCaps?
+    /// Think harder for this turn: the chat's switch, sent with every turn of it (on or off) so the hub keeps it with
+    /// the chat. Nil (the Watch) leaves the hub's default.
+    public var think: Bool?
     public init(session_id: String, messages: [ChatMessage], task_type: TaskType = .general, space: Space? = nil, allow_cloud: Bool? = nil, allow_work: Bool? = nil) {
         self.session_id = session_id; self.messages = messages; self.task_type = task_type; self.space = space; self.allow_cloud = allow_cloud; self.allow_work = allow_work
     }
     /// A hub-held turn: a message (with images), or an approval.
-    public init(session_id: String, message: String?, images: [String]? = nil, approve_action_id: String? = nil, allow_cloud: Bool? = nil) {
-        self.session_id = session_id; self.message = message; self.images = images; self.approve_action_id = approve_action_id; self.allow_cloud = allow_cloud
+    public init(session_id: String, message: String?, images: [String]? = nil, approve_action_id: String? = nil, allow_cloud: Bool? = nil, think: Bool? = nil) {
+        self.session_id = session_id; self.message = message; self.images = images; self.approve_action_id = approve_action_id; self.allow_cloud = allow_cloud; self.think = think
     }
 }
 
@@ -437,6 +455,8 @@ public struct ChatResponse: Codable, Equatable, Sendable {
     public var images: [String]?
     /// A mail the assistant wrote for the owner to send (since 2026-11-24): its card goes under the reply.
     public var mail_proposal: ChatMailProposal?
+    /// An instant action the assistant wrote in this reply (since 2026-12-05): its card goes under the reply.
+    public var instant_action: ChatInstantAction?
 }
 
 public struct ClassifyResponse: Codable, Sendable {
@@ -648,6 +668,9 @@ public enum ChatStreamEvent: Equatable, Sendable {
     case status(String)
     /// The assistant wants this iPhone's newest photos; answer with `HubClient.sendPhotos`.
     case photosRequest(PhotosRequest)
+    /// The assistant wrote an instant action, never approved (since 2026-12-05): the id of the action for the card
+    /// under the reply. The `done` answer and the stored reply carry it too.
+    case instantAction(String)
 }
 
 public struct PhotosRequest: Codable, Equatable, Sendable { public var id: String; public var count: Int; public var since_days: Double? }

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { MusicProfileFields } from "./music.js";
 import { InvitationFields } from "./invitations.js";
+import { InstantActionFields } from "./instantActions.js";
 
 // ---------- enums ----------
 export const Kind = z.enum([
@@ -11,7 +12,7 @@ export const Kind = z.enum([
   "inventory", "procedure", "music_idea", "quiz",
   "monitor", "incident",
   "checklist", "application", "game", "film", "image", "person",
-  "music_profile", "invitation",
+  "music_profile", "invitation", "instant_action",
 ]);
 export type Kind = z.infer<typeof Kind>;
 
@@ -732,6 +733,7 @@ export const FieldsByKind = {
   checklist: ChecklistFields, application: ApplicationFields, game: GameFields, film: FilmFields, image: ImageFields, person: PersonFields,
   music_profile: MusicProfileFields,
   invitation: InvitationFields,
+  instant_action: InstantActionFields,
 } as const;
 
 // ---------- envelope ----------
@@ -800,6 +802,8 @@ export const ChatRequest = z.object({
   allow_work: z.boolean().optional(),
   /** What the sending device can do for the assistant: `photos` when the iPhone app has full photo library access on. */
   device: z.object({ photos: z.boolean().optional() }).optional(),
+  /** Think harder for this turn (the chat's switch, kept with the chat). Absent: the hub's default. */
+  think: z.boolean().optional(),
 }).refine((r) => !!r.messages?.length || (r.message !== undefined && r.message.trim() !== "") || !!r.images?.length || !!r.approve_action_id, { message: "send message, images, messages or approve_action_id" });
 export const ChatResponse = z.object({
   reply: z.string(),
@@ -1386,3 +1390,4 @@ export * from "./nextLine.js";
 export * from "./invitations.js";
 export * from "./listRows.js";
 export * from "./library.js";
+export * from "./instantActions.js";

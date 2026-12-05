@@ -5,7 +5,7 @@ import { showKeyboardHints } from "../lib/keyboardHints";
 import { listedKeys } from "../lib/keys";
 import { refreshHubIdentity, useHubTitle } from "../lib/hubIdentity";
 import { useLiveQuery } from "dexie-react-hooks";
-import { BAR_LIBRARY, MUSIC_PROFILE_ID, barLayout, barTabs, musicLibraryLine, readMusicProfile, taskAlertAt, type Bar, type BarLayout } from "@everythingapp/shared";
+import { BAR_LIBRARY, MUSIC_PROFILE_ID, barActionOf, barLayout, barTabs, musicLibraryLine, readMusicProfile, taskAlertAt, type Bar, type BarLayout } from "@everythingapp/shared";
 import { go, type Route } from "../lib/router";
 import { useEntities } from "../sync/hooks";
 import { db } from "../sync/db";
@@ -22,6 +22,9 @@ import { useFeel } from "../feel/store";
 import { useMediaQuery } from "../lib/useMediaQuery";
 import { BottomBar, type BarItem } from "./BottomBar";
 import { isShown } from "../lib/sources";
+import { engine } from "../sync/engine";
+import { barPlaceLabel, closeInstantSheet, liveActionIds, openInstantSheet, useHostCommands } from "../lib/instantActions";
+import { InstantActionSheetHost } from "./InstantActionSheet";
 
 /**
  * `also`: other paths that are this screen's own pages (a machine's page is the Overview's), so it shows as the one you
@@ -84,8 +87,10 @@ export const AREAS: Array<{ id: string; title: string; items: Item[] }> = [
   ] },
   // Since 2026-11-19 one screen: a card per machine, service and place, each opening its page (checks, readings, fix
   // notes, changes, snippets). With Machines off, the home sensors are the Sensors screen.
+  // Instant actions (since 2026-12-05): buttons that each run one saved command on a machine, after a slide.
   { id: "tech", title: "Tech", items: [
     { path: "/ops", label: "Overview", also: SCREEN_ALSO.ops },
+    { path: "/actions", label: "Instant actions" },
     { path: "/sensors", label: "Sensors", unless: "homelab" },
   ] },
 ];
@@ -221,15 +226,35 @@ export const SCREEN_LABELS: Record<string, string> = Object.fromEntries(
 
 /**
  * The phone's bottom bar as this device draws it now (the feel setting's `bar`, without screens of modules that are
- * off), the screens it could hold, and each one's name. Settings, Theme, Bottom bar edits it.
+ * off), the screens it could hold, and each one's name. Settings, Theme, Bottom bar edits it. A place may hold an
+ * instant action (`act_<id>`): drawn while the action is there, Machines is on and the hub runs commands (`actions`
+ * lists those), named by its title, with its own icon (`icon`); one whose action is gone is "Deleted instant action".
  */
-export function useBar(): { bar: Bar; layout: BarLayout; tabs: string[]; available: Set<string>; label: (id: string) => string } {
+export function useBar(): {
+  bar: Bar; layout: BarLayout; tabs: string[]; available: Set<string>; label: (id: string) => string;
+  actions: string[]; icon: (id: string) => string | null; gone: (id: string) => boolean;
+} {
   const { bar } = useFeel();
   const { on } = useModules();
   const pet = usePetName();
-  const available = barAvailable(listedPaths(on));
+  const hostCommands = useHostCommands(engine.client);
+  const entities = useEntities("instant_action");
+  const actions = liveActionIds(entities, on("homelab") && hostCommands);
+  const byId = new Map(entities.map((e) => [e.id.toLowerCase(), e.fields]));
+  const titles = new Map([...byId].map(([id, f]) => [id, String(f.title ?? "")]));
+  const available = barAvailable(listedPaths(on), actions);
   const layout = barLayout(bar, (id) => available.has(id));
-  return { bar, layout, tabs: barTabs(layout), available, label: (id) => (id === "pet" ? pet : SCREEN_LABELS[id] ?? id) };
+  const screen = (id: string) => (id === "pet" ? pet : SCREEN_LABELS[id] ?? id);
+  return {
+    bar, layout, tabs: barTabs(layout), available, actions,
+    label: (id) => barPlaceLabel(id, screen, titles),
+    icon: (id) => {
+      const a = barActionOf(id);
+      const f = a ? byId.get(a) : undefined;
+      return f ? String(f.icon ?? "bolt") : null;
+    },
+    gone: (id) => { const a = barActionOf(id); return a !== null && !byId.has(a); },
+  };
 }
 
 /**
@@ -282,9 +307,11 @@ export function Shell({ route, children }: { route: Route; children: ReactNode }
   const areas = areaOrder.sorted(useAreas());
   const shownAreas = areas.map((a) => a.id);
   const { on } = useModules();
-  const { layout, tabs, label } = useBar();
+  const { layout, tabs, label, icon } = useBar();
   useKeyboardOpen();
   useHubTitle(screenOf(route.path).title);
+  // An instant action's sheet belongs to the screen it was opened over: going to another screen closes it.
+  useEffect(() => closeInstantSheet(), [route.path]);
   useEffect(() => {
     void refreshHubIdentity();
     const again = () => { if (document.visibilityState === "visible") void refreshHubIdentity(); };
@@ -313,7 +340,10 @@ export function Shell({ route, children }: { route: Route; children: ReactNode }
   const mainScreen = PRIMARY.some((x) => active(x.path)) || active("/search");
   const inLibrary = lit === BAR_LIBRARY && !active("/library") && !active("/more")
     && (mainScreen || AREAS.some((a) => a.items.some((i) => active(i.path))) || SYSTEM.some((i) => active(i.path)) || active("/plan-rules"));
-  const barItems = (ids: string[]): BarItem[] => ids.map((id) => ({ id, path: screenPath(id), label: label(id) }));
+  const barItems = (ids: string[]): BarItem[] => ids.map((id) => {
+    const action = barActionOf(id);
+    return action ? { id, path: `/actions/${action}`, label: label(id), icon: icon(id), onPress: () => openInstantSheet(action) } : { id, path: screenPath(id), label: label(id) };
+  });
 
   return (
     <div className="shell">
@@ -390,6 +420,8 @@ export function Shell({ route, children }: { route: Route; children: ReactNode }
         <ScreenBoundary resetKey={route.path}>{children}</ScreenBoundary>
       </main>
       <BottomBar count={layout.count} first={barItems(layout.first)} second={barItems(layout.second)} lit={lit} inbox={inbox} at={route.path} />
+      {/* An instant action's sheet, over whatever screen shows: opened from the bar, Instant actions or a machine's page. */}
+      <InstantActionSheetHost />
     </div>
   );
 }
@@ -429,6 +461,7 @@ function useSummaries(): Record<string, string> {
         "/memory": n(of("fact").length, "fact", "facts"),
         // The checks' light in its own words (off monitors are left out, unknown ones are said), and alerting readings.
         "/ops": [trafficLight(monitors).label, alerts ? n(alerts, "alert", "alerts") : ""].filter(Boolean).join(", "),
+        "/actions": n(of("instant_action").length, "action", "actions"),
         "/projects": n(of("project").filter((e) => e.fields.status === "active").length, "active", "active"),
         "/procedures": running ? `${running} in progress` : "None in progress",
         "/music": n(of("music_idea").length, "idea", "ideas"),

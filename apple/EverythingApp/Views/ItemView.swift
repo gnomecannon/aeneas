@@ -16,6 +16,7 @@ struct ItemView: View {
             case .project: ProjectDetailView(projectId: id)
             case .film: FilmDetail(id: id)
             case .snippet: SnippetDetailView(id: id)
+            case .instant_action: InstantActionDetailView(id: id)
             case .runbook: RunbookDetailView(id: id)
             case .checklist: AdminListDetail(id: id)
             case .music_idea: MusicIdeaView(ideaId: id)

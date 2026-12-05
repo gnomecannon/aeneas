@@ -25,7 +25,7 @@ enum Section: String, CaseIterable, Identifiable, Hashable, Codable {
     // Making
     case projects, procedures, music, images
     // Tech
-    case ops, hosts, sensors, journal, snippets
+    case ops, actions, hosts, sensors, journal, snippets
     case settings
     var id: String { rawValue }
     var title: String {
@@ -47,6 +47,7 @@ enum Section: String, CaseIterable, Identifiable, Hashable, Codable {
         case .people: return "People"
         case .reference: return "Reference"
         case .ops: return "Overview"
+        case .actions: return InstantActions.Texts.title
         case .hosts: return "Machines"
         case .journal: return "Change journal"
         case .snippets: return "Snippets"
@@ -90,6 +91,7 @@ enum Section: String, CaseIterable, Identifiable, Hashable, Codable {
         case .people: return "person.2"
         case .reference: return "text.book.closed"
         case .ops: return "server.rack"
+        case .actions: return "bolt.circle"
         case .hosts: return "desktopcomputer"
         case .journal: return "list.bullet.clipboard"
         case .snippets: return "chevron.left.forwardslash.chevron.right"
@@ -114,13 +116,14 @@ enum Section: String, CaseIterable, Identifiable, Hashable, Codable {
         }
     }
     /// The screen whose own stack shows this one on the iPhone while this one has no place in the bottom bar
-    /// (`BarLayout.tab(for:)`): Week opens over Today, Memory over the Assistant, and the Overview's own pages
-    /// over the Overview. Nil, or a home with no place either: it opens inside Library, like every other screen.
+    /// (`BarLayout.tab(for:)`): Week opens over Today, Memory over the Assistant, and the Overview's own pages and
+    /// Instant actions over the Overview. Nil, or a home with no place either: it opens inside Library, like every
+    /// other screen.
     var barHome: Section? {
         switch self {
         case .week: return .today
         case .memory: return .assistant
-        case .hosts, .journal, .snippets: return .ops
+        case .hosts, .journal, .snippets, .actions: return .ops
         default: return nil
         }
     }
@@ -141,7 +144,8 @@ enum Section: String, CaseIterable, Identifiable, Hashable, Codable {
         // Since 2026-11-19 one screen: a card per machine, service and place, each opening its page (checks, readings,
         // fix notes, changes, snippets). Machine pages, the change journal and snippets stay sections for links,
         // notifications and Spotlight, reached from the Overview. With Machines off, the home sensors are Sensors.
-        LibraryArea(id: "tech", title: "Tech", sections: [.ops, .sensors]),
+        // Instant actions (since 2026-12-05): buttons that each run one saved command on a machine, after a slide.
+        LibraryArea(id: "tech", title: "Tech", sections: [.ops, .actions, .sensors]),
     ]
     /// iPad and Mac: the tabs first, then the Library areas as sidebar groups.
     static let primary: [Section] = [.today, .assistant, .capture, .search]
@@ -165,7 +169,7 @@ enum Section: String, CaseIterable, Identifiable, Hashable, Codable {
         case .renewals: return .renewals
         case .dashboard: return .dashboard
         case .reference: return .reference
-        case .ops, .hosts, .journal, .snippets: return .homelab
+        case .ops, .actions, .hosts, .journal, .snippets: return .homelab
         case .projects, .procedures: return .projects
         case .music: return .music
         case .wiki: return .wiki

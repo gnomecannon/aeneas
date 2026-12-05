@@ -17,6 +17,7 @@ import { useDraftSave } from "../lib/useDraftSave";
 import { fmtDateTime } from "../lib/time";
 import { HistoryList, NoteChange, PlannedSteps } from "./History";
 import { historyItems, plannedSteps } from "../lib/history";
+import { HostInstantActions } from "./InstantActions";
 
 export function Hosts({ host, runbookId, focus }: { host?: string; runbookId?: string | null; focus?: string | null }) {
   // A link to fix notes names only the notes (search, linked items): open them on their machine's page.
@@ -58,6 +59,9 @@ function HostPage({ host, runbookId, focus }: { host: string; runbookId?: string
         </a>
       </div>
       <ThingStatus host={host} focus={focus} />
+
+      {/* Its instant actions (since 2026-12-05): each a press away from its sheet. */}
+      <HostInstantActions host={host} />
 
       <section style={{ marginTop: 16 }}>
         <div className="row between">

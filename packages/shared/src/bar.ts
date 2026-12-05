@@ -5,12 +5,15 @@
  * apps carry the same rules in EACore `Bar.swift`, and tests on both sides keep the two and the contract the same.
  */
 
-/** Every screen a place can hold, by id. `status` is a screen of the web, Windows and Android apps only. */
+/**
+ * Every screen a place can hold, by id. `status` is a screen of the web, Windows and Android apps only. `actions` is
+ * Instant actions (since 2026-12-05); a place may also hold one instant action itself (`barActionId`).
+ */
 export const BAR_SCREENS = [
   "today", "assistant", "capture", "library", "search",
   "inbox", "tasks", "week", "renewals", "dashboard",
   "notes", "memory", "people", "reference",
-  "ops", "sensors",
+  "ops", "actions", "sensors",
   "projects", "procedures", "music", "wiki", "images", "quiz",
   "health", "logs", "pet", "food",
   "mail", "lists", "games", "films", "listening", "calc",
@@ -216,4 +219,38 @@ export function barEmpty(bar: Bar, index: number): Bar {
 export function barCountChange(bar: Bar, count: BarCount, before: Bar | null): Bar {
   const from = before ?? bar;
   return from.count === count ? from : barWithCount(from, count);
+}
+
+/**
+ * A place may hold an instant action itself (since 2026-12-05): `act_` and the action's id, 40 characters, an id like
+ * any other to `readBar`, so older builds keep it in the setting and skip it when they draw. Pressing it opens the
+ * action's sheet; it never switches screens.
+ */
+export const BAR_ACTION_PREFIX = "act_";
+
+const UUID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+
+/** The place id for an instant action, from its entity id. */
+export function barActionId(actionId: string): string {
+  return `${BAR_ACTION_PREFIX}${actionId.toLowerCase()}`;
+}
+
+/** The instant action a place holds (its entity id, lowercased), or null for a screen or anything else. */
+export function barActionOf(id: unknown): string | null {
+  if (typeof id !== "string" || !id.startsWith(BAR_ACTION_PREFIX)) return null;
+  const rest = id.slice(BAR_ACTION_PREFIX.length);
+  return UUID.test(rest) ? rest.toLowerCase() : null;
+}
+
+/**
+ * Add to bottom bar: the id goes in the first free place of the second row, else of the first row (Library counted
+ * where it is drawn, so it keeps its place). An id already in the bar, or one that is not an id, leaves it as it is.
+ * Null when both rows are full: the client says the bar is full.
+ */
+export function barAdd(bar: Bar, id: string): Bar | null {
+  const b = barWithLibrary(bar);
+  if (barWhere(b, id) || !isBarId(id)) return b;
+  if (b.second.length < b.count) return { count: b.count, first: [...b.first], second: [...b.second, id] };
+  if (b.first.length < b.count) return { count: b.count, first: [...b.first, id], second: [...b.second] };
+  return null;
 }

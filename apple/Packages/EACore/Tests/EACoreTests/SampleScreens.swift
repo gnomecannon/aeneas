@@ -34,7 +34,7 @@ enum SampleScreens {
     static let weeksAround = 2
 
     /// Kinds with a screen of their own in ItemView; every other kind opens GenericItemView, which reads Related.
-    static let ownScreens: Set<Kind> = [.person, .note, .project, .film, .snippet, .runbook, .checklist, .music_idea, .music_profile]
+    static let ownScreens: Set<Kind> = [.person, .note, .project, .film, .snippet, .runbook, .checklist, .music_idea, .music_profile, .instant_action]
 
     /// The toolbar's Export CSV on Logs, Tasks, Journal, Snippets, Games and Films (CSVExportButton).
     static let csvExports: [(Kind, [String: String])] = [
@@ -123,6 +123,10 @@ enum SampleScreens {
             add("Monitor \(id), refreshed") { _ = try await $0.entity(id) }
         }
         for id in w.ids(.incident) { add("Incident \(id), refreshed") { _ = try await $0.entity(id) } }
+        // Tech, Instant actions: the editor's machines, and each action's recent runs on its page. A run's output is
+        // read only when a run is opened (the sample's are written by hand, as the demo hub seeds no runs).
+        add("Instant actions, machines") { _ = try await $0.instantHosts() }
+        for id in w.ids(.instant_action) { add("Instant action \(id), recent runs") { _ = try await $0.instantRuns(id) } }
         add("Sensors") { _ = try await $0.sensors() }
         for e in w.entities where e.kind == .sensor {
             let name = e.str("name")

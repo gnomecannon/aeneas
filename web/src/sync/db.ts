@@ -29,6 +29,11 @@ export interface ChatMsg {
   approval?: { action_id: string; host: string; command: string; status?: string; exit_code?: number | null };
   /** A mail the assistant wrote for the owner to send (since 2026-11-24): its card goes under this reply. */
   mail_proposal?: { id: string; state?: "sent" | "cancelled" | "edited" };
+  /**
+   * An instant action the assistant wrote (since 2026-12-05): its card goes under this reply, for the owner to read and
+   * save with the slide. The action itself is synced like any item; this is only which one.
+   */
+  instant_action?: { id: string };
   at: string;
 }
 
@@ -38,6 +43,8 @@ export interface ChatSession {
   /** "auto" lets the hub decide per message; older sessions kept their fixed type. */
   task_type: "auto" | "general" | "troubleshoot" | "draft" | "plan";
   allow_cloud: boolean;
+  /** Think harder: the chat's own switch, kept on the hub with the chat. Missing on chats kept from before it. */
+  think?: boolean;
   messages: ChatMsg[];
   created_at: string;
   updated_at: string;

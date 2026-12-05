@@ -196,6 +196,8 @@ function addMachine(hub: Hub, dest: string, base: string, os: HostOs | undefined
   const machine: HostFileEntry = { name, ssh: dest, ...(os ? { os } : {}) };
   writeMachines(hub.cfg, same ? list.map((m) => (m === same ? { ...m, ...machine } : m)) : [...list, machine]);
   hub.ai.hosts.forget();
+  // The same account set up again can change a machine (its system): an instant action saved for it is saved again.
+  hub.instant.recheck();
   return { machine, created: !same };
 }
 

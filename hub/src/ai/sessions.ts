@@ -23,6 +23,8 @@ export interface StoredMessage {
   approval?: { action_id: string; host: string; command: string; status?: string; exit_code?: number | null };
   /** Set on an assistant turn that proposed a mail for the owner to send (propose_mail), with how it ended once it did. */
   mail_proposal?: { id: string; state?: "sent" | "cancelled" | "edited" };
+  /** Set on an assistant turn that wrote an instant action (save_instant_action): its card, to read and save, goes under it. */
+  instant_action?: { id: string };
 }
 
 export interface Session {
@@ -34,9 +36,11 @@ export interface Session {
   messages: StoredMessage[];
   summary: string | null;
   summary_upto: number;
+  /** Think harder: the chat's own switch. Turns that say nothing of it use the hub's default (EA_OLLAMA_THINK). */
+  think: boolean;
 }
 
-export interface SessionListItem { session_id: string; title: string; task_type: string; created_at: string; last_at: string; message_count: number; preview: string }
+export interface SessionListItem { session_id: string; title: string; task_type: string; created_at: string; last_at: string; message_count: number; preview: string; think: boolean }
 
 /** A chat that matched a search: its title, the line that matched (whose it was and when), and when it was last used. */
 export interface ChatHit { session_id: string; title: string; snippet: string; role: "user" | "assistant" | null; at: string | null; last_at: string }
@@ -51,7 +55,7 @@ export function snippetAround(text: string, needle: string): string {
   return `${start > 0 ? "..." : ""}${flat.slice(start, end).trim()}${end < flat.length ? "..." : ""}`;
 }
 
-interface Row { session_id: string; task_type: string; title: string | null; created_at: string; last_at: string; messages: string; summary: string | null; summary_upto: number; deleted_at: string | null }
+interface Row { session_id: string; task_type: string; title: string | null; created_at: string; last_at: string; messages: string; summary: string | null; summary_upto: number; deleted_at: string | null; think?: number }
 
 /** A title from the first user line: plain text, at most 60 characters. */
 export function titleFrom(text: string): string {
@@ -106,6 +110,7 @@ export class Sessions {
       session_id: r.session_id, task_type: r.task_type, created_at: r.created_at, last_at: r.last_at, messages,
       title: r.title || titleFrom(messages.find((m) => m.role === "user")?.content ?? ""),
       summary: r.summary, summary_upto: Math.min(r.summary_upto ?? 0, messages.length),
+      think: r.think === 1,
     };
   }
 
@@ -146,6 +151,7 @@ export class Sessions {
         title: r.title || titleFrom(messages.find((m) => m.role === "user")?.content ?? ""),
         message_count: messages.length,
         preview: (last?.content ?? "").replace(/\s+/g, " ").slice(0, 140),
+        think: r.think === 1,
       };
     });
   }
@@ -170,6 +176,11 @@ export class Sessions {
 
   setSummary(id: string, summary: string, upto: number): void {
     this.db.prepare("UPDATE sessions SET summary = ?, summary_upto = ? WHERE session_id = ?").run(summary, upto, id);
+  }
+
+  /** Think harder on or off for this chat. False when there is no such chat (yet). */
+  setThink(id: string, on: boolean): boolean {
+    return this.db.prepare("UPDATE sessions SET think = ? WHERE session_id = ? AND deleted_at IS NULL").run(on ? 1 : 0, id).changes > 0;
   }
 
   rename(id: string, title: string): boolean {

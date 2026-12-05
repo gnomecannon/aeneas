@@ -304,4 +304,62 @@ final class BarTests: XCTestCase {
         let ids = list.split(separator: "`", omittingEmptySubsequences: false).enumerated().filter { $0.offset % 2 == 1 }.map { String($0.element) }
         XCTAssertEqual(ids, BarScreen.all)
     }
+
+    // MARK: Instant actions (since 2026-12-05), the same cases as bar.test.ts
+
+    func testInstantActionsIsAScreenBesideTheOverviewAndSensorsAsInTech() throws {
+        let i = try XCTUnwrap(BarScreen.all.firstIndex(of: "actions"))
+        XCTAssertEqual(Array(BarScreen.all[(i - 1)...(i + 1)]), ["ops", "actions", "sensors"])
+    }
+
+    func testAPlaceMayHoldAnInstantActionByAnIdEveryBuildKeeps() throws {
+        let uuid = "0f8fad5b-d9cb-469f-a165-70867728950e"
+        let id = BarScreen.actionId(uuid)
+        XCTAssertEqual(id, "act_\(uuid)")
+        XCTAssertEqual(id.count, 40, "act_ and 36: the longest id a place takes")
+        XCTAssertTrue(BarScreen.isId(id))
+        XCTAssertEqual(BarScreen.actionId(uuid.uppercased()), id, "ids are lowercase")
+        XCTAssertEqual(BarScreen.actionOf(id), uuid)
+        XCTAssertEqual(BarScreen.actionOf("act_\(uuid.uppercased())"), uuid)
+        for not in ["actions", "ops", "act_", "act_123", "act-\(uuid)", uuid, "act_\(uuid)x", "act_\(uuid.replacingOccurrences(of: "-", with: ""))"] {
+            XCTAssertNil(BarScreen.actionOf(not), not)
+        }
+        // The setting keeps it like any id a build does not know, and a build that cannot show it skips it.
+        let b = bar(4, ["today", id, "library"], ["tasks"])
+        let decoded = try JSONDecoder().decode(BarSetting.self, from: JSONEncoder().encode(b))
+        XCTAssertEqual(decoded, b)
+        XCTAssertEqual(b.layout { BarScreen.actionOf($0) == nil }.first, ["today", "library"])
+        let drawn = b.layout { _ in true }
+        XCTAssertEqual(drawn.first, ["today", id, "library"])
+        // Only screens get a tab of their own: an action opens its sheet.
+        XCTAssertEqual(drawn.tabs, ["today", id, "library", "tasks"])
+        XCTAssertEqual(drawn.screens, ["today", "library", "tasks"])
+    }
+
+    func testAddToBottomBarTakesTheFirstFreePlaceOfTheSecondRowThenTheFirstElseTheBarIsFull() throws {
+        let a = BarScreen.actionId("11111111-1111-4111-8111-111111111111")
+        let b = BarScreen.actionId("22222222-2222-4222-8222-222222222222")
+        XCTAssertNil(usual.adding(a))
+        let roomy = bar(5, ["today", "assistant", "library"], ["tasks", "week"])
+        XCTAssertEqual(roomy.adding(a), bar(5, ["today", "assistant", "library"], ["tasks", "week", a]))
+        let second = bar(3, ["today", "library"], ["tasks", "week", "notes"])
+        XCTAssertEqual(second.adding(a), bar(3, ["today", "library", a], ["tasks", "week", "notes"]))
+        // Library counts where it is drawn.
+        XCTAssertNil(bar(3, ["today", "capture", "search"], ["tasks", "week", "notes"]).adding(a))
+        XCTAssertNil(bar(3, ["today", "capture"], ["tasks", "week", "notes"]).adding(a), "two screens and Library fill it")
+        XCTAssertEqual(bar(4, ["today", "capture"], ["tasks", "week", "notes", "memory"]).adding(a),
+                       bar(4, ["today", "capture", "library", a], ["tasks", "week", "notes", "memory"]))
+        // One already there stays where it is.
+        let has = try XCTUnwrap(roomy.adding(a))
+        XCTAssertEqual(has.adding(a), has.withLibrary)
+        let two = try XCTUnwrap(has.adding(b))
+        XCTAssertEqual(two.second, ["tasks", "week", a, b])
+        for start in [roomy, second, bar(3, []), bar(5, ["today"])] {
+            let out = try XCTUnwrap(start.adding(a), "\(start)")
+            XCTAssertTrue(out.isValid)
+            XCTAssertEqual((out.first + out.second).filter { $0 == BarScreen.library }.count, 1)
+            XCTAssertNotNil(out.position(of: a))
+        }
+        XCTAssertEqual(roomy.adding("not an id"), roomy)
+    }
 }

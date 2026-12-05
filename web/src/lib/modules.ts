@@ -85,7 +85,7 @@ export function useModules(): { list: ModuleInfo[] | null; on: (id: string | und
 export const SCREEN_MODULE: Record<string, string> = {
   "/renewals": "renewals",
   "/dashboard": "dashboard",
-  "/ops": "homelab", "/hosts": "homelab", "/journal": "homelab", "/snippets": "homelab",
+  "/ops": "homelab", "/hosts": "homelab", "/journal": "homelab", "/snippets": "homelab", "/actions": "homelab",
   "/projects": "projects", "/procedures": "projects",
   "/music": "music",
   "/wiki": "wiki",

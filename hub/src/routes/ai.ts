@@ -85,11 +85,16 @@ export function aiRoutes() {
     return c.json({ ...s, pending_action: pending ? approvalOf({ id: pending.id, host: pending.host, command: pending.command, purpose: pending.purpose ?? "" }) : null, working: hub.ai.working.get(s.session_id) ?? null });
   });
 
+  // A new title, or Think harder switched in a chat the hub already has (the apps send it with each turn as well).
   r.patch("/ai/sessions/:id", async (c) => {
-    const body = await readJsonObject<{ title?: string }>(c);
-    if (typeof body.title !== "string") throw new StoreError(422, "title required");
-    if (!c.get("hub").ai.sessions.rename(c.req.param("id"), body.title)) throw new StoreError(404, "session not found");
-    return c.json(c.get("hub").ai.sessions.get(c.req.param("id")));
+    const body = await readJsonObject<{ title?: string; think?: boolean }>(c);
+    const sessions = c.get("hub").ai.sessions;
+    const id = c.req.param("id");
+    if (typeof body.title !== "string" && typeof body.think !== "boolean") throw new StoreError(422, "title or think required");
+    if (!sessions.get(id)) throw new StoreError(404, "session not found");
+    if (typeof body.title === "string") sessions.rename(id, body.title);
+    if (typeof body.think === "boolean") sessions.setThink(id, body.think);
+    return c.json(sessions.get(id));
   });
 
   // Deleting is permanent and leaves nothing to recover: see ai/wipe.ts.
@@ -106,6 +111,8 @@ export function aiRoutes() {
     const body = await readJsonObject<{ confirm?: string }>(c);
     if (body.confirm !== "wipe all chats") throw new StoreError(422, 'send {"confirm": "wipe all chats"}');
     const res = wipeChats(hub.chatDb, hub.store, hub.ai.images, null);
+    // Instant actions' runs went with the chats: each action's last run follows.
+    hub.instant.recheck();
     return c.json({ ok: true, ...res });
   });
 
@@ -186,6 +193,8 @@ export function aiRoutes() {
     }
     writeMachines(hub.cfg, list);
     hub.ai.hosts.forget();
+    // An instant action saved for a machine whose address or system changed, or that is gone, has to be saved again.
+    hub.instant.recheck();
     return c.json({ machines: list });
   });
 

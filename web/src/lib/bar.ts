@@ -1,4 +1,4 @@
-import { BAR_LIBRARY } from "@everythingapp/shared";
+import { BAR_LIBRARY, barActionId, barActionOf } from "@everythingapp/shared";
 
 /**
  * The web's side of the bottom bar (the rules are in @everythingapp/shared, `bar.ts`): which hash path a screen id
@@ -37,6 +37,8 @@ const under = (path: string, p: string) => path === p || path.startsWith(p + "/"
 export function barShowing(path: string, tabs: string[]): string {
   let best: { id: string; len: number } | null = null;
   for (const id of tabs) {
+    // An instant action's place opens its sheet and never a screen, so it is never the one lit.
+    if (barActionOf(id) !== null) continue;
     for (const p of [screenPath(id), ...(SCREEN_ALSO[id] ?? [])]) {
       if (under(path, p) && (!best || p.length > best.len)) best = { id, len: p.length };
     }
@@ -46,10 +48,12 @@ export function barShowing(path: string, tabs: string[]): string {
 
 /**
  * The screens this device can show now, for `barLayout` and the editor's list: the main ones, Library, and what the
- * Library lists (`listed`: the paths of its areas with screens of modules that are off left out, and Status).
+ * Library lists (`listed`: the paths of its areas with screens of modules that are off left out, and Status). With
+ * them the places of the instant actions that can be drawn now (`actions`, their ids: there and not deleted, while
+ * Machines is on and the hub runs commands); a place whose action is gone is skipped like a screen that is off.
  */
-export function barAvailable(listed: string[]): Set<string> {
-  return new Set([...MAIN_SCREENS, BAR_LIBRARY, ...listed.map(screenId)]);
+export function barAvailable(listed: string[], actions: readonly string[] = []): Set<string> {
+  return new Set([...MAIN_SCREENS, BAR_LIBRARY, ...listed.map(screenId), ...actions.map(barActionId)]);
 }
 
 /** Where a drag on the bar leaves the second row: `reveal` of `full` pixels showing, moving at `speed` pixels a millisecond (up is positive). */

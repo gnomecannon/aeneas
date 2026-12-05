@@ -11,7 +11,7 @@ public enum BarScreen {
         "today", "assistant", "capture", "library", "search",
         "inbox", "tasks", "week", "renewals", "dashboard",
         "notes", "memory", "people", "reference",
-        "ops", "sensors",
+        "ops", "actions", "sensors",
         "projects", "procedures", "music", "wiki", "images", "quiz",
         "health", "logs", "pet", "food",
         "mail", "lists", "games", "films", "listening", "calc",
@@ -35,6 +35,22 @@ public enum BarScreen {
         guard let first = s.unicodeScalars.first, s.unicodeScalars.count <= 40 else { return false }
         func letter(_ u: Unicode.Scalar) -> Bool { ("a"..."z").contains(u) || ("A"..."Z").contains(u) }
         return letter(first) && s.unicodeScalars.allSatisfy { letter($0) || ("0"..."9").contains($0) || $0 == "_" || $0 == "-" }
+    }
+
+    /// A place may hold an instant action itself (since 2026-12-05): `act_` and the action's id, 40 characters, an id
+    /// like any other to the setting, so older builds keep it and skip it when they draw. Pressing it opens the
+    /// action's sheet; it never switches screens. The same as packages/shared `BAR_ACTION_PREFIX`.
+    public static let actionPrefix = "act_"
+
+    /// The place id for an instant action, from its entity id (`barActionId`).
+    public static func actionId(_ actionId: String) -> String { actionPrefix + actionId.lowercased() }
+
+    /// The instant action a place holds (its entity id, lowercased), or nil for a screen or anything else (`barActionOf`).
+    public static func actionOf(_ id: String) -> String? {
+        guard id.hasPrefix(actionPrefix) else { return nil }
+        let rest = String(id.dropFirst(actionPrefix.count))
+        guard rest.range(of: #"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"#, options: .regularExpression) != nil else { return nil }
+        return rest.lowercased()
     }
 }
 
@@ -207,6 +223,17 @@ public struct BarSetting: Codable, Equatable, Sendable {
         b.second.remove(at: index)
         return b
     }
+
+    /// Add to bottom bar (`barAdd`): the id goes in the first free place of the second row, else of the first row
+    /// (Library counted where it is drawn, so it keeps its place). An id already in the bar, or one that is not an id,
+    /// leaves it as it is. Nil when both rows are full: the client says the bar is full.
+    public func adding(_ id: String) -> BarSetting? {
+        let b = withLibrary
+        if b.position(of: id) != nil || !BarScreen.isId(id) { return b }
+        if b.second.count < b.count { return BarSetting(count: b.count, first: b.first, second: b.second + [id]) }
+        if b.first.count < b.count { return BarSetting(count: b.count, first: b.first + [id], second: b.second) }
+        return nil
+    }
 }
 
 /// The bar as one device draws it now (`BarSetting.layout`).
@@ -219,8 +246,12 @@ public struct BarLayout: Equatable, Sendable {
         self.count = count; self.first = first; self.second = second
     }
 
-    /// Every screen it draws, the first row then the second: each is a tab with a navigation stack of its own.
+    /// Every place it draws, the first row then the second: screens, and instant actions (`BarScreen.actionOf`).
     public var tabs: [String] { first + second }
+
+    /// The screens it draws, the first row then the second, without its instant actions: each is a tab with a
+    /// navigation stack of its own, while an action only opens its sheet.
+    public var screens: [String] { tabs.filter { BarScreen.actionOf($0) == nil } }
 
     public func has(_ id: String) -> Bool { first.contains(id) || second.contains(id) }
 

@@ -169,6 +169,10 @@ struct HostDetailView: View {
     @State private var addingEntry = false
     @State private var newSnippet = false
     @State private var newMonitor = false
+    @State private var newAction = false
+    /// An instant action pressed here: its sheet; and one whose page was asked for.
+    @State private var pressedAction: PressedAction?
+    @State private var actionPage: String?
     @State private var acking: Entity?
     /// Checks being run by hand right now, and what went wrong with a hand check.
     @State private var checking: Set<String> = []
@@ -190,6 +194,11 @@ struct HostDetailView: View {
     private var runbooks: [Entity] { engine.list(.runbook).filter { Homelab.sameHost($0.str("host"), host) }.sorted { $0.updated_at > $1.updated_at } }
     private var snippets: [Entity] {
         engine.list(.snippet).filter { Homelab.sameHost($0.str("host"), host) }
+            .sorted { $0.str("title").localizedCaseInsensitiveCompare($1.str("title")) == .orderedAscending }
+    }
+    /// The instant actions that run on this machine.
+    private var actions: [Entity] {
+        engine.list(.instant_action, space: .personal).filter { Homelab.sameHost($0.str("host"), host) }
             .sorted { $0.str("title").localizedCaseInsensitiveCompare($1.str("title")) == .orderedAscending }
     }
 
@@ -336,6 +345,19 @@ struct HostDetailView: View {
             } header: {
                 Text("Snippets")
             }
+
+            let actions = self.actions
+            if !actions.isEmpty {
+                SwiftUI.Section {
+                    ForEach(actions) { e in
+                        InstantActionRow(entity: e, showHost: false, onPress: { pressedAction = PressedAction(id: e.id) }, onDetails: { actionPage = e.id })
+                            .deleteSwipe(e.id)
+                    }
+                    Button("New instant action") { newAction = true }
+                } header: {
+                    Text(InstantActions.Texts.title)
+                }
+            }
         }
         .navigationTitle(me.label)
         .toolbar {
@@ -345,6 +367,7 @@ struct HostDetailView: View {
                     Button("Change", systemImage: "list.bullet.clipboard") { addingEntry = true }
                     Button("Snippet", systemImage: "chevron.left.forwardslash.chevron.right") { newSnippet = true }
                     Button("Fix notes", systemImage: "book") { newRunbook = true }
+                    Button(InstantActions.Texts.one, systemImage: "bolt.circle") { newAction = true }
                 } label: {
                     Label("Add", systemImage: "plus")
                 }
@@ -354,6 +377,9 @@ struct HostDetailView: View {
         .sheet(isPresented: $addingEntry) { JournalEditor(entry: nil, fixedHost: host) }
         .sheet(isPresented: $newSnippet) { SnippetEditor(entry: nil, host: host) }
         .sheet(isPresented: $newMonitor) { MonitorEditor(monitor: nil, host: key) }
+        .sheet(isPresented: $newAction) { InstantActionEditor(entry: nil, host: key) }
+        .sheet(item: $pressedAction) { p in InstantActionSheet(id: p.id) }
+        .pageDestination(item: $actionPage) { InstantActionDetailView(id: $0) }
         .sheet(item: $acking) { inc in AckSheet(incident: inc) }
         .sheet(item: $editingSensor) { s in SensorSettingsView(sensor: s) }
         .fileExporter(isPresented: Binding(get: { exportDoc != nil }, set: { if !$0 { exportDoc = nil } }), document: exportDoc,

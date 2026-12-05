@@ -29,4 +29,38 @@ final class AssistantTypesTests: XCTestCase {
         XCTAssertEqual(ToolAction.label("web_search"), "Searching the web")
         XCTAssertEqual(TaskType(rawValue: "auto"), .auto)
     }
+
+    func testThinkHarderTravelsWithTheTurnAndComesBackWithTheChat() throws {
+        let on = try XCTUnwrap(try JSONSerialization.jsonObject(with: JSONCoding.data(ChatRequest(session_id: "s1", message: "plan it", think: true))) as? [String: Any])
+        XCTAssertEqual(on["think"] as? Bool, true)
+        let off = try XCTUnwrap(try JSONSerialization.jsonObject(with: JSONCoding.data(ChatRequest(session_id: "s1", message: "hi", think: false))) as? [String: Any])
+        XCTAssertEqual(off["think"] as? Bool, false, "off is said, so the hub keeps the chat's switch off")
+        // The Watch says nothing: the hub's default, and the chat's switch stays as it is.
+        let watch = try XCTUnwrap(try JSONSerialization.jsonObject(with: JSONCoding.data(ChatRequest(session_id: "watch-1", message: "hi"))) as? [String: Any])
+        XCTAssertNil(watch["think"])
+        let s = try JSONCoding.decode(AISession.self, from: Data(#"{"session_id":"s1","title":"Disks","task_type":"auto","created_at":"2026-12-05T10:00:00.000Z","last_at":"2026-12-05T10:00:00.000Z","messages":[],"summary":null,"summary_upto":0,"think":true,"pending_action":null,"working":null}"#.utf8))
+        XCTAssertEqual(s.think, true)
+        let old = try JSONCoding.decode(AISession.self, from: Data(#"{"session_id":"s1","title":"Disks","task_type":"auto","created_at":"2026-12-05T10:00:00.000Z","last_at":"2026-12-05T10:00:00.000Z","messages":[]}"#.utf8))
+        XCTAssertNil(old.think, "a hub from before it says nothing")
+        let item = try JSONCoding.decode([AISessionItem].self, from: Data(#"[{"session_id":"s1","title":"Disks","task_type":"auto","created_at":"x","last_at":"x","message_count":2,"preview":"","working":false,"think":true}]"#.utf8))
+        XCTAssertEqual(item.first?.think, true)
+        XCTAssertEqual(HTTPTransport.timeout(path: "ai/chat"), 600)
+    }
+
+    func testThinkHarderIsSwitchedOnTheHub() async throws {
+        let t = ThinkTransport()
+        let s = try await HubClient(transport: t).setAIChatThink("s1", true)
+        XCTAssertEqual(s.think, true)
+        XCTAssertEqual(t.calls.map(\.0), ["PATCH ai/sessions/s1"])
+        XCTAssertEqual(t.calls.first.flatMap { try? JSONSerialization.jsonObject(with: $0.1 ?? Data()) as? [String: Bool] }, ["think": true])
+    }
+}
+
+/// Records each request and answers with a chat whose switch is on.
+private final class ThinkTransport: HubTransport, @unchecked Sendable {
+    var calls: [(String, Data?)] = []
+    func send(method: String, path: String, query: [String: String], body: Data?) async throws -> (status: Int, data: Data) {
+        calls.append(("\(method) \(path)", body))
+        return (200, Data(#"{"session_id":"s1","title":"Disks","task_type":"auto","created_at":"x","last_at":"x","messages":[],"think":true}"#.utf8))
+    }
 }

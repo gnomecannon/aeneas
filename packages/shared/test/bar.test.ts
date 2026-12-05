@@ -4,8 +4,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  BAR_GONE, BAR_SCREENS, DEFAULT_BAR, barAt, barCanEmpty, barCanPick, barCountChange, barEmpty, barLayout, barOrDefault, barPick, barTabs,
-  barWhere, barWithCount, barWithLibrary, defaultBar, readBar, sameBar, type Bar, type BarCount,
+  BAR_ACTION_PREFIX, BAR_GONE, BAR_SCREENS, DEFAULT_BAR, barActionId, barActionOf, barAdd, barAt, barCanEmpty, barCanPick, barCountChange, barEmpty,
+  barLayout, barOrDefault, barPick, barTabs, barWhere, barWithCount, barWithLibrary, defaultBar, isBarId, readBar, sameBar, type Bar, type BarCount,
 } from "../src/index.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -223,4 +223,62 @@ test("bar: the contract lists the same screen ids", () => {
   assert.deepEqual(ids, [...BAR_SCREENS]);
   // And the counts it allows.
   for (const n of [3, 4, 5] satisfies BarCount[]) assert.ok(readBar({ count: n, first: [], second: [] }));
+});
+
+test("bar: Instant actions is a screen, beside the Overview and Sensors as in Tech", () => {
+  const i = BAR_SCREENS.indexOf("actions");
+  assert.ok(i > 0);
+  assert.deepEqual(BAR_SCREENS.slice(i - 1, i + 2), ["ops", "actions", "sensors"]);
+});
+
+test("bar: a place may hold an instant action, by an id every build keeps", () => {
+  const uuid = "0f8fad5b-d9cb-469f-a165-70867728950e";
+  const id = barActionId(uuid);
+  assert.equal(id, `${BAR_ACTION_PREFIX}${uuid}`);
+  assert.equal(id.length, 40, "act_ and 36: the longest id a place takes");
+  assert.ok(isBarId(id));
+  assert.equal(barActionId(uuid.toUpperCase()), id, "ids are lowercase");
+  // Back again, and nothing else reads as an action.
+  assert.equal(barActionOf(id), uuid);
+  assert.equal(barActionOf(`act_${uuid.toUpperCase()}`), uuid);
+  for (const not of ["actions", "ops", "act_", "act_123", `act-${uuid}`, `${uuid}`, `act_${uuid}x`, `act_${uuid.replace(/-/g, "")}`, null, undefined, 7]) {
+    assert.equal(barActionOf(not), null, String(not));
+  }
+  // The setting keeps it like any id a build does not know, and an older build skips it when it draws.
+  const bar: Bar = { count: 4, first: ["today", id, "library"], second: ["tasks"] };
+  assert.deepEqual(readBar(bar), bar);
+  assert.deepEqual(barLayout(bar, (x) => !barActionOf(x)).first, ["today", "library"]);
+  assert.deepEqual(barLayout(bar, all).first, ["today", id, "library"]);
+});
+
+test("bar: Add to bottom bar takes the first free place of the second row, then of the first, else the bar is full", () => {
+  const a = barActionId("11111111-1111-4111-8111-111111111111");
+  const b = barActionId("22222222-2222-4222-8222-222222222222");
+  // The default has a full second row and a full first row: full.
+  assert.equal(barAdd(DEFAULT_BAR, a), null);
+  // A free place in the second row comes first.
+  const roomy: Bar = { count: 5, first: ["today", "assistant", "library"], second: ["tasks", "week"] };
+  assert.deepEqual(barAdd(roomy, a), { count: 5, first: ["today", "assistant", "library"], second: ["tasks", "week", a] });
+  // With the second row full, the first row's free place.
+  const second: Bar = { count: 3, first: ["today", "library"], second: ["tasks", "week", "notes"] };
+  assert.deepEqual(barAdd(second, a), { count: 3, first: ["today", "library", a], second: ["tasks", "week", "notes"] });
+  // Library counts where it is drawn: a first row of 3 without it is full, as Library takes its last place.
+  assert.equal(barAdd({ count: 3, first: ["today", "capture", "search"], second: ["tasks", "week", "notes"] }, a), null);
+  assert.deepEqual(barAdd({ count: 3, first: ["today", "capture"], second: ["tasks", "week", "notes"] }, a), null, "two screens and Library fill it");
+  assert.deepEqual(barAdd({ count: 4, first: ["today", "capture"], second: ["tasks", "week", "notes", "memory"] }, a),
+    { count: 4, first: ["today", "capture", "library", a], second: ["tasks", "week", "notes", "memory"] });
+  // One already there stays where it is.
+  const has = barAdd(roomy, a)!;
+  assert.equal(barAdd(has, a), barWithLibrary(has));
+  // Two, one after the other; and every result is a setting the hub takes, with Library once.
+  const two = barAdd(barAdd(roomy, a)!, b)!;
+  assert.deepEqual(two.second, ["tasks", "week", a, b]);
+  for (const start of [roomy, second, { count: 3, first: [], second: [] } as Bar, { count: 5, first: ["today"], second: [] } as Bar]) {
+    const out = barAdd(start, a);
+    assert.ok(out && readBar(out), JSON.stringify(start));
+    assert.equal(libraries(out!), 1);
+    assert.ok(barWhere(out!, a));
+  }
+  // Not an id: nothing changes.
+  assert.deepEqual(barAdd(roomy, "not an id"), roomy);
 });

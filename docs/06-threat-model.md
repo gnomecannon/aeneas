@@ -91,7 +91,7 @@ Google, Atlassian, Steam, Letterboxd and the password managers.
 ### Someone holding an unlocked device
 - Protected (Built): a change on a machine waits for an approval tap, and work items can be erased with their key.
 - Protected (Built): the owner can remove that device's key from another device.
-- Gaps: whoever holds the unlocked device can do everything the owner can, approvals included; there is no app lock (Face ID or a PIN) in the Apple, web or Windows apps.
+- Gaps: whoever holds the unlocked device can do everything the owner can, approvals included; there is no app lock (Face ID or a PIN) in the Apple, web or Windows apps. That includes running a saved instant action: one the owner approved, a kill switch among them, is a single slide away, from Tech or the bottom bar. Saving a new or changed command needs its own slide, and Take back approval (or deleting the action) takes it out of reach. A lock is the owner's choice and comes from the phone, not from Aeneas: on an iPhone or iPad with iOS 18 or later, touch and hold Aeneas on the Home Screen and choose Require Face ID; on Android, put Aeneas in Private space (Android 15 or later) or use the phone maker's app lock.
 
 ### A poisoned dependency
 - Protected (Built): `package-lock.json` pins every npm package with its hash and installs use `npm ci`. The hub names 11 runtime packages and the web app 13 (each pulls in more); the Apple apps use no third-party packages. Licenses are checked by hand today.

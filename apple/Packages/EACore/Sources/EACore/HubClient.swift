@@ -139,7 +139,7 @@ public struct HTTPTransport: HubTransport {
     }
 
     /// How long a request may wait in silence for the hub. An assistant reply comes back whole, and the hub gives each
-    /// model call up to 2 minutes (more with tool rounds), so the session's 20 s cut answers off while the hub was still
+    /// model call up to 2 minutes (8 with Think harder on, more with tool rounds), so the session's 20 s cut answers off while the hub was still
     /// writing them: on the iPhone, and on the Watch, whose requests the iPhone relays through this transport.
     public static func timeout(path: String) -> TimeInterval? {
         // agent/jobs: a helped person's Mac waits up to 25 s for its helper's next command (Helpers.swift).
@@ -155,7 +155,12 @@ public struct HTTPTransport: HubTransport {
         if path.hasPrefix("mail/messages/") && (path.hasSuffix("/attachments") || path.hasSuffix("/unsubscribe") || path.hasSuffix("/greeting")) { return 60 }
         // devices/join: the hub reaches the new device (20 s), waits for its answer (20 s), then for it to claim its code (60 s).
         if path == "devices/join" { return 110 }
-        return path == "ai/chat" ? 300 : path == "agent/jobs" ? 60 : path == "machines/setup" ? 90 : nil
+        // An instant action's run: the hub holds the answer up to 15 s while it runs, and a run's page up to 20 s
+        // (`wait=20`) until it ends.
+        if path.hasPrefix("instant-actions/") && (path.hasSuffix("/run") || path.contains("/runs/")) { return 30 }
+        // ai/chat: a turn with Think harder on may be silent for minutes while the model reasons (the hub allows a
+        // thinking call 8 minutes), as long as the stream's 10.
+        return path == "ai/chat" ? 600 : path == "agent/jobs" ? 60 : path == "machines/setup" ? 90 : nil
     }
 
     /// Request bodies are JSON except a vault note (markdown) and an image shape (PNG).
@@ -451,6 +456,12 @@ public final class HubClient: Sendable {
     }
     public func aiSession(_ id: String) async throws -> AISession { try await get("ai/sessions/\(id)", as: AISession.self) }
     public func deleteAISession(_ id: String) async throws { _ = try await send("DELETE", "ai/sessions/\(id)") }
+    /// Think harder on or off in a chat the hub already has, so another device opening it shows the same.
+    @discardableResult
+    public func setAIChatThink(_ id: String, _ on: Bool) async throws -> AISession {
+        struct B: Encodable { var think: Bool }
+        return try await post("ai/sessions/\(id)", B(think: on), as: AISession.self, method: "PATCH")
+    }
     /// Erase every chat on the hub (images, command output and ledgers included).
     public func wipeAISessions() async throws { _ = try await send("DELETE", "ai/sessions", body: Data(#"{"confirm":"wipe all chats"}"#.utf8)) }
     /// Raw bytes of an image stored with a chat.
@@ -460,36 +471,43 @@ public final class HubClient: Sendable {
     public func chatStream(_ req: ChatRequest) throws -> AsyncThrowingStream<ChatStreamEvent, Error> {
         guard let http = streamHTTP else { return unsupportedStream() }
         let r = http.request(method: "POST", path: "ai/chat/stream", body: try JSONCoding.data(req), timeout: 600)
-        return sse(r, session: http.session) { msg in
-            switch msg.event {
-            case "token":
-                struct T: Decodable { var token: String?; var text: String? }
-                if let t = try? JSONCoding.decode(T.self, from: Data(msg.data.utf8)) { return .token(t.token ?? t.text ?? "") }
-                if let s = try? JSONCoding.decode(String.self, from: Data(msg.data.utf8)) { return .token(s) }
-                return .token(msg.data)
-            case "done":
-                if let d = try? JSONCoding.decode(ChatResponse.self, from: Data(msg.data.utf8)) { return .done(d) }
-                return nil
-            case "tool":
-                if let a = try? JSONCoding.decode(ToolAction.self, from: Data(msg.data.utf8)) { return .tool(a) }
-                return nil
-            case "approval":
-                struct A: Decodable { var action: PendingAction }
-                if let a = try? JSONCoding.decode(A.self, from: Data(msg.data.utf8)) { return .approval(a.action) }
-                return nil
-            case "status":
-                struct S: Decodable { var text: String }
-                if let st = try? JSONCoding.decode(S.self, from: Data(msg.data.utf8)) { return .status(st.text) }
-                return nil
-            case "photos_request":
-                if let r = try? JSONCoding.decode(PhotosRequest.self, from: Data(msg.data.utf8)) { return .photosRequest(r) }
-                return nil
-            case "error":
-                struct E: Decodable { var error: String? }
-                let text = (try? JSONCoding.decode(E.self, from: Data(msg.data.utf8)))?.error
-                return .failed(text?.isEmpty == false ? text! : "The assistant could not get a reply.")
-            default: return nil
-            }
+        return sse(r, session: http.session) { Self.chatEvent($0) }
+    }
+
+    /// One `/ai/chat/stream` message as an event, nil for one this build does not know. Apart from the stream so the
+    /// decoding can be tested.
+    static func chatEvent(_ msg: SSEMessage) -> ChatStreamEvent? {
+        switch msg.event {
+        case "token":
+            struct T: Decodable { var token: String?; var text: String? }
+            if let t = try? JSONCoding.decode(T.self, from: Data(msg.data.utf8)) { return .token(t.token ?? t.text ?? "") }
+            if let s = try? JSONCoding.decode(String.self, from: Data(msg.data.utf8)) { return .token(s) }
+            return .token(msg.data)
+        case "done":
+            if let d = try? JSONCoding.decode(ChatResponse.self, from: Data(msg.data.utf8)) { return .done(d) }
+            return nil
+        case "tool":
+            if let a = try? JSONCoding.decode(ToolAction.self, from: Data(msg.data.utf8)) { return .tool(a) }
+            return nil
+        case "approval":
+            struct A: Decodable { var action: PendingAction }
+            if let a = try? JSONCoding.decode(A.self, from: Data(msg.data.utf8)) { return .approval(a.action) }
+            return nil
+        case "status":
+            struct S: Decodable { var text: String }
+            if let st = try? JSONCoding.decode(S.self, from: Data(msg.data.utf8)) { return .status(st.text) }
+            return nil
+        case "photos_request":
+            if let r = try? JSONCoding.decode(PhotosRequest.self, from: Data(msg.data.utf8)) { return .photosRequest(r) }
+            return nil
+        case "instant_action":
+            if let a = try? JSONCoding.decode(ChatInstantAction.self, from: Data(msg.data.utf8)), !a.id.isEmpty { return .instantAction(a.id) }
+            return nil
+        case "error":
+            struct E: Decodable { var error: String? }
+            let text = (try? JSONCoding.decode(E.self, from: Data(msg.data.utf8)))?.error
+            return .failed(text?.isEmpty == false ? text! : "The assistant could not get a reply.")
+        default: return nil
         }
     }
 
