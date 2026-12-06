@@ -156,6 +156,9 @@ struct AssistantView: View {
     @State private var pickingPhotos = false
     @State private var pickingFromGallery = false
     @State private var streaming = ""
+    /// Torrent cards the reply being written has shown so far (the stream's `torrent_proposal` events): under it at once,
+    /// before the stored reply carries them.
+    @State private var streamingTorrents: [ChatTorrent] = []
     @State private var busy = false
     @State private var error: String?
     @State private var showLedger = false
@@ -304,6 +307,8 @@ struct AssistantView: View {
             if UserDefaults.standard.bool(forKey: "EAChatSample") { store.debugSample() }
             // -EAMailProposalDemo: a made-up chat whose reply has a mail for you to send (MailProbe).
             if UserDefaults.standard.bool(forKey: "EAMailProposalDemo") { store.current = MailProbe.demoChat() }
+            // -EATorrentDemo: a made-up chat whose replies showed torrents: one to start, one downloading, one done.
+            if UserDefaults.standard.bool(forKey: "EATorrentDemo") { store.current = TorrentProbe.demoChat() }
             // -EAInstantCard <id>: a made-up chat whose reply wrote that instant action, with its card.
             if let id = UserDefaults.standard.string(forKey: "EAInstantCard"), !id.isEmpty { store.current = InstantActionCard.demoChat(id) }
             // -EAAssistantPanel: the chat options open over the message box, for screenshots.
@@ -402,8 +407,9 @@ struct AssistantView: View {
                             ChatBubble(message: m, styled: engine.styled, speakId: "\(s.session_id):\(i)").id(i)
                         }
                     }
-                    if !streaming.isEmpty {
-                        ChatBubble(message: AIStoredMessage(role: .assistant, content: streaming), styled: { $0 }).id("streaming")
+                    if !streaming.isEmpty || !streamingTorrents.isEmpty {
+                        ChatBubble(message: AIStoredMessage(role: .assistant, content: streaming, torrent_proposals: streamingTorrents.isEmpty ? nil : streamingTorrents),
+                                   styled: { $0 }).id("streaming")
                     }
                     if busy {
                         WorkingIndicator(status: toolStatus ?? (streaming.isEmpty ? "Thinking" : "Writing"), since: busySince).id("working")
@@ -423,6 +429,7 @@ struct AssistantView: View {
             .simultaneousGesture(TapGesture().onEnded { KeyboardWatcher.dismiss() })
             #endif
             .onChange(of: streaming) { _, _ in proxy.scrollTo("working", anchor: .bottom) }
+            .onChange(of: streamingTorrents.count) { _, _ in proxy.scrollTo("working", anchor: .bottom) }
             // While working, the indicator is the last row and stays in view; it is laid out a moment after the turn.
             .onChange(of: busy || store.current?.working != nil) { _, on in
                 if on { Task { @MainActor in await Task.yield(); withAnimation { proxy.scrollTo("working", anchor: .bottom) } } }
@@ -744,6 +751,7 @@ struct AssistantView: View {
         busySince = Date()
         error = nil
         streaming = ""
+        streamingTorrents = []
         toolStatus = nil
         pending = nil
         // The chat as the hub will hold it once this turn is stored (the user's turn is already shown).
@@ -768,6 +776,9 @@ struct AssistantView: View {
                         photoAsk = r
                     // The reply wrote an instant action: its card comes with the stored reply, read again below.
                     case .instantAction: break
+                    // A torrent for the owner to start: its card shows under the reply while it is still written.
+                    case .torrentProposal(let id):
+                        if !streamingTorrents.contains(where: { $0.id == id }) { streamingTorrents.append(ChatTorrent(id: id)) }
                     }
                 }
             } catch {
@@ -779,17 +790,20 @@ struct AssistantView: View {
                     do { done = try await client.chat(req) } catch { failed = (error as? HubError)?.errorDescription ?? error.localizedDescription }
                 }
             }
-            if done == nil && streaming.isEmpty && failed == nil && !hubHasTurn { failed = "No reply came back from the hub. Try again." }
+            if done == nil && streaming.isEmpty && streamingTorrents.isEmpty && failed == nil && !hubHasTurn { failed = "No reply came back from the hub. Try again." }
             if let f = failed, done == nil { self.error = f }
             if let p = done?.pending_action { pending = p }
             await store.open(req.session_id, client: client)
-            if done == nil, !hubHasTurn, !streaming.isEmpty { store.appendLocal(AIStoredMessage(role: .assistant, content: streaming)) }
+            if done == nil, !hubHasTurn, !streaming.isEmpty || !streamingTorrents.isEmpty {
+                store.appendLocal(AIStoredMessage(role: .assistant, content: streaming, torrent_proposals: streamingTorrents.isEmpty ? nil : streamingTorrents))
+            }
             // A dictated message gets its answer spoken, keyed to the reply's bubble so it shows Stop.
             if spoken, speakVoiceReplies, let msgs = store.current?.messages, let i = msgs.lastIndex(where: { $0.role == .assistant }) {
                 let reply = done?.reply ?? (streaming.isEmpty ? msgs[i].content : streaming)
                 speaker.speak(engine.styled(reply), id: "\(req.session_id):\(i)")
             }
             streaming = ""
+            streamingTorrents = []
             toolStatus = nil
             busy = false
             await store.refresh(client)
@@ -977,6 +991,10 @@ struct ChatBubble: View {
             if message.role == .assistant, let p = message.mail_proposal { MailProposalCard(p: p).frame(maxWidth: 560, alignment: .leading) }
             // An instant action the assistant wrote: its card, with the slide that saves it for running.
             if message.role == .assistant, let a = message.instant_action { InstantActionCard(ref: a).frame(maxWidth: 560, alignment: .leading) }
+            // Torrents the assistant showed: a card each, with Start. Nothing downloads before that tap.
+            if message.role == .assistant, let ts = message.torrent_proposals, !ts.isEmpty {
+                ForEach(ts, id: \.id) { t in TorrentProposalCard(t: t).frame(maxWidth: 560, alignment: .leading) }
+            }
             if let id = speakId, message.role == .assistant, !message.content.isEmpty {
                 let reading = speaker.speakingId == id
                 Button { speaker.toggle(styled(message.content), id: id) } label: {

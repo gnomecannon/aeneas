@@ -595,6 +595,18 @@ good.
   something go in the machine's History, and checks that only read stay out, as with the assistant's lookups.
   To have the phone ask for Face ID before Aeneas opens, use its own app lock: on iOS 18 or later, touch and hold
   Aeneas on the Home Screen and choose Require Face ID.
+- **Torrents from the assistant** go to your own Transmission. Name it once in Settings, Torrent server, next to Machines:
+  the machine it runs on (a Linux or Mac machine from Machines, or the hub's own), the address Transmission answers on
+  there (its RPC address, or a socket path), its user name and where its password is (a file on that machine, an item
+  in your password manager, or none). **Check** asks Transmission for its version. Then ask the assistant ("get me the
+  latest Debian netinst by torrent"): it uses the link you give, or looks on the site you name, and otherwise finds
+  the project's own torrent on its download page. It shows a card under its reply with the name, the size, the number
+  of files, where it came from and where it downloads. Nothing downloads until you tap **Start**; **Cancel** drops it,
+  and a card nobody started expires after 24 hours. Once started, the card shows how far along it is, and "what is
+  downloading?" lists what Transmission has. A .torrent file is fetched by the hub through Tor and Start sends that
+  same file; the hub reaches Transmission over SSH, as it runs any command on that machine, and the password never
+  appears on a command line. If the torrent server is erased or switched off, the assistant says it is not there and
+  shows no card.
 - Renewals and bills are not in Tech: they are in Life admin, Renewals.
 
 ## Family: a hub for someone else, and helping with their devices

@@ -34,6 +34,8 @@ export interface ChatMsg {
    * save with the slide. The action itself is synced like any item; this is only which one.
    */
   instant_action?: { id: string };
+  /** Torrents the assistant showed (since 2026-12-05): their cards, each with Start, go under this reply, with how each ended. */
+  torrent_proposals?: { id: string; state?: "started" | "cancelled" }[];
   at: string;
 }
 

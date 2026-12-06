@@ -1,5 +1,6 @@
 import { personalBackend, personalBackends } from "../profile.js";
-import { applyStyle, classifyCapture, instantApproved, nowIso, redact } from "@everythingapp/shared";
+import { applyStyle, classifyCapture, instantApproved, nowIso, redact, TORRENT_TEXTS } from "@everythingapp/shared";
+import type { Torrents } from "../torrents.js";
 import type { Entity } from "@everythingapp/shared";
 import type { Config } from "../config.js";
 import type { DB } from "../db.js";
@@ -83,6 +84,8 @@ export interface ChatOutput {
   mail_proposal?: { id: string };
   /** An instant action the assistant wrote (save_instant_action): its card, to read and save with the slide, goes under this reply. */
   instant_action?: { id: string };
+  /** Torrents the assistant showed (start_torrent): their cards, each with Start, go under this reply. */
+  torrent_proposals?: { id: string }[];
 }
 
 /** A mail kept for the owner to send, as propose_mail answers it. */
@@ -93,6 +96,13 @@ export const MAIL_NOT_SENT = "Nothing is sent until you tap Send on the mail bel
 
 /** Said under a reply that wrote an instant action when the reply did not say plainly that it cannot run yet. */
 export const INSTANT_NOT_APPROVED = "It can run only after you slide Slide up to save on the card below.";
+/** At most this many torrent cards under one reply. */
+const TORRENT_CARDS_MAX = 5;
+/** A reply that says plainly nothing downloads before the owner's Start. */
+const SAYS_NOT_STARTED = /\b(?:nothing|not)\b[^.!?\n]{0,40}\b(?:download|start)|\buntil you tap start\b|\bonly (?:after|once|when) you tap start\b/i;
+/** A reply that says a torrent started or is downloading: only the owner's Start does that. */
+const SAYS_STARTED = /\b(?:i(?:'ve| have)?|i just|it(?:'s| has| is)?(?: been)?|has been|was|is now)\s+(?:started|added|downloading|queued)\b(?![^.!?\n]{0,40}\b(?:until|once you|after you|when you)\b)/i;
+
 /** A reply that says plainly the action cannot run yet. */
 const SAYS_NOT_YET = /\b(?:can(?:no|')t|cannot|will not|won'?t|does not|doesn'?t|is not|isn'?t)\s+(?:be\s+)?(?:run|ran|runs|saved|approved)\b[^.!?\n]{0,80}\b(?:until|before|unless)\b|\b(?:runs?|run it|save it|saved to run)\s+only\s+(?:after|once|when)\b|\bonly\s+(?:after|once|when)\s+you\s+slide\b/i;
 /** A reply that says the action was saved to run, approved or ran: only the owner's slide does that. */
@@ -145,6 +155,8 @@ export type ChatEvent =
   | { type: "mail_proposal"; id: string }
   /** An instant action the assistant wrote: its card (the entity, saved with POST /instant-actions/:id/approve) goes under this reply. */
   | { type: "instant_action"; id: string }
+  /** A torrent for the owner to start: its card (GET /torrents/proposals/:id) goes under this reply. */
+  | { type: "torrent_proposal"; id: string }
   | { type: "status"; text: string }
   /** The assistant wants recent photos from the iPhone that is streaming this chat; it answers on POST /ai/photos/:id. */
   | { type: "photos_request"; id: string; count: number; since_days?: number };
@@ -314,6 +326,9 @@ export class Gateway {
   setApi(api: ApiCall): void { this.api = api; }
   /** Let propose_mail keep a proposal on the hub (never send it: the owner's Send on its card does). */
   setMailProposer(f: (input: Record<string, unknown>, turn: { sessionId: string; ownerText: string; photoIds: string[] }) => MailProposal): void { this.mailProposer = f; }
+  /** The torrent server and its cards (torrents.ts), set by createApp. */
+  private torrents: Torrents | null = null;
+  setTorrents(t: Torrents): void { this.torrents = t; }
   /** Answers an invitation (invitations.ts answerInvitation), set by createApp; answer_invitation calls it only after the owner's yes. */
   private invitationAnswerer: ((id: string, answer: string) => Promise<{ invitation: { fields: Record<string, unknown> } }>) | null = null;
   setInvitationAnswerer(f: (id: string, answer: string) => Promise<{ invitation: { fields: Record<string, unknown> } }>): void { this.invitationAnswerer = f; }
@@ -884,6 +899,7 @@ export class Gateway {
     let proposal: string | undefined;
     // An instant action the assistant wrote this turn: shown as a card under the reply, saved to run only from there.
     let instantCard: string | undefined;
+    const torrentCards: string[] = [];
     // Images a tool made this turn (generate_image): shown under the reply on every device.
     const replyImages: string[] = [];
     const modelImages: { note: string; images: string[] }[] = [];
@@ -984,6 +1000,16 @@ export class Gateway {
           },
           instantActionShown: () => instantCard ?? null,
         } : {}),
+        ...(this.torrents ? { torrents: this.torrents } : {}),
+        // A torrent's card: only in a chat with the owner, never a capture being filed or an alert's chat.
+        ...(this.torrents && !req.filing && !req.messages?.length ? {
+          proposeTorrent: async (link: string) => {
+            if (torrentCards.length >= TORRENT_CARDS_MAX) throw new StoreError(409, `At most ${TORRENT_CARDS_MAX} torrents per reply: show the rest in a later reply.`);
+            const r = await this.torrents!.propose(link, { sessionId: req.session_id, ownerText: history.filter((m) => m.role === "user").map((m) => m.content).join("\n") });
+            if ("id" in r) { torrentCards.push(r.id); onEvent?.({ type: "torrent_proposal", id: r.id }); }
+            return r;
+          },
+        } : {}),
       };
       const t0 = Date.now();
       const actions: ToolAction[] = [];
@@ -1015,6 +1041,11 @@ export class Gateway {
         if (instantCard && !instantApproved(this.store.get(instantCard)?.fields ?? {}) && (!SAYS_NOT_YET.test(reply) || SAYS_DONE.test(reply))) {
           reply = `${reply.trimEnd()}\n\n${INSTANT_NOT_APPROVED}`;
         }
+        // Torrents shown in this reply: the reply says plainly that nothing downloads before the owner's Start, and one
+        // that says a torrent started is set right.
+        if (torrentCards.length && (!SAYS_NOT_STARTED.test(reply) || SAYS_STARTED.test(reply))) {
+          reply = `${reply.trimEnd()}\n\n${TORRENT_TEXTS.replyNote}`;
+        }
         // Module 2: once the owner says it worked, the commands that fixed it go to Snippets on their own.
         const saved = !pending && this.moduleOn("homelab") && saysWorked(lastUser) ? this.harvest(req.session_id, topic, history) : [];
         if (saved.length) reply += `\n\nSaved to Snippets: ${saved.map((s) => String(s.fields.title)).join("; ")}.`;
@@ -1027,7 +1058,7 @@ export class Gateway {
         if (mode !== "classify") {
           // Cancel tapped while this reply still streamed: the action says so, and the chat must too.
           const pendingStatus = pending ? (this.hosts.get(pending.id)?.status ?? "pending") : undefined;
-          const answer: StoredMessage = { role: "assistant", content: reply, at: nowIso(), ...(replyImages.length ? { images: [...replyImages] } : {}), ...(actions.length ? { actions } : {}), ...(pending ? { approval: { action_id: pending.id, host: pending.host, command: pending.command, status: pendingStatus } } : {}), ...(proposal ? { mail_proposal: { id: proposal } } : {}), ...(instantCard ? { instant_action: { id: instantCard } } : {}) };
+          const answer: StoredMessage = { role: "assistant", content: reply, at: nowIso(), ...(replyImages.length ? { images: [...replyImages] } : {}), ...(actions.length ? { actions } : {}), ...(pending ? { approval: { action_id: pending.id, host: pending.host, command: pending.command, status: pendingStatus } } : {}), ...(proposal ? { mail_proposal: { id: proposal } } : {}), ...(instantCard ? { instant_action: { id: instantCard } } : {}), ...(torrentCards.length ? { torrent_proposals: torrentCards.map((id) => ({ id })) } : {}) };
           this.sessions.save(req.session_id, mode, [...kept(history), answer], req.messages?.length ? {} : { startedAt });
         }
         // Module 5: a reply with three or more numbered steps is offered as a procedure (rules only, never a second model call).
@@ -1045,6 +1076,7 @@ export class Gateway {
           ...(replyImages.length ? { reply_images: [...replyImages] } : {}),
           ...(proposal ? { mail_proposal: { id: proposal } } : {}),
           ...(instantCard ? { instant_action: { id: instantCard } } : {}),
+          ...(torrentCards.length ? { torrent_proposals: torrentCards.map((id) => ({ id })) } : {}),
         };
       } catch (e) {
         lastErr = e as Error;
@@ -1057,8 +1089,9 @@ export class Gateway {
           const named = wrote.flatMap((a) => (a.items ?? []).map((i) => String(i.title ?? "")).filter(Boolean));
           let reply = `Done before the model stopped answering: ${(named.length ? named : wrote.map((a) => a.tool)).join(", ")}. The rest of the reply did not come; ask again for anything missing.`;
           // An instant action it wrote keeps its card, and says it is not saved to run.
-          const card = instantCard ? { instant_action: { id: instantCard } } : {};
+          const card = { ...(instantCard ? { instant_action: { id: instantCard } } : {}), ...(torrentCards.length ? { torrent_proposals: torrentCards.map((id) => ({ id })) } : {}) };
           if (instantCard && !instantApproved(this.store.get(instantCard)?.fields ?? {})) reply += `\n\n${INSTANT_NOT_APPROVED}`;
+          if (torrentCards.length) reply += `\n\n${TORRENT_TEXTS.replyNote}`;
           if (mode !== "classify") this.sessions.save(req.session_id, mode, [...kept(history), { role: "assistant", content: reply, at: nowIso(), actions, ...card }]);
           return { reply, model: backend.model, backend: backend.name, redactions, rules_applied: [], session_id: req.session_id, mode, actions, ...card };
         }

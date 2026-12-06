@@ -185,6 +185,32 @@ function applyPatch(p: Patch): { ok: boolean; reason?: string } {
 
 // ---------- Instant actions ----------
 type MockRun = { id: string; action_id: string; host: string; local?: boolean; state: "running" | "done" | "failed" | "interrupted"; started_at: string; ended_at?: string; exit_code: number | null; timed_out: boolean; ms?: number; output: string; journal_id: string };
+/**
+ * Torrents (CONTRACT.md Tech: torrents): /torrents/server (GET, PUT, DELETE, POST check), /torrents/proposals/:id (GET,
+ * POST start|cancel). A chat message about a torrent gets the Debian netinst card; Start moves it through downloading
+ * to done over about a minute, so the card's progress line can be seen. Kept in memory only.
+ */
+type MockTorrent = { id: string; name: string; size: number; files: number; source: string; info_hash: string; machine: string; state: "proposed" | "started" | "cancelled" | "failed"; error?: string; made_at: number; started_at?: number };
+const torrentCards = new Map<string, MockTorrent>();
+let torrentServer: { machine: string; address: string; user: string; password_file?: string; password_item?: string } | null = { machine: "nas01", address: "/run/transmission.sock", user: "torrent", password_file: "~/.config/transmission/password" };
+const TORRENT_DEFAULT_ADDRESS = "http://127.0.0.1:9091/transmission/rpc";
+function torrentView(t: MockTorrent) {
+  const expires = new Date(t.made_at + 24 * 3600_000).toISOString();
+  const expired = t.state === "proposed" && Date.now() > t.made_at + 24 * 3600_000;
+  const v: Record<string, unknown> = { id: t.id, name: t.name, size: t.size, files: t.files, source: t.source, info_hash: t.info_hash, machine: t.machine, state: expired ? "expired" : t.state, expires_at: expires, ...(t.error ? { error: t.error } : {}) };
+  if (t.state === "started") {
+    const s = (Date.now() - (t.started_at ?? Date.now())) / 1000;
+    const percent = Math.min(100, Math.round((s / 60) * 1000) / 10);
+    v.progress = percent >= 100 ? { state: "done", percent: 100, size: t.size, peers: 0 } : { state: "downloading", percent, size: t.size, rate_down: 11_200_000, eta_s: Math.max(1, Math.round(60 - s)), peers: 38 };
+  }
+  return v;
+}
+function proposeMockTorrent(): string {
+  const id = `tor_${Math.random().toString(36).slice(2, 10)}`;
+  torrentCards.set(id, { id, name: "debian-13.2.0-amd64-netinst.iso", size: 790_626_304, files: 1, source: "cdimage.debian.org", info_hash: "1b2e3c4d5f60718293a4b5c6d7e8f90112233445", machine: torrentServer?.machine ?? "nas01", state: "proposed", made_at: Date.now() });
+  return id;
+}
+
 const instantRuns = new Map<string, MockRun[]>();
 /** The approval of each action, as the hub keeps it apart from the synced fields: a digest of what was slid. */
 const instantApprovals = new Map<string, { digest: string; at: string; device: string }>();
@@ -1475,6 +1501,30 @@ const server = http.createServer(async (req, res) => {
     // Modules: the hub's own list (hub/src/modules.ts), switched in memory, so the module picker renders as on a hub.
     if (path === "/modules" && req.method === "GET") return json(res, 200, { modules: mockModules() });
     // Machines (hosts.json) and Add machine's one-time password sign-in, as the hub answers them.
+    if (path === "/torrents/server" && req.method === "GET") return json(res, 200, { server: torrentServer, machines: mockMachines.filter((m) => m.os !== "windows").map((m) => m.name), default_address: TORRENT_DEFAULT_ADDRESS });
+    if (path === "/torrents/server" && req.method === "PUT") {
+      const b = await readBody(req);
+      const machine = String(b.machine ?? "").trim().toLowerCase();
+      if (!machine) { torrentServer = null; return json(res, 200, { server: null }); }
+      if (b.password_file && b.password_item) return json(res, 422, { error: "Give the password one way: a file on that machine, or an item in your password manager." });
+      torrentServer = { machine, address: String(b.address ?? "").trim() || TORRENT_DEFAULT_ADDRESS, user: String(b.user ?? "").trim(), ...(b.password_file ? { password_file: String(b.password_file) } : {}), ...(b.password_item ? { password_item: String(b.password_item) } : {}) };
+      return json(res, 200, { server: torrentServer });
+    }
+    if (path === "/torrents/server" && req.method === "DELETE") { torrentServer = null; return json(res, 200, { server: null }); }
+    if (path === "/torrents/server/check" && req.method === "POST") return torrentServer ? json(res, 200, { version: "4.0.6 (38c164933e)" }) : json(res, 409, { error: "No torrent server is set up. Name one in Settings, Torrent server, next to Machines." });
+    const tp = /^\/torrents\/proposals\/([^/]+)(?:\/(start|cancel))?$/.exec(path);
+    if (tp) {
+      const t = torrentCards.get(decodeURIComponent(tp[1]));
+      if (!t) return json(res, 404, { error: "This torrent card is not kept any more. Nothing was started from it." });
+      if (!tp[2] && req.method === "GET") return json(res, 200, torrentView(t));
+      if (tp[2] && req.method === "POST") {
+        if (t.state === "started") return json(res, 409, { error: "It was started already." });
+        if (tp[2] === "start") { if (t.state === "cancelled") return json(res, 409, { error: "It was cancelled." }); t.state = "started"; t.started_at = Date.now(); t.error = undefined; }
+        else t.state = "cancelled";
+        for (const c of chats.values()) for (const m of c.messages as { torrent_proposals?: { id: string; state?: string }[] }[]) if (m.torrent_proposals) m.torrent_proposals = m.torrent_proposals.map((x) => (x.id === t.id ? { id: t.id, state: t.state } : x));
+        return json(res, 200, torrentView(t));
+      }
+    }
     if (path === "/machines" && req.method === "GET") return json(res, 200, { machines: mockMachines, ssh_config: ["nas01", "backup-box"] });
     if (path === "/machines" && req.method === "PUT") {
       const b = await readBody(req);
@@ -1773,6 +1823,7 @@ const server = http.createServer(async (req, res) => {
       let procedure_id: string | undefined;
       let pending_action: MockAction | undefined;
       let instantMade: string | undefined;
+      let torrentMade: string | undefined;
       let ran = false;
       const sid = typeof b.session_id === "string" ? b.session_id : "";
       let chat = sid ? chats.get(sid) : undefined;
@@ -1791,8 +1842,13 @@ const server = http.createServer(async (req, res) => {
         // Any other reply sets a waiting command aside.
         chat.pending_action = null;
         if (last) chat.messages.push({ role: "user", content: last, at: now() });
-        const proposed = /\b(instant action|button|kill switch)\b/i.test(last) ? null : proposeCommand(last);
-        if (/\b(instant action|button|kill switch)\b/i.test(last)) {
+        const wantsTorrent = /\btorrent/i.test(last) && !!torrentServer;
+        const proposed = wantsTorrent || /\b(instant action|button|kill switch)\b/i.test(last) ? null : proposeCommand(last);
+        if (wantsTorrent) {
+          // As start_torrent does: a card for the owner to start, never started by the assistant.
+          torrentMade = proposeMockTorrent();
+          reply = "Debian's own download page has a torrent for the 13.2 netinst image (791 MB). It is on the card below.\n\nNothing downloads until you tap Start on the card below.";
+        } else if (/\b(instant action|button|kill switch)\b/i.test(last)) {
           // As save_instant_action does: written by the assistant, never saved for running; the card does that.
           const made = create("instant_action", { title: "Restart Jellyfin now", host: "server", shell: "default", command: "sudo systemctl restart jellyfin", timeout_s: 120, icon: "restart", color: "accent", source: "assistant", source_session: sid });
           healInstant(made);
@@ -1819,13 +1875,13 @@ const server = http.createServer(async (req, res) => {
         patchFields(l, { tried: [...(l.fields.tried as unknown[]), { at: now(), what: last.slice(0, 80), result: "mock" }], ruled_out: [...(l.fields.ruled_out as string[]), "restarting it"] });
         ledger_id = l.id;
       }
-      const out = { reply, model: "mock", backend: "ollama", redactions: /password|token/i.test(last) ? 1 : 0, rules_applied: [], ledger_id, procedure_id, ...(pending_action ? { pending_action } : {}), ...(instantMade ? { instant_action: { id: instantMade } } : {}) };
+      const out = { reply, model: "mock", backend: "ollama", redactions: /password|token/i.test(last) ? 1 : 0, rules_applied: [], ledger_id, procedure_id, ...(pending_action ? { pending_action } : {}), ...(instantMade ? { instant_action: { id: instantMade } } : {}), ...(torrentMade ? { torrent_proposals: [{ id: torrentMade }] } : {}) };
       aiCalls.push({ at: now(), backend: "ollama", ms: 40 * reply.split(/\s/).length });
       /** The reply goes into the chat when it is done, as the hub stores it. */
       const keep = () => {
         if (!chat) return;
         const a = pending_action;
-        chat.messages.push({ role: "assistant", content: reply, at: now(), model: "mock", backend: "ollama", ...(a ? { approval: { action_id: a.id, host: a.host, command: a.command, status: "pending" } } : {}), ...(instantMade ? { instant_action: { id: instantMade } } : {}) });
+        chat.messages.push({ role: "assistant", content: reply, at: now(), model: "mock", backend: "ollama", ...(a ? { approval: { action_id: a.id, host: a.host, command: a.command, status: "pending" } } : {}), ...(instantMade ? { instant_action: { id: instantMade } } : {}), ...(torrentMade ? { torrent_proposals: [{ id: torrentMade }] } : {}) });
         chat.last_at = now();
       };
       if (path === "/ai/chat") { keep(); return json(res, 200, out); }
@@ -1833,6 +1889,7 @@ const server = http.createServer(async (req, res) => {
       const words = reply.split(/(?<=\s)/);
       let i = 0;
       if (instantMade) res.write(`event: instant_action\ndata: ${JSON.stringify({ id: instantMade })}\n\n`);
+      if (torrentMade) res.write(`event: torrent_proposal\ndata: ${JSON.stringify({ id: torrentMade })}\n\n`);
       const t = setInterval(() => {
         if (i < words.length) res.write(`event: token\ndata: ${JSON.stringify({ token: words[i++] })}\n\n`);
         else {

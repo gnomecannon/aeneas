@@ -62,12 +62,14 @@ export function wipeChats(chatDb: DB, store: Store, images: ImageStore, sessionI
       res.sessions = chatDb.prepare("DELETE FROM sessions").run().changes;
       res.actions = chatDb.prepare("DELETE FROM ai_actions").run().changes;
       res.calls = chatDb.prepare("DELETE FROM ai_calls").run().changes;
+      chatDb.prepare("DELETE FROM torrent_proposals").run();
     } else {
       for (const id of ids) {
         // Internal calls for a chat use "<id>:<purpose>" ids (summaries, drafts).
         res.sessions += chatDb.prepare("DELETE FROM sessions WHERE session_id = ? OR session_id LIKE ?").run(id, `${id}:%`).changes;
         res.actions += chatDb.prepare("DELETE FROM ai_actions WHERE session_id = ?").run(id).changes;
         res.calls += chatDb.prepare("DELETE FROM ai_calls WHERE session_id = ? OR session_id LIKE ?").run(id, `${id}:%`).changes;
+        chatDb.prepare("DELETE FROM torrent_proposals WHERE session_id = ?").run(id);
       }
     }
   })();

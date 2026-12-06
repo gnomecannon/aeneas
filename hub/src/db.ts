@@ -210,6 +210,26 @@ CREATE TABLE IF NOT EXISTS ai_actions (
   timed_out INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS ai_actions_session ON ai_actions(session_id, created_at);
+-- Torrents the assistant showed as a card for the owner's Start (torrents.ts, since 2026-12-05), kept 7 days with the
+-- chat they belong to. metainfo: the .torrent file the hub fetched and the card showed (base64), so Start adds exactly it.
+CREATE TABLE IF NOT EXISTS torrent_proposals (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  state TEXT NOT NULL,
+  made_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  link TEXT NOT NULL,
+  name TEXT NOT NULL,
+  size INTEGER,
+  files INTEGER,
+  info_hash TEXT NOT NULL,
+  source TEXT NOT NULL,
+  machine TEXT NOT NULL,
+  metainfo TEXT,
+  error TEXT,
+  started_at TEXT
+);
+CREATE INDEX IF NOT EXISTS torrent_proposals_session ON torrent_proposals(session_id);
 `;
 
 export function openChatDb(dbPath: string): DB {

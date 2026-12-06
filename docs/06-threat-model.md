@@ -103,7 +103,7 @@ Google, Atlassian, Steam, Letterboxd and the password managers.
 
 ### Content that carries instructions
 A mail, a web page, a wiki page or a shared article written to steer the model.
-- Protected (Built): mail is read by a background job with no tools. Changes on machines wait for approval. Pictures in model replies, notes, the journal and wiki pages are links and load nothing on their own, so text cannot send data out by naming a picture. Page reads refuse the owner's own network.
+- Protected (Built): mail is read by a background job with no tools. Changes on machines wait for approval. Pictures in model replies, notes, the journal and wiki pages are links and load nothing on their own, so text cannot send data out by naming a picture. Page reads refuse the owner's own network. A torrent a page talks the model into is only a card: it shows the name, size, file count and where it came from, and nothing downloads until the owner taps Start.
 - Gaps: a capture is filed by a chat that can read web pages, so a captured or shared text that names an address could make the model read it, with data in the address.
 
 ### A helper, or someone holding the helper's account

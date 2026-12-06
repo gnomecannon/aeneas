@@ -1390,4 +1390,5 @@ export * from "./nextLine.js";
 export * from "./invitations.js";
 export * from "./listRows.js";
 export * from "./library.js";
+export * from "./torrents.js";
 export * from "./instantActions.js";

@@ -1365,6 +1365,11 @@ export function nonInteractive(cmd: string): string {
   return out;
 }
 
+/** ssh's options and the machine to reach, as every command the hub runs on another machine uses them. */
+export function sshArgs(host: Host): string[] {
+  return ["-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3", "-o", "StrictHostKeyChecking=accept-new", "-o", "LogLevel=ERROR", host.target];
+}
+
 export function commandArgv(host: Host, command: string): { file: string; args: string[] } {
   const cmd = nonInteractive(command);
   // A hub on Windows runs its own machine's commands in PowerShell, the way it reaches other Windows machines.
@@ -1373,7 +1378,7 @@ export function commandArgv(host: Host, command: string): { file: string; args: 
     return { file: "powershell.exe", args: ["-NoProfile", "-NonInteractive", "-EncodedCommand", encoded] };
   }
   if (host.local) return { file: "bash", args: ["-lc", cmd] };
-  const ssh = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3", "-o", "StrictHostKeyChecking=accept-new", "-o", "LogLevel=ERROR", host.target];
+  const ssh = sshArgs(host);
   if (host.os === "windows") {
     const encoded = Buffer.from(`$ProgressPreference='SilentlyContinue'; ${command}`, "utf16le").toString("base64");
     return { file: "ssh", args: [...ssh, `powershell -NoProfile -NonInteractive -EncodedCommand ${encoded}`] };

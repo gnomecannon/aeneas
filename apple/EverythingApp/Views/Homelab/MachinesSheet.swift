@@ -23,11 +23,12 @@ struct MachinesSheet: View {
 /// The machines the hub reaches (GET and PUT /machines; only machines listed are contacted) with the hub machine's
 /// SSH config names to add with one tap, Add machine with an address, user and password once (POST /machines/setup),
 /// and folded under "The hub can already sign in to it" a name or SSH host typed and the hub's key to add by hand. In
-/// Settings, Machines on the Mac (`thisMac`) also This Mac.
+/// Settings, Machines the torrent server (`torrentServer`, while Machines is on) and on the Mac (`thisMac`) This Mac.
 struct MachinesForm: View {
     @EnvironmentObject var engine: SyncEngine
     var onChanged: () async -> Void
     var thisMac = false
+    var torrentServer = false
     @State private var list: HubMachines?
     @State private var typed = ""
     @State private var busy = false
@@ -97,6 +98,9 @@ struct MachinesForm: View {
                 }
             } footer: {
                 if let error { Text(error).foregroundStyle(.dangerText) }
+            }
+            if torrentServer {
+                SwiftUI.Section("Torrent server") { TorrentServerRows() }
             }
             #if os(macOS)
             if thisMac {

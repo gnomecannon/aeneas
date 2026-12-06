@@ -32,6 +32,7 @@ import { useEntity } from "../sync/hooks";
 import { INSTANT_UI, hostOs, instantCardFace, useInstantHosts } from "../lib/instantActions";
 import { AddToBar, BeforeItRuns, SAVE_SLIDE, saveForRunning } from "../components/InstantActionSheet";
 import { ActionIcon } from "../components/ScreenIcon";
+import { TorrentCard } from "../components/TorrentCard";
 
 type ChatMeta = { reply: string; model: string; backend: string; redactions: number; rules_applied: string[]; procedure_id?: string; mode?: string; actions?: { tool: string; ok: boolean; writes: boolean }[]; pending_action?: PendingAction; images?: string[] };
 
@@ -46,7 +47,7 @@ export const TOOL_LABELS: Record<string, string> = {
   create_item: "Saving", update_item: "Updating", delete_item: "Deleting", procedure: "Updating the procedure", quiz: "Checking the quiz",
   render_snippet: "Filling a snippet", ops_action: "Checking a monitor", sensors: "Reading sensors", project_plan: "Updating the plan",
   calculate: "Calculating", checklist_from_template: "Starting a checklist", draft_in_my_voice: "Drafting in your voice", propose_mail: "Writing a mail for you to send", web_search: "Searching the web",
-  read_web_page: "Reading a page", list_hosts: "Listing machines", run_command: "Running a command", approve_command: "Running the approved command",
+  read_web_page: "Reading a page", torrent_links: "Looking for the torrent", start_torrent: "Reading the torrent", torrent_status: "Checking downloads", list_hosts: "Listing machines", run_command: "Running a command", approve_command: "Running the approved command",
   wiki_search: "Searching the wiki", wiki_page: "Reading the wiki", library: "Checking your library", food_chosen: "Noting the pick",
   inbox: "Sorting Unsorted Info", record_done: "Recording it", app_status: "Checking the app", sync_now: "Syncing",
   metrics: "Reading your charts", dashboard: "Updating the dashboard", set_injection_day: "Setting the injection day", note_tags: "Tagging the note",
@@ -67,7 +68,7 @@ function fromHub(h: AiSession, prev?: ChatSession): ChatSession {
     id: h.session_id, title: h.title, task_type: (h.task_type as ChatSession["task_type"]) ?? "auto", allow_cloud: prev?.allow_cloud ?? false,
     think: thinkFrom(h, prev),
     created_at: h.created_at, updated_at: h.last_at, on_hub: true,
-    messages: h.messages.map((m) => ({ role: m.role, content: m.content, at: m.at ?? h.last_at, ...(m.images?.length ? { images: m.images } : {}), ...(m.actions?.length ? { actions: m.actions } : {}), ...(m.approval ? { approval: m.approval } : {}), ...(m.mail_proposal ? { mail_proposal: m.mail_proposal } : {}), ...(m.instant_action?.id ? { instant_action: { id: m.instant_action.id } } : {}) })),
+    messages: h.messages.map((m) => ({ role: m.role, content: m.content, at: m.at ?? h.last_at, ...(m.images?.length ? { images: m.images } : {}), ...(m.actions?.length ? { actions: m.actions } : {}), ...(m.approval ? { approval: m.approval } : {}), ...(m.mail_proposal ? { mail_proposal: m.mail_proposal } : {}), ...(m.instant_action?.id ? { instant_action: { id: m.instant_action.id } } : {}), ...(m.torrent_proposals?.length ? { torrent_proposals: m.torrent_proposals } : {}) })),
   };
 }
 
@@ -506,6 +507,8 @@ export function Assistant({ id }: { id?: string }) {
   const [pending, setPending] = useState<PendingAction | null>(null);
   /** An instant action the reply being written saved (the stream's `instant_action` event): its card shows at once. */
   const [liveInstant, setLiveInstant] = useState<string | null>(null);
+  /** Torrents the reply being written showed (the stream's `torrent_proposal` events): their cards show at once. */
+  const [liveTorrents, setLiveTorrents] = useState<string[]>([]);
   const abort = useRef<AbortController | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const boxRef = useRef<HTMLTextAreaElement | null>(null);
@@ -645,6 +648,7 @@ export function Assistant({ id }: { id?: string }) {
     inFlight.add(session.id);
     setPending(null);
     setLiveInstant(null);
+    setLiveTorrents([]);
     if (optimistic) {
       await db.sessions.update(session.id, { messages: [...session.messages, optimistic], title: session.messages.length ? session.title : optimistic.content.slice(0, 60) || "Image", updated_at: optimistic.at });
     }
@@ -678,6 +682,8 @@ export function Assistant({ id }: { id?: string }) {
             try { setPending((JSON.parse(ev.data) as { action: PendingAction }).action); } catch { /* ignore */ }
           } else if (ev.event === "instant_action") {
             try { const id = (JSON.parse(ev.data) as { id?: unknown }).id; if (typeof id === "string" && id) setLiveInstant(id); } catch { /* ignore */ }
+          } else if (ev.event === "torrent_proposal") {
+            try { const id = (JSON.parse(ev.data) as { id?: unknown }).id; if (typeof id === "string" && id) setLiveTorrents((l) => (l.includes(id) ? l : [...l, id])); } catch { /* ignore */ }
           } else if (ev.event === "done") {
             meta = JSON.parse(ev.data) as ChatMeta;
           } else if (ev.event === "error") {
@@ -711,6 +717,7 @@ export function Assistant({ id }: { id?: string }) {
       setPartial("");
       setToolStatus("");
       setLiveInstant(null);
+      setLiveTorrents([]);
       setBusy(false);
       inFlight.delete(session.id);
       abort.current = null;
@@ -868,6 +875,7 @@ export function Assistant({ id }: { id?: string }) {
                 )}
                 {m.role === "assistant" && m.mail_proposal && <MailProposalCard p={m.mail_proposal} />}
                 {m.role === "assistant" && m.instant_action?.id && <InstantActionCard id={m.instant_action.id} />}
+                {m.role === "assistant" && m.torrent_proposals?.map((t) => <TorrentCard key={t.id} p={t} />)}
                 {m.procedure_id && (
                   <div style={{ marginTop: 8 }}>
                     <button className="small primary" onClick={() => go(`/procedures/${encodeURIComponent(m.procedure_id!)}`)}>
@@ -896,10 +904,11 @@ export function Assistant({ id }: { id?: string }) {
                 )}
               </div>
             ))}
-            {(partial || liveInstant) && (
+            {(partial || liveInstant || liveTorrents.length > 0) && (
               <div className="msg assistant">
                 {partial && <Reply text={partial} />}
                 {liveInstant && <InstantActionCard id={liveInstant} />}
+                {liveTorrents.map((id) => <TorrentCard key={id} p={{ id }} />)}
               </div>
             )}
             {busy && <Working status={toolStatus || (partial ? "Writing" : "Thinking")} since={busySince} />}

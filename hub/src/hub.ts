@@ -51,6 +51,7 @@ import { Helpers } from "./helpers.js";
 import { generatePassword } from "./keepass.js";
 import { helpedHosts, runOnHelped } from "./helping.js";
 import { InstantActions } from "./instant-actions.js";
+import { Torrents } from "./torrents.js";
 
 const require = createRequire(import.meta.url);
 export const VERSION: string = (require("../package.json") as { version: string }).version;
@@ -106,6 +107,8 @@ export interface Hub {
   fetch: typeof fetch;
   /** Instant actions: the owner's approvals, the runs and the display fields the hub keeps (instant-actions.ts). */
   instant: InstantActions;
+  /** Torrents: the torrent server and the cards the assistant shows for the owner's Start (torrents.ts). */
+  torrents: Torrents;
   close(): void;
 }
 
@@ -180,7 +183,7 @@ export function createHub(cfg: Config): Hub {
     hub.connections.update((c) => { c.helper_vault = { password, created_at: nowIso() }; });
     return password;
   });
-  const hub: Hub = { helpers, cfg, db, chatDb, mailDb, bus, store, vault, ai, map, devices, deviceKeys: new DeviceKeys(path.join(cfg.dataDir, "device-keys.json")), work: new WorkSpace(path.join(cfg.dataDir, "work-space.json")), feel: new FeelStore(path.join(cfg.dataDir, "feel.json")), sources: new SourcesStore(path.join(cfg.dataDir, "sources.json")), dashboard: new DashboardStore(path.join(cfg.dataDir, "dashboard.json")), startedAt: nowIso(), tlsProbe: (url) => probeTls(url), checkers: { ...defaultCheckers, backup: backupChecker(sshRunner, cfg.backupJobs) }, connections: new ConnectionStore(path.join(cfg.dataDir, "connections.json"), secretBox), secretBox, profile: new ProfileStore(path.join(cfg.dataDir, "profile.json"), cfg.ownerName), wiki: new WikiStore(path.join(cfg.dataDir, "wiki.json")), feedKeys: new FeedKeys(path.join(cfg.dataDir, "feed-keys.json")), backupKey: new BackupKey(cfg.backupKeyFile, path.join(cfg.dataDir, "backup-recovery.json")),alerts: new AlertStore(path.join(cfg.dataDir, "alerts.json")), modules: new ModuleStore(path.join(cfg.dataDir, "modules.json"), { preset: cfg.modulesPreset, existing: () => store.hasOwnerData() }), fetch: (input, init) => fetch(input, init), instant: new InstantActions(() => hub), close: () => { stopOutbox(hub); db.close(); chatDb.close(); mailDb.close(); } };
+  const hub: Hub = { helpers, cfg, db, chatDb, mailDb, bus, store, vault, ai, map, devices, deviceKeys: new DeviceKeys(path.join(cfg.dataDir, "device-keys.json")), work: new WorkSpace(path.join(cfg.dataDir, "work-space.json")), feel: new FeelStore(path.join(cfg.dataDir, "feel.json")), sources: new SourcesStore(path.join(cfg.dataDir, "sources.json")), dashboard: new DashboardStore(path.join(cfg.dataDir, "dashboard.json")), startedAt: nowIso(), tlsProbe: (url) => probeTls(url), checkers: { ...defaultCheckers, backup: backupChecker(sshRunner, cfg.backupJobs) }, connections: new ConnectionStore(path.join(cfg.dataDir, "connections.json"), secretBox), secretBox, profile: new ProfileStore(path.join(cfg.dataDir, "profile.json"), cfg.ownerName), wiki: new WikiStore(path.join(cfg.dataDir, "wiki.json")), feedKeys: new FeedKeys(path.join(cfg.dataDir, "feed-keys.json")), backupKey: new BackupKey(cfg.backupKeyFile, path.join(cfg.dataDir, "backup-recovery.json")),alerts: new AlertStore(path.join(cfg.dataDir, "alerts.json")), modules: new ModuleStore(path.join(cfg.dataDir, "modules.json"), { preset: cfg.modulesPreset, existing: () => store.hasOwnerData() }), fetch: (input, init) => fetch(input, init), instant: new InstantActions(() => hub), torrents: new Torrents(() => hub), close: () => { stopOutbox(hub); db.close(); chatDb.close(); mailDb.close(); } };
   keepSeqMark(store, path.join(cfg.dataDir, "sync-mark.json"));
   // Tasks in an Apple Reminders list that is switched off are hidden from every list people and the assistant see.
   store.shows = (e) => hub.sources.shows(e);
@@ -209,6 +212,7 @@ export function createHub(cfg: Config): Hub {
   // Instant actions: every write of one, by any route, sync included, is checked against the owner's approval and its
   // display fields put right (instant-actions.ts heal).
   hub.instant.install();
+  hub.torrents.install();
   ai.owner = () => hub.profile.get().name;
   ai.pet = () => hub.profile.get().pet;
   ai.moduleOn = hub.modules.check;

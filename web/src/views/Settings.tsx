@@ -30,6 +30,7 @@ import { DevicesList, PairDevice } from "./settings/Devices";
 import { LinkChoice } from "./settings/Link";
 import { MachinesSettings, RetentionSettings } from "./settings/HubPrivacy";
 import { ThisComputer } from "./settings/MachinesSetup";
+import { TorrentServerSettings } from "./settings/TorrentServer";
 import { canUseThisComputer } from "../lib/thisComputer";
 import { HubUpdateCard } from "./settings/HubUpdate";
 import { keyKind } from "./Setup";
@@ -187,6 +188,7 @@ function DirectInfo({ address }: { address: string }) {
 }
 
 function Connection() {
+  const { on: moduleOn } = useModules();
   const hubUrl = useMeta<string>(META.hubUrl) ?? "";
   const token = useMeta<string>(META.token) ?? "";
   const deviceName = useMeta<string>(META.deviceName) ?? "";
@@ -292,6 +294,12 @@ function Connection() {
         <h2>Machines</h2>
         <MachinesSettings />
       </div>
+      {moduleOn("homelab") && (
+        <div className="card col">
+          <h2>Torrent server</h2>
+          <TorrentServerSettings />
+        </div>
+      )}
       {canUseThisComputer && (
         <div className="card col">
           <h2>This computer</h2>

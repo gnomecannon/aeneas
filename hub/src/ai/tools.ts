@@ -12,7 +12,7 @@ import { addressKey, factsAbout, findPeople, mergeList, resolvePerson } from "..
 import { relatedItems } from "../related.js";
 import { diaryDay, readDiary } from "../diary.js";
 import type { Entity } from "@everythingapp/shared";
-import { completeTaskPatch, FactCategory, FieldsByKind, GONE_KINDS, INSTANT_ICONS, instantApproved, instantShellAllowed, instantShellLabel, instantShellsFor, invitationList, MUSIC_PROFILE_ID, musicCountsLine, nowIso, organizerName, personFactGroups, personFactKey, readInstantAction, readMusicProfile, replyLine, shownTaskStatus, type MusicProfile } from "@everythingapp/shared";
+import { completeTaskPatch, FactCategory, FieldsByKind, GONE_KINDS, INSTANT_ICONS, instantApproved, instantShellAllowed, instantShellLabel, instantShellsFor, invitationList, MUSIC_PROFILE_ID, musicCountsLine, nowIso, organizerName, personFactGroups, personFactKey, readInstantAction, readMusicProfile, replyLine, shownTaskStatus, torrentBytes, type MusicProfile } from "@everythingapp/shared";
 import type { z } from "zod";
 import type { Config } from "../config.js";
 import type { Store } from "../store.js";
@@ -29,6 +29,8 @@ import { cleanTag } from "../note-linker.js";
 import { moduleDef, moduleOfKind, type ModuleCheck, type ModuleId } from "../modules.js";
 import { dayKey } from "../metrics.js";
 import { referenceReady } from "../reference/ready.js";
+import { torrentReady } from "../torrent-ready.js";
+import type { Torrents } from "../torrents.js";
 import { findSource, sourceById } from "../reference/sources.js";
 import { findLanguage, language } from "../reference/languages.js";
 import { pageForAssistant, plainSnippet } from "../reference/assistant.js";
@@ -139,6 +141,13 @@ export interface ToolContext {
   proposeInstantAction?: (id: string) => void;
   /** The instant action this reply's card already shows, or null. */
   instantActionShown?: () => string | null;
+  /** The torrent server (torrents.ts): what it is downloading, and the torrent links on a page. Absent when the hub has none. */
+  torrents?: Pick<Torrents, "status" | "links">;
+  /**
+   * Show a torrent as a card under this reply for the owner's Start (start_torrent): it fetches and reads the torrent and
+   * checks the torrent server first, and throws with the reason when it cannot. Only in a chat with them. Starts nothing.
+   */
+  proposeTorrent?: (link: string) => Promise<{ id: string; name: string; size: number | null; files: number | null; source: string } | { already: true; name: string; state: string; percent: number }>;
 }
 
 export interface DevicePhoto { b64: string; taken_at?: string; width?: number; height?: number }
@@ -1774,6 +1783,47 @@ export const TOOLS: ToolDef[] = [
       };
     },
   },
+  // ---------- torrents (only while a torrent server is set, torrents.ts) ----------
+  {
+    name: "torrent_links", writes: false, maxChars: 5000,
+    available: (cfg) => torrentReady(cfg) && cfg.webFetch && webPrivate(cfg),
+    description: "List the torrent links on a web page (links to .torrent files and magnet links) with each link's text. Use it on the page {{owner}} named, else on the project's own download page (found with web_search), then start_torrent the one that fits what they asked (version, edition, architecture).",
+    parameters: { type: "object", properties: { page: { type: "string", description: "the page's address" } }, required: ["page"] },
+    run: async (_api, a, ctx) => {
+      if (!ctx.torrents) return { error: "No torrent server is set up." };
+      try {
+        const r = await ctx.torrents.links(ctx.sessionId, str(a.page) ?? "");
+        return r.links.length ? r : { ...r, note: "No torrent links on this page. Try the project's download or mirror page, or ask {{owner}} for the link." };
+      } catch (e) { return { error: (e as Error).message }; }
+    },
+  },
+  {
+    name: "start_torrent", writes: true, maxChars: 2000,
+    available: (cfg) => torrentReady(cfg),
+    description: "Show {{owner}} a torrent to download on their torrent server. It starts nothing: a card under your reply shows its name, size and where it came from, and only {{owner}}'s tap on Start starts it. link: a magnet link or the https address of a .torrent file: the one {{owner}} gave; else one torrent_links found on the site they named; else on the project's own download page. Then say in one sentence that it is below and nothing downloads until they tap Start.",
+    parameters: { type: "object", properties: { link: { type: "string", description: "a magnet link or an https link to a .torrent file" } }, required: ["link"] },
+    run: async (_api, a, ctx) => {
+      if (!ctx.proposeTorrent) return { error: "A torrent can only be shown to {{owner}} in a chat with them." };
+      try {
+        const r = await ctx.proposeTorrent(str(a.link) ?? "");
+        if ("already" in r) return { already_there: true, name: r.name, state: r.state, percent: r.percent, instruction: "It is already on the torrent server, so no card was shown. Tell {{owner}} its state in one sentence." };
+        return {
+          status: "waiting_for_owner", card_id: r.id, name: r.name, ...(r.size !== null ? { size: torrentBytes(r.size) } : {}), ...(r.files !== null ? { files: r.files } : {}), from: r.source,
+          instruction: "Not started. The card under your reply shows it with Start and Cancel, and nothing downloads until {{owner}} taps Start. Say that plainly in one sentence. Never say or suggest that it started or is downloading.",
+        };
+      } catch (e) { return { error: (e as Error).message }; }
+    },
+  },
+  {
+    name: "torrent_status", writes: false, maxChars: 4000,
+    available: (cfg) => torrentReady(cfg),
+    description: "What {{owner}}'s torrent server has: each torrent's name, state (downloading, done, paused...), percent done, size, speed and time left, newest first.",
+    parameters: { type: "object", properties: {} },
+    run: async (_api, _a, ctx) => {
+      if (!ctx.torrents) return { error: "No torrent server is set up." };
+      try { return await ctx.torrents.status(); } catch (e) { return { error: (e as Error).message }; }
+    },
+  },
   {
     name: "approve_command", writes: true, maxChars: 9000, cutMiddle: true,
     available: (cfg) => cfg.hostActions,
@@ -1801,6 +1851,7 @@ export const TOOL_MODULE: Record<string, ModuleId | ModuleId[]> = {
   dashboard: "dashboard",
   ops_status: "homelab", ops_action: "homelab", list_hosts: "homelab", run_command: "homelab", approve_command: "homelab", helping: "homelab", add_machine: "homelab", save_instant_action: "homelab",
   runbook_note: "homelab", journal_entry: "homelab", render_snippet: "homelab", list_secrets: "homelab",
+  start_torrent: "homelab", torrent_status: "homelab", torrent_links: "web",
   project_summary: "projects", project_plan: "projects", procedure: "projects",
   music_idea: "music", wiki_search: "wiki", wiki_page: "wiki", generate_image: "images", quiz: "quiz",
   health_summary: "health", set_injection_day: "health", pet_summary: "pet", log_pet: "pet",
@@ -2006,6 +2057,7 @@ export function toolGuide(on: ModuleCheck = () => true, opts: { voiceModel?: boo
     on("web") && has("web_search") && "Facts you do not know: search the web (web_search, then read_web_page on the best result) instead of answering from memory when it is about versions, releases, docs, prices, news, or anything you are unsure of. Name the source. If you still do not know, say so.",
     on("homelab") && has("run_command") && "People {{owner}} helps: their computers are machines too (helping lists them, with the passwords they saved for {{owner}}); when {{owner}} asks about someone's computer or phone, start with helping.",
     on("homelab") && has("save_instant_action") && "Instant actions: buttons in Tech that run one saved command on a machine after a slide. When {{owner}} asks for one, write it with save_instant_action; a card under your reply shows it, and it runs only once {{owner}} slides Slide up to save there. You can never save one to run or run one: never say it was saved to run, approved or ran.",
+    on("homelab") && has("start_torrent") && "Torrents: when {{owner}} asks to download something by torrent, use the link they gave, or look on the site they named; otherwise find the project's own download page and use its torrent (torrent_links, then start_torrent). The card under your reply starts nothing until {{owner}} taps Start: never say it started. torrent_status says what is downloading.",
     on("homelab") && has("run_command") && "Machines: you can run commands on {{owner}}'s hosts with run_command (list_hosts names them). Check before advising: look at status, logs and config yourself rather than asking them to paste it. Read-only commands run at once: run them yourself, as many as the question needs, and never ask first or describe one as waiting. A change waits for their approval: propose it with run_command, say in a sentence or two what it changes and why, then stop. They approve it in the app with one gesture, and a plain yes typed back runs it too; any other reply sets it aside. Asking for a yes in words without proposing the command gives them nothing to approve. Changes go into that machine's History automatically; a command that needs approval but only reads, counts or lists gets lookup=true, so it stays out.",
     "The hub's own software: when {{owner}} asks about updates or to update the hub (you, the app's server), use update_hub. The apps on their devices (the Windows, Android, iPhone, Mac and Watch apps): update_apps, which also says which version each one runs.",
     "Images {{owner}} sends are attached to their message; read them directly (screenshots, error dialogs, photos of hardware or wiring).",

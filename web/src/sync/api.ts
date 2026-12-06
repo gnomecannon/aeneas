@@ -10,6 +10,10 @@ import type { WikiHit, WikiIndex, WikiPage } from "../lib/wiki";
 import type { BundleDelivery, CustomBundle, FolderMail, FoldNote, SearchHit, UnsubscribeOptions, MailAttachment, MailBlocked, MailMovedTo, MoveTarget, MailDraft, MailDraftRequest, MailSent, OutboxItem, MailGreeting, MailList, MailListAnswer, MailNotify, MailMessage, MailMoved, MailRefresh, SnoozeTimes, TriageAnswer } from "../lib/mail";
 import { applyListChanges, listAsSent } from "../lib/mail";
 import type { ChatMailProposal, MailProposal, MailProposalEdit } from "../lib/mailProposal";
+import type { ChatTorrent, TorrentProposalView } from "@everythingapp/shared";
+
+/** The torrent server as Settings, Machines sets it (CONTRACT.md, Tech: torrents). */
+export interface TorrentServer { machine: string; address: string; user: string; password_file?: string; password_item?: string }
 import { directBase, hubFetch, isDirect } from "./direct";
 import type { JoinRequest } from "./join";
 
@@ -1225,6 +1229,28 @@ export class HubClient {
   mailProposalEdit(id: string) {
     return this.req<MailProposalEdit>("POST", `/mail/proposals/${encodeURIComponent(id)}/edit`, {});
   }
+  /** A torrent the assistant showed (Tech: torrents): its card. 404 once the hub no longer keeps it (7 days). */
+  torrentProposal(id: string) {
+    return this.req<TorrentProposalView>("GET", `/torrents/proposals/${encodeURIComponent(id)}`);
+  }
+  /** The owner's taps on its card: Start (Try again too) and Cancel. The assistant's tools reach neither. */
+  torrentProposalAct(id: string, what: "start" | "cancel") {
+    return this.req<TorrentProposalView>("POST", `/torrents/proposals/${encodeURIComponent(id)}/${what}`, {});
+  }
+  /** The torrent server (Settings, Torrent server, next to Machines), and the machines it can be on. */
+  torrentServer() {
+    return this.req<{ server: TorrentServer | null; machines: string[]; default_address: string }>("GET", "/torrents/server");
+  }
+  setTorrentServer(server: TorrentServer) {
+    return this.req<{ server: TorrentServer | null }>("PUT", "/torrents/server", server);
+  }
+  removeTorrentServer() {
+    return this.req<{ server: null }>("DELETE", "/torrents/server");
+  }
+  /** Asks Transmission for its version: it answers, or the hub's words for why not. */
+  checkTorrentServer() {
+    return this.req<{ version: string }>("POST", "/torrents/server/check", {});
+  }
   /** Save draft: a mail that was not sent goes to Drafts as it is. */
   mailOutboxDraft(id: string) {
     return this.req<{ saved: true; id?: string }>("POST", `/mail/outbox/${encodeURIComponent(id)}/draft`, {});
@@ -1754,6 +1780,8 @@ export interface AiStoredMessage {
   mail_proposal?: ChatMailProposal;
   /** An instant action the assistant wrote (since 2026-12-05), never saved for running: its card goes under this reply. */
   instant_action?: { id: string };
+  /** Torrents the assistant showed (since 2026-12-05): their cards, each with Start, go under this reply. */
+  torrent_proposals?: ChatTorrent[];
 }
 export interface AiSession { session_id: string; title: string; task_type: string; created_at: string; last_at: string; messages: AiStoredMessage[]; summary: string | null; summary_upto: number; pending_action: PendingAction | null; working?: AiWorking | null; think?: boolean }
 

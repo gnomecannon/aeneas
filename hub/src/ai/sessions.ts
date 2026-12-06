@@ -25,6 +25,8 @@ export interface StoredMessage {
   mail_proposal?: { id: string; state?: "sent" | "cancelled" | "edited" };
   /** Set on an assistant turn that wrote an instant action (save_instant_action): its card, to read and save, goes under it. */
   instant_action?: { id: string };
+  /** Set on an assistant turn that showed torrents (start_torrent): their cards, with Start, go under it, each with how it ended once it did. */
+  torrent_proposals?: { id: string; state?: "started" | "cancelled" }[];
 }
 
 export interface Session {

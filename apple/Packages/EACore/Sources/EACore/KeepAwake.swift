@@ -35,7 +35,11 @@ public struct ChatTurn: Codable, Identifiable, Equatable, Sendable {
     public var a: String
     /// A mail the assistant wrote in this answer, for the owner to send from its card (since 2026-11-24).
     public var mail: ChatMailProposal?
-    public init(id: String = UUID().uuidString, q: String, a: String, mail: ChatMailProposal? = nil) { self.id = id; self.q = q; self.a = a; self.mail = mail }
+    /// Torrents the assistant showed in this answer, for the owner to start from their cards (since 2026-12-05).
+    public var torrents: [ChatTorrent]?
+    public init(id: String = UUID().uuidString, q: String, a: String, mail: ChatMailProposal? = nil, torrents: [ChatTorrent]? = nil) {
+        self.id = id; self.q = q; self.a = a; self.mail = mail; self.torrents = torrents
+    }
 
     /// The turns of a chat stored on the hub: each question with the answer that followed it. A question still
     /// waiting for its answer is left out, and a change waiting for approval is pointed at `approveOn`.
@@ -47,7 +51,7 @@ public struct ChatTurn: Codable, Identifiable, Equatable, Sendable {
             case .user: question = m.content
             case .assistant:
                 guard let q = question, !m.content.isEmpty else { continue }
-                out.append(ChatTurn(id: "\(s.session_id):\(i)", q: q, a: m.content, mail: m.mail_proposal))
+                out.append(ChatTurn(id: "\(s.session_id):\(i)", q: q, a: m.content, mail: m.mail_proposal, torrents: m.torrent_proposals))
                 question = nil
             case .system: continue
             }
@@ -82,7 +86,7 @@ public extension HubClient {
                 else { return nil }
                 var answer = s.messages[i].content
                 if s.pending_action != nil { answer += "\n\nApprove this on \(approveOn)." }
-                return ChatTurn(id: "\(s.session_id):\(i)", q: q, a: answer, mail: s.messages[i].mail_proposal)
+                return ChatTurn(id: "\(s.session_id):\(i)", q: q, a: answer, mail: s.messages[i].mail_proposal, torrents: s.messages[i].torrent_proposals)
             }
             guard Date() < until, !Task.isCancelled else { return nil }
             try? await Task.sleep(nanoseconds: UInt64(every * 1_000_000_000))

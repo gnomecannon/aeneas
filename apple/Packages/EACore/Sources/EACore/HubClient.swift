@@ -503,6 +503,9 @@ public final class HubClient: Sendable {
         case "instant_action":
             if let a = try? JSONCoding.decode(ChatInstantAction.self, from: Data(msg.data.utf8)), !a.id.isEmpty { return .instantAction(a.id) }
             return nil
+        case "torrent_proposal":
+            if let t = try? JSONCoding.decode(ChatTorrent.self, from: Data(msg.data.utf8)), !t.id.isEmpty { return .torrentProposal(t.id) }
+            return nil
         case "error":
             struct E: Decodable { var error: String? }
             let text = (try? JSONCoding.decode(E.self, from: Data(msg.data.utf8)))?.error

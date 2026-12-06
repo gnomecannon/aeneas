@@ -55,7 +55,8 @@ export async function webSearch(baseUrl: string, query: string, limit = 8, timeo
 
 const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", mdash: "-", ndash: "-", hellip: "...", rsquo: "'", lsquo: "'", rdquo: '"', ldquo: '"', copy: "(c)", reg: "(r)", trade: "(tm)" };
 
-function decode(s: string): string {
+/** HTML character references in `s` written out (&amp; to &, &#39; to an apostrophe). */
+export function decode(s: string): string {
   return s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e: string) => {
     if (e[0] === "#") {
       const code = e[1].toLowerCase() === "x" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
@@ -433,19 +434,24 @@ export function postOneClick(url: string, socks: string, timeoutMs = 30_000): Pr
  * them; machines are reached with host commands (Homelab) instead.
  */
 export async function fetchPage(url: string, maxChars = 12_000, timeoutMs = 20_000, socks = "", direct = false): Promise<{ url: string; title: string; text: string; truncated: boolean; via?: string }> {
+  const r = await fetchPageSource(url, timeoutMs, socks, direct);
+  if (r.via === "tor" && !/text\/|json|xml/i.test(r.type)) throw new Error(`not a text page (${r.type || "unknown type"})`);
+  const { title, text } = /html|xml/i.test(r.type) ? htmlToText(r.body) : { title: "", text: r.body };
+  return { url: r.finalUrl, title, text: text.slice(0, maxChars), truncated: text.length > maxChars, ...(r.via ? { via: r.via } : {}) };
+}
+
+/**
+ * A public page as it came (its HTML, type and address after redirects), with the same rules as fetchPage: through
+ * Tor when `socks` is set, else only when the owner chose `direct`; never an address on their own network. For tools
+ * that need what plain text loses, such as the links on a download page (torrents.ts).
+ */
+export async function fetchPageSource(url: string, timeoutMs = 20_000, socks = "", direct = false): Promise<{ body: string; type: string; finalUrl: string; via?: "tor" }> {
   let u: URL;
   try { u = new URL(url); } catch { throw new Error("not a valid URL"); }
   if (u.protocol !== "http:" && u.protocol !== "https:") throw new Error("only http and https pages can be read");
   if (refused(u.hostname)) throw new Error(`${u.hostname} is on your own network; this tool reads public pages only`);
   if (!socks && !direct) throw new Error(NO_TOR);
-  if (socks) {
-    // Through Tor the name is looked up at the exit, which does not reach private networks.
-    const r = await curlViaSocks(u.toString(), socks, Math.max(timeoutMs, 45_000));
-    if (!/text\/|json|xml/i.test(r.type)) throw new Error(`not a text page (${r.type || "unknown type"})`);
-    const { title, text } = /html|xml/i.test(r.type) ? htmlToText(r.body) : { title: "", text: r.body };
-    return { url: r.finalUrl, title, text: text.slice(0, maxChars), truncated: text.length > maxChars, via: "tor" };
-  }
-  const { body, type, finalUrl } = await timed(timeoutMs, (signal) => getPublic(u, signal));
-  const { title, text } = /html|xml/i.test(type) ? htmlToText(body) : { title: "", text: body };
-  return { url: finalUrl, title, text: text.slice(0, maxChars), truncated: text.length > maxChars };
+  // Through Tor the name is looked up at the exit, which does not reach private networks.
+  if (socks) return { ...(await curlViaSocks(u.toString(), socks, Math.max(timeoutMs, 45_000))), via: "tor" };
+  return timed(timeoutMs, (signal) => getPublic(u, signal));
 }

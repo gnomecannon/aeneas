@@ -1,0 +1,72 @@
+{
+  "about": "Torrents (CONTRACT.md, Tech: torrents). Read by packages/shared/test/torrents.test.ts and by EACore's TorrentsTests, so every device words a torrent card the same. bytes: torrentBytes(n). durations: torrentDuration(seconds). sizes: torrentSizeLine(view). progress: torrentProgressLine(progress). faces: torrentFace(view, stored), its line, error, whether the facts show, buttons, progress bar and whether it asks again.",
+  "bytes": [
+    { "n": 0, "words": "0 bytes" },
+    { "n": 1, "words": "1 byte" },
+    { "n": 999, "words": "999 bytes" },
+    { "n": 1000, "words": "1 KB" },
+    { "n": 12345, "words": "12.3 KB" },
+    { "n": 999499, "words": "999 KB" },
+    { "n": 999500, "words": "1 MB" },
+    { "n": 754974720, "words": "755 MB" },
+    { "n": 3900000000, "words": "3.9 GB" },
+    { "n": 99940000000, "words": "99.9 GB" },
+    { "n": 99950000000, "words": "100 GB" },
+    { "n": 5200000, "words": "5.2 MB" },
+    { "n": 2500000000000, "words": "2.5 TB" }
+  ],
+  "durations": [
+    { "seconds": 0, "words": "under a minute" },
+    { "seconds": 59, "words": "under a minute" },
+    { "seconds": 60, "words": "1 minute" },
+    { "seconds": 89, "words": "1 minute" },
+    { "seconds": 90, "words": "2 minutes" },
+    { "seconds": 720, "words": "12 minutes" },
+    { "seconds": 3599, "words": "59 minutes" },
+    { "seconds": 3600, "words": "1 hour" },
+    { "seconds": 4300, "words": "1 hour 12 minutes" },
+    { "seconds": 7170, "words": "2 hours" },
+    { "seconds": 7200, "words": "2 hours" },
+    { "seconds": 86399, "words": "24 hours" },
+    { "seconds": 86400, "words": "1 day" },
+    { "seconds": 200000, "words": "2 days" }
+  ],
+  "sizes": [
+    { "size": 754974720, "files": null, "line": "755 MB" },
+    { "size": 754974720, "files": 1, "line": "755 MB" },
+    { "size": 4000000000, "files": 12, "line": "4 GB in 12 files" },
+    { "size": null, "files": null, "line": "Size shown once it starts" }
+  ],
+  "progress": [
+    { "name": "downloading with everything", "progress": { "state": "downloading", "percent": 42.3, "size": 3900000000, "rate_down": 5200000, "eta_s": 4300 }, "line": "Downloading: 42.3% of 3.9 GB, 5.2 MB/s, about 1 hour 12 minutes left." },
+    { "name": "downloading, nearly done", "progress": { "state": "downloading", "percent": 99.2, "size": 790626304, "rate_down": 11200000, "eta_s": 30 }, "line": "Downloading: 99.2% of 791 MB, 11.2 MB/s, under a minute left." },
+    { "name": "downloading, no speed or time yet", "progress": { "state": "downloading", "percent": 0, "size": 3900000000 }, "line": "Downloading: 0% of 3.9 GB." },
+    { "name": "downloading, size not known", "progress": { "state": "downloading", "percent": 5 }, "line": "Downloading: 5%." },
+    { "name": "getting the file list", "progress": { "state": "metadata", "percent": 0 }, "line": "Getting the file list from people sharing it." },
+    { "name": "done with a size", "progress": { "state": "done", "percent": 100, "size": 754974720 }, "line": "Done: 755 MB downloaded." },
+    { "name": "done without one", "progress": { "state": "done", "percent": 100 }, "line": "Done." },
+    { "name": "paused", "progress": { "state": "paused", "percent": 10, "size": 1000000000 }, "line": "Paused at 10% of 1 GB." },
+    { "name": "checking", "progress": { "state": "checking", "percent": 61.5 }, "line": "Checking its files: 61.5%." },
+    { "name": "queued", "progress": { "state": "queued", "percent": 0, "size": 1000000000 }, "line": "Waiting its turn: 0% of 1 GB." },
+    { "name": "an error", "progress": { "state": "error", "percent": 10, "error": "No data found! Ensure your drives are connected" }, "line": "Stopped by a problem: No data found! Ensure your drives are connected" },
+    { "name": "removed", "progress": { "state": "removed", "percent": 0 }, "line": "Not on the torrent server any more." },
+    { "name": "not answering, with the hub's words", "progress": { "state": "unreachable", "percent": 0, "error": "The torrent server on storage is not there: /run/torrent-web.sock is missing." }, "line": "The torrent server on storage is not there: /run/torrent-web.sock is missing." },
+    { "name": "not answering, no words", "progress": { "state": "unreachable", "percent": 0 }, "line": "The torrent server is not answering." }
+  ],
+  "faces": [
+    { "name": "not kept, started", "view": null, "stored": "started", "line": "Started. This card is no longer kept.", "showFacts": false, "buttons": [], "moving": false },
+    { "name": "not kept, cancelled", "view": null, "stored": "cancelled", "line": "Cancelled. Nothing was downloaded.", "showFacts": false, "buttons": [], "moving": false },
+    { "name": "not kept, never started", "view": null, "line": "This card is no longer kept. Nothing was started from it.", "showFacts": false, "buttons": [], "moving": false },
+    { "name": "proposed", "view": { "state": "proposed" }, "line": "Nothing downloads until you tap Start.", "showFacts": true, "buttons": ["start", "cancel"], "moving": false },
+    { "name": "expired", "view": { "state": "expired" }, "line": "This card expired after 24 hours. Nothing was started.", "showFacts": true, "buttons": [], "moving": false },
+    { "name": "cancelled", "view": { "state": "cancelled" }, "line": "Cancelled. Nothing was downloaded.", "showFacts": true, "buttons": [], "moving": false },
+    { "name": "failed with the hub's words", "view": { "state": "failed", "error": "Transmission on storage refused the user name or password." }, "line": "Not started.", "error": "Transmission on storage refused the user name or password.", "showFacts": true, "buttons": ["retry", "cancel"], "moving": false },
+    { "name": "failed, no words", "view": { "state": "failed" }, "line": "Not started.", "error": "Transmission did not take it.", "showFacts": true, "buttons": ["retry", "cancel"], "moving": false },
+    { "name": "started, downloading", "view": { "state": "started", "progress": { "state": "downloading", "percent": 25, "size": 754974720, "rate_down": 5200000, "eta_s": 720 } }, "line": "Downloading: 25% of 755 MB, 5.2 MB/s, about 12 minutes left.", "showFacts": true, "buttons": [], "bar": { "percent": 25, "done": false }, "moving": true },
+    { "name": "started, getting the file list", "view": { "state": "started", "progress": { "state": "metadata", "percent": 0 } }, "line": "Getting the file list from people sharing it.", "showFacts": true, "buttons": [], "moving": true },
+    { "name": "started, done", "view": { "state": "started", "progress": { "state": "done", "percent": 100, "size": 754974720 } }, "line": "Done: 755 MB downloaded.", "showFacts": true, "buttons": [], "bar": { "percent": 100, "done": true }, "moving": false },
+    { "name": "started, paused", "view": { "state": "started", "progress": { "state": "paused", "percent": 40 } }, "line": "Paused at 40%.", "showFacts": true, "buttons": [], "bar": { "percent": 40, "done": false }, "moving": false },
+    { "name": "started, server gone", "view": { "state": "started", "progress": { "state": "unreachable", "percent": 0, "error": "Transmission is not answering on storage at /run/torrent-web.sock." } }, "line": "Transmission is not answering on storage at /run/torrent-web.sock.", "showFacts": true, "buttons": [], "moving": false },
+    { "name": "started, no progress given", "view": { "state": "started" }, "line": "The torrent server is not answering.", "showFacts": true, "buttons": [], "moving": false }
+  ]
+}

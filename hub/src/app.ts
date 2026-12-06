@@ -51,6 +51,7 @@ import { proposeMail } from "./mail-proposals.js";
 import { answerInvitation, installInvitations } from "./invitations.js";
 import { invitationRoutes } from "./routes/invitations.js";
 import { instantActionRoutes } from "./routes/instant-actions.js";
+import { torrentRoutes } from "./routes/torrents.js";
 
 /**
  * The web app at /app: its own scripts and styles only, pictures and recordings from the hub (and blob: and data: ones
@@ -499,6 +500,7 @@ ${p.contact ? `<h2>Contact</h2>\n<p>${esc(p.contact)}</p>` : ""}
   app.route("/", calendarRoutes());
   app.route("/", invitationRoutes());
   app.route("/", instantActionRoutes());
+  app.route("/", torrentRoutes());
   app.route("/", appUpdateRoutes());
   app.route("/", helperRoutes());
   // Assistant tools call this same app in-process, with the hub's own token, so they get the routes' validation and hooks.
@@ -507,6 +509,8 @@ ${p.contact ? `<h2>Contact</h2>\n<p>${esc(p.contact)}</p>` : ""}
   // Invitations: the outbox's changes reach the answers sent by mail; the assistant answers one only after a yes.
   installInvitations(hub);
   hub.ai.setInvitationAnswerer((id, answer) => answerInvitation(hub, id, answer));
+  // Torrents: the assistant shows a torrent as a card; only the owner's Start adds it (torrents.ts).
+  hub.ai.setTorrents(hub.torrents);
   hub.ai.setApi(async (method, path, body) => {
     const refused = refuseToolCall(method, path);
     if (refused) return { status: 403, data: { error: `refused: ${refused}` } };

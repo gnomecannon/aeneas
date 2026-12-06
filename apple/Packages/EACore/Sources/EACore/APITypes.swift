@@ -83,6 +83,9 @@ public struct AIStoredMessage: Codable, Sendable, Equatable {
     public var mail_proposal: ChatMailProposal?
     /// An instant action the assistant wrote in this reply, never approved (since 2026-12-05): its card goes under it.
     public var instant_action: ChatInstantAction?
+    /// Torrents the assistant showed in this reply (since 2026-12-05): their cards, each with Start, go under it, and
+    /// each keeps how it ended once it did.
+    public var torrent_proposals: [ChatTorrent]?
     public struct Approval: Codable, Sendable, Equatable {
         public var action_id: String; public var host: String; public var command: String; public var status: String?; public var exit_code: Int?
         public init(action_id: String, host: String, command: String, status: String? = nil, exit_code: Int? = nil) {
@@ -90,9 +93,9 @@ public struct AIStoredMessage: Codable, Sendable, Equatable {
         }
     }
     public init(role: ChatMessage.Role, content: String, at: String? = nil, images: [String]? = nil, actions: [ToolAction]? = nil, approval: Approval? = nil, mail_proposal: ChatMailProposal? = nil,
-                instant_action: ChatInstantAction? = nil) {
+                instant_action: ChatInstantAction? = nil, torrent_proposals: [ChatTorrent]? = nil) {
         self.role = role; self.content = content; self.at = at; self.images = images; self.actions = actions; self.approval = approval; self.mail_proposal = mail_proposal
-        self.instant_action = instant_action
+        self.instant_action = instant_action; self.torrent_proposals = torrent_proposals
     }
 }
 
@@ -457,6 +460,8 @@ public struct ChatResponse: Codable, Equatable, Sendable {
     public var mail_proposal: ChatMailProposal?
     /// An instant action the assistant wrote in this reply (since 2026-12-05): its card goes under the reply.
     public var instant_action: ChatInstantAction?
+    /// Torrents the assistant showed in this reply (since 2026-12-05): their cards, each with Start, go under the reply.
+    public var torrent_proposals: [ChatTorrent]?
 }
 
 public struct ClassifyResponse: Codable, Sendable {
@@ -671,6 +676,9 @@ public enum ChatStreamEvent: Equatable, Sendable {
     /// The assistant wrote an instant action, never approved (since 2026-12-05): the id of the action for the card
     /// under the reply. The `done` answer and the stored reply carry it too.
     case instantAction(String)
+    /// The assistant showed a torrent for the owner to start (since 2026-12-05): the id of its card, which goes under
+    /// the reply while it is still being written. The `done` answer and the stored reply carry every one too.
+    case torrentProposal(String)
 }
 
 public struct PhotosRequest: Codable, Equatable, Sendable { public var id: String; public var count: Int; public var since_days: Double? }

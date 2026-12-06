@@ -22,6 +22,9 @@ const NO_READ = [
   "/mail/outbox",
   // A mail the assistant wrote waits for the owner's tap on its card: the assistant can never send it itself.
   "/mail/proposals",
+  // Torrents (since 2026-12-05): the torrent server's settings and Start on a card are the owner's alone; the
+  // assistant's torrent tools reach Transmission only through the hub (torrents.ts), never through these routes.
+  "/torrents",
 ];
 
 /** Paths a tool may change: syncing a linked account now. Every other write under these prefixes is the owner's. */

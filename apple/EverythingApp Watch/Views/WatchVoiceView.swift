@@ -224,6 +224,8 @@ struct WatchConversationView: View {
                         Text(markdown(t.a)).font(.footnote).fixedSize(horizontal: false, vertical: true)
                         // A mail the assistant wrote: Send, Cancel and Undo here; changing it is on the iPhone.
                         if let p = t.mail { WatchMailProposalCard(p: p) }
+                        // Torrents the assistant showed: Start and Cancel here; nothing downloads before Start.
+                        ForEach(t.torrents ?? [], id: \.id) { tp in WatchTorrentProposalCard(t: tp) }
                         Button { speaker.toggle(t.a, id: t.id) } label: {
                             Label(speaker.speakingId == t.id ? "Stop" : "Read aloud", systemImage: speaker.speakingId == t.id ? "stop.fill" : "speaker.wave.2")
                                 .font(.caption2)
@@ -349,7 +351,7 @@ final class WatchAskModel: ObservableObject {
             case .reply(let r):
                 var answer = r.reply
                 if r.pending_action != nil { answer += "\n\nApprove this on your iPhone." }
-                return landed(Turn(q: q, a: answer, mail: r.mail_proposal), speak: speak)
+                return landed(Turn(q: q, a: answer, mail: r.mail_proposal, torrents: r.torrent_proposals), speak: speak)
             case .late(let t):
                 return landed(t, speak: speak)
             }

@@ -232,13 +232,157 @@ struct ThisMacRows: View {
 }
 #endif
 
-/// Settings, Machines (while Machines is on): the machines the hub reaches and Add machine, as the Overview's Add
-/// machine has them, and on the Mac this Mac's own choices.
-struct MachinesSettingsPage: View {
+/// Torrent server (since 2026-12-05; CONTRACT.md Tech: torrents), in Settings, Machines: the machine Transmission runs
+/// on (one in Machines, Linux or Mac, or the hub's own), the address it answers on there (an RPC address, or a socket
+/// path starting with /; empty is the hub's default), its user name, and where its password is: a file on that machine
+/// or a password manager item, which the hub reads only when it talks to Transmission. No password is typed here.
+/// Save sends them (PUT /torrents/server), Check asks Transmission its version through the hub (POST
+/// /torrents/server/check) and Remove takes the server away (DELETE), so the assistant offers no torrents. Rows for a
+/// Form section.
+struct TorrentServerRows: View {
     @EnvironmentObject var engine: SyncEngine
 
+    enum PasswordWay: String, CaseIterable, Identifiable {
+        case file, item, none
+        var id: String { rawValue }
+        var label: String {
+            switch self {
+            case .file: return "A file on that machine"
+            case .item: return "A password manager item"
+            case .none: return "None"
+            }
+        }
+    }
+
+    @State private var setup: TorrentServerSetup?
+    @State private var machine = ""
+    @State private var address = ""
+    @State private var user = ""
+    @State private var way = PasswordWay.none
+    @State private var file = ""
+    @State private var item = ""
+    @State private var busy = false
+    @State private var error: String?
+    @State private var done: String?
+
+    /// The server as the fields say it now.
+    private var typed: TorrentServer {
+        let t = { (s: String) in s.trimmingCharacters(in: .whitespacesAndNewlines) }
+        return TorrentServer(machine: machine, address: t(address).isEmpty ? (setup?.default_address ?? "") : t(address), user: t(user),
+                             password_file: way == .file && !t(file).isEmpty ? t(file) : nil, password_item: way == .item && !t(item).isEmpty ? t(item) : nil)
+    }
+
+    /// The fields say what is saved: Check then checks what is shown.
+    private var saved: Bool { setup?.server.map { $0 == typed } ?? false }
+
+    // Rows of the section around it, so no Group: a modifier on a Group in a Form goes on every row.
     var body: some View {
-        MachinesForm(onChanged: { await OpsBoardFeed.shared.load(engine) }, thisMac: true)
+        Text("The assistant can show you a torrent to download here. Nothing starts until you tap Start on its card.")
+            .font(.subheadline).foregroundStyle(.secondary)
+            .task { await load() }
+        if let setup {
+            Picker("Machine", selection: $machine) {
+                if machine.isEmpty { Text("Choose one").tag("") }
+                // The saved machine stays listed after it leaves Machines, so the picker shows what is saved.
+                ForEach(setup.machines + (setup.server.map { s in setup.machines.contains(s.machine) ? [] : [s.machine] } ?? []), id: \.self) { Text($0).tag($0) }
+            }
+            TextField("Address", text: $address, prompt: Text(setup.default_address))
+                .modifier(PlainEntry())
+            TextField("User name", text: $user, prompt: Text("User name"))
+                .modifier(PlainEntry())
+            Picker("Password", selection: $way) {
+                ForEach(PasswordWay.allCases) { Text($0.label).tag($0) }
+            }
+            if way == .file {
+                TextField("Password file", text: $file, prompt: Text("Path on that machine, like ~/.transmission-password"))
+                    .modifier(PlainEntry())
+            } else if way == .item {
+                TextField("Item", text: $item, prompt: Text("Password manager item, like Tech/Transmission"))
+                    .modifier(PlainEntry())
+            }
+            HStack(spacing: 8) {
+                Button("Save") { save() }
+                    .buttonStyle(.themedProminent)
+                    .disabled(busy || machine.isEmpty || saved)
+                Button("Check") { check() }
+                    .buttonStyle(.bordered)
+                    .disabled(busy || !saved)
+                if setup.server != nil {
+                    Button("Remove", role: .destructive) { remove() }
+                        .buttonStyle(.bordered)
+                        .disabled(busy)
+                }
+                if busy { ProgressView().controlSize(.small) }
+            }
+            if let done { Text(done).font(.callout).foregroundStyle(.okText) }
+            if let error { Text(error).font(.callout).foregroundStyle(.dangerText) }
+        } else if let error {
+            Text(error).font(.callout).foregroundStyle(.dangerText)
+        } else {
+            HStack { ProgressView().controlSize(.small); Text("Loading").foregroundStyle(.secondary) }
+        }
+    }
+
+    private func load() async {
+        guard let c = engine.client else { error = "The torrent server is set on the hub. Set it up in Settings."; return }
+        do { show(try await c.torrentServer()); error = nil } catch { self.error = Homelab.errorText(error) }
+    }
+
+    /// The fields from the hub's answer. The default address shows as the field's hint, not as typed words.
+    private func show(_ s: TorrentServerSetup) {
+        setup = s
+        machine = s.server?.machine ?? ""
+        address = s.server.map { $0.address == s.default_address ? "" : $0.address } ?? ""
+        user = s.server?.user ?? ""
+        file = s.server?.password_file ?? ""
+        item = s.server?.password_item ?? ""
+        way = s.server?.password_file != nil ? .file : s.server?.password_item != nil ? .item : .none
+    }
+
+    private func save() {
+        run { c in
+            let server = try await c.setTorrentServer(typed)
+            if let s = setup { show(TorrentServerSetup(server: server, machines: s.machines, default_address: s.default_address)) }
+            done = "Saved."
+        }
+    }
+
+    private func check() {
+        run { c in
+            let version = try await c.checkTorrentServer()
+            done = "Transmission \(version) answers."
+        }
+    }
+
+    private func remove() {
+        run { c in
+            try await c.removeTorrentServer()
+            if let s = setup { show(TorrentServerSetup(server: nil, machines: s.machines, default_address: s.default_address)) }
+            done = "Removed."
+        }
+    }
+
+    /// One request at a time; the hub's refusals are written for people, so they are shown as they come.
+    private func run(_ work: @escaping (HubClient) async throws -> Void) {
+        guard let c = engine.client, !busy else { return }
+        busy = true
+        error = nil
+        done = nil
+        Task {
+            defer { busy = false }
+            do { try await work(c) } catch { self.error = Homelab.errorText(error) }
+        }
+    }
+}
+
+/// Settings, Machines (while Machines is on): the machines the hub reaches and Add machine, as the Overview's Add
+/// machine has them, the torrent server, and on the Mac this Mac's own choices.
+struct MachinesSettingsPage: View {
+    @EnvironmentObject var engine: SyncEngine
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        MachinesForm(onChanged: { await OpsBoardFeed.shared.load(engine) }, thisMac: true, torrentServer: model.isOn(.homelab))
             .themedScreen()
             .navigationTitle("Machines")
     }

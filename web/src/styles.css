@@ -2400,3 +2400,10 @@ fieldset.ia-choices { border: 0; padding: 0; margin: 0; display: flex; flex-dire
 .ia-command-box { min-height: 120px; }
 .ia-card { margin-top: 8px; border-left: 3px solid var(--accent); }
 .ia-card.danger { border-left-color: var(--danger); }
+/* A torrent the assistant found (components/TorrentCard.tsx): its name, facts, progress and Start. */
+.torrent-form { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 12px; align-items: center; }
+.torrent-form > label { font-size: 14px; }
+.torrent-form > .col { gap: 4px; }
+.torrent-card { margin-top: 8px; border-left: 3px solid var(--accent); gap: 6px; }
+.torrent-name { font-weight: 600; overflow-wrap: anywhere; }
+.torrent-progress { width: 100%; height: 8px; accent-color: var(--accent); }
