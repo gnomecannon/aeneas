@@ -1,5 +1,5 @@
 {
-  "about": "Instant actions (CONTRACT.md, Tech: instant actions). Read by packages/shared/test/instantActions.test.ts and by EACore's InstantActionsTests, so every client words a run the same and refuses the same commands. results: instantResultLine(run, timeout_s). durations: instantDurationWords(seconds). elapsed: instantElapsed(ms). texts: instantTextIssue(text, { lines, secrets }), the issue's kind and the character it names (secrets that look real are built in the tests instead, so no file in the repository holds one).",
+  "about": "Instant actions (CONTRACT.md, Tech: instant actions). Read by packages/shared/test/instantActions.test.ts and by EACore's InstantActionsTests, so every client words a run the same and refuses the same commands. results: instantResultLine(run, timeout_s). durations: instantDurationWords(seconds). elapsed: instantElapsed(ms). texts: instantTextIssue(text, { lines, secrets }), the issue's kind and the character it names (secrets that look real are built in the tests instead, so no file in the repository holds one). roots: instantRootLine(action). root_problems: instantRootProblem(shell, os).",
   "results": [
     { "name": "no run yet", "run": null, "line": "Not run yet." },
     { "name": "still running", "run": { "state": "running", "exit_code": null, "host": "nas" }, "line": "Running." },
@@ -78,5 +78,24 @@
     { "name": "a control character is named before an invisible one", "text": "\u202eecho \u0007", "lines": true, "secrets": true, "issue": "control", "char": "U+0007" },
     { "name": "an AWS access key typed in", "text": "aws configure set aws_access_key_id AKIAABCDEFGHIJKLMNOP", "lines": true, "secrets": true, "issue": "secret", "looks_like": "an AWS access key" },
     { "name": "a title is not checked for secrets", "text": "AKIAABCDEFGHIJKLMNOP", "lines": false, "secrets": false, "issue": null }
+  ],
+  "roots": [
+    {"name": "not as root", "action": {"host": "nas", "as_root": false}, "line": null},
+    {"name": "as root with a password item", "action": {"host": "storage", "as_root": true, "sudo_item": "Storage sudo"}, "line": "Runs as root, with the sudo password from Storage sudo."},
+    {"name": "as root, the item trimmed", "action": {"host": "storage", "as_root": true, "sudo_item": "  Storage sudo "}, "line": "Runs as root, with the sudo password from Storage sudo."},
+    {"name": "as root with no item", "action": {"host": "nas", "as_root": true}, "line": "Runs as root. sudo must ask no password on nas."},
+    {"name": "as root with a blank item", "action": {"host": "nas", "as_root": true, "sudo_item": "  "}, "line": "Runs as root. sudo must ask no password on nas."},
+    {"name": "as root, no machine named", "action": {"as_root": true}, "line": "Runs as root. sudo must ask no password on its machine."}
+  ],
+  "root_problems": [
+    {"shell": "bash", "os": "linux", "problem": null},
+    {"shell": "python", "os": "linux", "problem": null},
+    {"shell": "bash", "os": "macos", "problem": null},
+    {"shell": "python", "os": "macos", "problem": null},
+    {"shell": "default", "os": "linux", "problem": "Run as root runs Bash or Python. Choose one of them as the shell."},
+    {"shell": "default", "os": "macos", "problem": "Run as root runs Bash or Python. Choose one of them as the shell."},
+    {"shell": "python", "os": "windows", "problem": "Run as root is for Linux and Mac machines. On Windows, an administrator's SSH session already runs as administrator."},
+    {"shell": "default", "os": "windows", "problem": "Run as root is for Linux and Mac machines. On Windows, an administrator's SSH session already runs as administrator."},
+    {"shell": "bash", "os": "freebsd", "problem": "Run as root is for Linux and Mac machines."}
   ]
 }

@@ -9,6 +9,7 @@ import type { Config } from "../config.js";
 import type { DB } from "../db.js";
 import type { Store } from "../store.js";
 import { detectDestructive } from "../preflight.js";
+import { feedStdin } from "../child.js";
 
 /**
  * How a secret's value is written where it goes (secrets.ts quoteSecret): single-quoted for a POSIX shell or for
@@ -1332,7 +1333,8 @@ export function capOutput(text: string): string {
 }
 
 /**
- * sudo would wait for a password nobody can type; make it fail at once instead. Only where sudo is the command a
+ * sudo would wait for a password nobody can type; make it fail at once instead (sudo -S, which reads it from standard
+ * input, is left as it is: the assistant's commands get none, so it fails at once too). Only where sudo is the command a
  * segment runs (after ;, &&, |, a newline, ( or a keyword such as then): quoted text keeps its words, so an approved
  * sed -i 's/sudo reboot/x/' f runs as approved. A here-document and what follows it are left as written.
  */
@@ -1356,7 +1358,8 @@ export function nonInteractive(cmd: string): string {
     const whole = next === undefined || /[\s;&|()<>`]/.test(next);
     out += word; i += word.length;
     if (atCommand && whole && word === "sudo") {
-      if (!/^\s+(-[a-zA-Z]*n[a-zA-Z]*|--non-interactive)(\s|$)/.test(cmd.slice(i))) out += " -n";
+      // -S (--stdin) reads the password from standard input, never from a terminal: an instant action's root runs.
+      if (!/^\s+(-[a-zA-Z]*[nS][a-zA-Z]*|--non-interactive|--stdin)(\s|$)/.test(cmd.slice(i))) out += " -n";
       atCommand = false; continue;
     }
     // VAR=value and keywords (if, then, do, !, time) keep the next word in command position.
@@ -1387,8 +1390,15 @@ export function commandArgv(host: Host, command: string): { file: string; args: 
   return { file: "ssh", args: [...ssh, cmd] };
 }
 
-/** `meta` says why and whether it changes anything, for a helped person's log (helping.ts); ssh ignores it. */
-export type Runner = (host: Host, command: string, timeoutS: number, meta?: { purpose: string; kind: "check" | "change" }) => Promise<RunResult>;
+/**
+ * `meta` says why and whether it changes anything, for a helped person's log (helping.ts); ssh ignores it. `input` is
+ * what the command reads on standard input (an instant action's script, and the sudo password before it when it runs
+ * as root); without it, standard input is empty.
+ */
+export type Runner = (host: Host, command: string, timeoutS: number, meta?: { purpose: string; kind: "check" | "change"; input?: string }) => Promise<RunResult>;
+
+/** What an approved command becomes once its secrets are filled in: the command line, its standard input, more values to cut. */
+export interface Prepared { command: string; input?: string; values?: string[] }
 
 /**
  * The environment a command starts with: what a login shell and ssh need, never the hub's own settings (EA_TOKEN,
@@ -1414,7 +1424,7 @@ export function redactValues(text: string, values: string[]): string {
  * chat waiting on it, never returned). The result comes when the command exits, at most a moment later than that
  * even when something it started in the background still holds its output.
  */
-export const spawnRunner: Runner = (host, command, timeoutS) => new Promise((resolve) => {
+export const spawnRunner: Runner = (host, command, timeoutS, meta) => new Promise((resolve) => {
   const { file, args } = commandArgv(host, command);
   const t0 = Date.now();
   let out = "";
@@ -1422,7 +1432,11 @@ export const spawnRunner: Runner = (host, command, timeoutS) => new Promise((res
   let done = false;
   let grace: NodeJS.Timeout | undefined;
   const group = process.platform !== "win32";
-  const child = spawn(file, args, { stdio: ["ignore", "pipe", "pipe"], env: commandEnv(), detached: group, windowsHide: true });
+  const input = meta?.input;
+  const child = input === undefined
+    ? spawn(file, args, { stdio: ["ignore", "pipe", "pipe"], env: commandEnv(), detached: group, windowsHide: true })
+    : spawn(file, args, { stdio: ["pipe", "pipe", "pipe"], env: commandEnv(), detached: group, windowsHide: true });
+  if (input !== undefined) feedStdin(child, input);
   const take = (b: Buffer) => { out += b.toString("utf8"); if (out.length > 400_000) out = out.slice(0, OUT_HEAD) + out.slice(-OUT_TAIL * 4); };
   child.stdout.on("data", take);
   child.stderr.on("data", take);
@@ -1633,13 +1647,17 @@ export class HostActions {
     /** Only reads: its row is kind read and its journal entry a lookup at risk low (History leaves it out). */
     lookup: boolean;
     quote?: SecretQuote;
-    /** Wraps the command, its secrets filled in, just before it runs (bash -c, python3 -c); the row keeps it unwrapped. */
-    wrap?: (filled: string) => string;
+    /**
+     * Makes the command that runs from the one with its secrets filled in, just before it runs: the line to run, what
+     * goes on its standard input and values to cut from the output (instant-actions.ts: the script on standard input,
+     * the sudo password). The row and the journal keep the command as saved. A throw fails the run before it starts.
+     */
+    prepare?: (filled: string) => Prepared | Promise<Prepared>;
     payload?: string;
   }): { id: string; done: Promise<{ action: ActionRow; result: RunResult; journal: Entity }> } {
     const id = crypto.randomUUID();
     this.insert({ id, session_id: o.sessionId, host: o.host.name, command: o.command, purpose: o.purpose, rollback: o.rollback, kind: o.lookup ? "read" : "change", status: "running", created_at: nowIso(), lookup: o.lookup ? 1 : 0, payload: o.payload ?? null });
-    return { id, done: this.execute(this.get(id)!, o.host, o.timeoutS, { quote: o.quote, wrap: o.wrap }) };
+    return { id, done: this.execute(this.get(id)!, o.host, o.timeoutS, { quote: o.quote, prepare: o.prepare }) };
   }
 
   /**
@@ -1648,18 +1666,20 @@ export class HostActions {
    * (outcome running), so a change that restarts the hub or reboots its machine still has one; it is updated when the
    * command returns: done, failed, or interrupted when it was stopped at its time limit.
    */
-  private async execute(a: ActionRow, host: Host, timeoutS: number, how: { quote?: SecretQuote; wrap?: (filled: string) => string } = {}): Promise<{ action: ActionRow; result: RunResult; journal: Entity }> {
+  private async execute(a: ActionRow, host: Host, timeoutS: number, how: { quote?: SecretQuote; prepare?: (filled: string) => Prepared | Promise<Prepared> } = {}): Promise<{ action: ActionRow; result: RunResult; journal: Entity }> {
     const id = a.id;
     let filled = { command: a.command, values: [] as string[] };
-    // A helped person's computer: their own hub fills the secret from the passwords they saved for their helper.
-    if (/\{\{\s*secret:/i.test(a.command) && !host.helper) {
-      try {
+    let prepared: Prepared = { command: a.command };
+    try {
+      // A helped person's computer: their own hub fills the secret from the passwords they saved for their helper.
+      if (/\{\{\s*secret:/i.test(a.command) && !host.helper) {
         if (!this.fillSecrets) throw new Error("the command names a secret but no password manager is linked");
         filled = await this.fillSecrets(a.command, host, how.quote);
-      } catch (e) {
-        this.db.prepare("UPDATE ai_actions SET status = 'failed', ran_at = ?, output = ? WHERE id = ?").run(nowIso(), (e as Error).message, id);
-        throw e;
       }
+      prepared = how.prepare ? await how.prepare(filled.command) : { command: filled.command };
+    } catch (e) {
+      this.db.prepare("UPDATE ai_actions SET status = 'failed', ran_at = ?, output = ? WHERE id = ?").run(nowIso(), (e as Error).message, id);
+      throw e;
     }
     const destructive = detectDestructive(a.command);
     const journal = this.store.create("journal", {
@@ -1671,12 +1691,12 @@ export class HostActions {
     this.db.prepare("UPDATE ai_actions SET status = 'running', ran_at = ?, journal_id = ? WHERE id = ?").run(nowIso(), journal.id, id);
     let raw: RunResult;
     try {
-      raw = await this.runner(host, how.wrap ? how.wrap(filled.command) : filled.command, timeoutS, { purpose: a.purpose, kind: "change" });
+      raw = await this.runner(host, prepared.command, timeoutS, { purpose: a.purpose, kind: "change", ...(prepared.input !== undefined ? { input: prepared.input } : {}) });
     } catch (e) {
       this.finish(id, journal.id, "failed", null, (e as Error).message);
       throw e;
     }
-    const result = { ...raw, output: redactValues(plainClixml(raw.output), [...filled.values, ...this.hiddenValues()]) };
+    const result = { ...raw, output: redactValues(plainClixml(raw.output), [...filled.values, ...(prepared.values ?? []), ...this.hiddenValues()]) };
     // Stopped at the time limit, it may have done part of its work: interrupted, not failed.
     const status = result.timed_out ? "interrupted" : result.exit_code === 0 ? "done" : "failed";
     const done = this.finish(id, journal.id, status, result.exit_code, result.output, { ms: result.ms, timed_out: result.timed_out });

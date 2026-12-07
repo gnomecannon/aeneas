@@ -6,8 +6,8 @@ import { fileURLToPath } from "node:url";
 import {
   FieldsByKind, INSTANT_APPROVAL_FIELDS, INSTANT_COLORS, INSTANT_HUB_FIELDS, INSTANT_ICONS, INSTANT_LIMITS, INSTANT_SHELLS, INSTANT_TEXTS,
   InstantActionFields, InstantApproveBody, Kind, instantApproved, instantClearsApproval, instantCommandProblem, instantDurationWords, instantElapsed,
-  instantIssueMessage, instantOwnFields, instantResultLine, instantShellAllowed, instantShellLabel, instantShellsFor, instantTextIssue,
-  readInstantAction, type InstantRunLike,
+  instantIssueMessage, instantOwnFields, instantResultLine, instantRootLine, instantRootOffered, instantRootProblem, instantShellAllowed, instantShellLabel,
+  instantShellsFor, instantTextIssue, readInstantAction, type InstantRunLike,
 } from "../src/index.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -18,6 +18,8 @@ interface Cases {
   durations: { seconds: number; words: string }[];
   elapsed: { ms: number; text: string }[];
   texts: { name: string; text: string; lines: boolean; secrets: boolean; issue: null | "control" | "invisible" | "secret"; char?: string; looks_like?: string }[];
+  roots: { name: string; action: Record<string, unknown>; line: string | null }[];
+  root_problems: { shell: string; os: string; problem: string | null }[];
 }
 const cases = JSON.parse(fs.readFileSync(path.join(here, "instant-action-cases.json"), "utf8")) as Cases;
 
@@ -231,7 +233,7 @@ test("instant action: shells by the machine's OS", () => {
 
 test("instant action: which changes take the approval away", () => {
   const stored = { ...good, shell: "default", timeout_s: 600, title: "Restart nginx", approved_at: "2026-12-05T10:00:00.000Z" };
-  assert.deepEqual([...INSTANT_APPROVAL_FIELDS], ["host", "shell", "command", "timeout_s"]);
+  assert.deepEqual([...INSTANT_APPROVAL_FIELDS], ["host", "shell", "command", "timeout_s", "as_root", "sudo_item"]);
   assert.equal(instantClearsApproval(stored, { title: "Restart the web server", icon: "restart", color: "danger", rollback: "start it" }), false);
   assert.equal(instantClearsApproval(stored, { command: "sudo systemctl restart nginx" }), false, "the same command");
   assert.equal(instantClearsApproval(stored, { host: " NAS " }), false, "the same machine as the hub stores it");
@@ -240,6 +242,38 @@ test("instant action: which changes take the approval away", () => {
   assert.equal(instantClearsApproval(stored, { host: "server" }), true);
   assert.equal(instantClearsApproval(stored, { shell: "bash" }), true);
   assert.equal(instantClearsApproval(stored, { timeout_s: 60 }), true);
+  // Running as root, and which password sudo gets, are part of what the owner approved.
+  assert.equal(instantClearsApproval(stored, { as_root: false }), false, "not as root, as it was");
+  assert.equal(instantClearsApproval(stored, { as_root: true }), true);
+  const root = { ...stored, shell: "bash", as_root: true, sudo_item: "Storage sudo" };
+  assert.equal(instantClearsApproval(root, { sudo_item: " Storage sudo " }), false, "the same item as the hub stores it");
+  assert.equal(instantClearsApproval(root, { sudo_item: "Other sudo" }), true);
+  assert.equal(instantClearsApproval(root, { sudo_item: "" }), true);
+  assert.equal(instantClearsApproval(root, { as_root: false }), true);
+});
+
+test("instant action: running as root", () => {
+  // Every client words it the same (EACore reads the same cases).
+  for (const c of cases.roots) assert.equal(instantRootLine(c.action), c.line, c.name);
+  for (const c of cases.root_problems) assert.equal(instantRootProblem(c.shell, c.os), c.problem, `${c.shell} on ${c.os}`);
+  assert.equal(instantRootOffered("linux"), true);
+  assert.equal(instantRootOffered("macos"), true);
+  assert.equal(instantRootOffered("windows"), false);
+  // The fields: off unless said, the item trimmed, one line, never a password typed in.
+  const off = parse({ ...good });
+  assert.ok(off.success);
+  assert.equal(off.data.as_root, undefined, "absent unless said, so actions written before it stay as they were");
+  assert.equal(readInstantAction({ ...good })?.as_root, false);
+  const on = parse({ ...good, shell: "bash", as_root: true, sudo_item: "  Storage sudo  " });
+  assert.ok(on.success);
+  assert.equal(on.data.sudo_item, "Storage sudo");
+  assert.match(refused({ ...good, as_root: "yes" }), /boolean/i);
+  assert.match(refused({ ...good, as_root: true, sudo_item: "Storage\nsudo" }), /one line/);
+  assert.match(refused({ ...good, as_root: true, sudo_item: "x".repeat(INSTANT_LIMITS.sudoItem + 1) }), /200/);
+  // An item name is read only while the action runs as root.
+  assert.equal(readInstantAction({ ...good, as_root: true, sudo_item: "Storage sudo" })?.sudo_item, "Storage sudo");
+  assert.equal(readInstantAction({ ...good, as_root: false, sudo_item: "Storage sudo" })?.sudo_item, undefined);
+  assert.equal(readInstantAction({ ...good, as_root: "yes" })?.as_root, false);
 });
 
 test("instant action: the hub's fields are left out of what a device or the assistant writes", () => {
@@ -254,6 +288,9 @@ test("instant action: the approve body carries exactly what the owner saw", () =
   const ok = InstantApproveBody.safeParse({ fields: { ...good, shell: "bash", timeout_s: 30, rollback: "x", icon: "power", color: "danger" }, create: true });
   assert.ok(ok.success);
   assert.deepEqual(Object.keys(ok.data.fields).sort(), ["color", "command", "host", "icon", "rollback", "shell", "timeout_s", "title"]);
+  const root = InstantApproveBody.safeParse({ fields: { ...good, shell: "bash", as_root: true, sudo_item: "Storage sudo" } });
+  assert.ok(root.success);
+  assert.equal(root.data.fields.sudo_item, "Storage sudo");
   // Display copies sent along are not part of it.
   const extra = InstantApproveBody.safeParse({ fields: { ...good, approved_at: "2026-12-05T10:00:00.000Z", risk: "low" } });
   assert.ok(extra.success);
@@ -264,7 +301,7 @@ test("instant action: the approve body carries exactly what the owner saw", () =
 
 test("instant action: an item reads with its defaults, and a damaged field does not lose the button", () => {
   const a = readInstantAction({ ...good, host: "NAS", last_run: { id: "r", at: "2026-12-05T10:00:00.000Z", state: "someday", exit_code: 0 }, icon: "rocket", timeout_s: 99999 });
-  assert.deepEqual(a, { ...good, shell: "default", timeout_s: 600, icon: "bolt", color: "accent", source: "owner" });
+  assert.deepEqual(a, { ...good, shell: "default", timeout_s: 600, as_root: false, icon: "bolt", color: "accent", source: "owner" });
   assert.equal(readInstantAction({ title: "x", host: "nas" }), null);
   assert.equal(readInstantAction(null), null);
   const b = readInstantAction({ ...good, shell: "python", timeout_s: 30, rollback: "undo", source: "assistant", source_session: "s1", approved_at: "2026-12-05T10:00:00.000Z", approved_on: "Robin's Mac", risk: "high", reads_only: false });

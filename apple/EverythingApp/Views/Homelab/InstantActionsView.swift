@@ -296,6 +296,7 @@ struct InstantActionDetailView: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(StyleGuard.dashes(a.title)).font(.title3.weight(.semibold))
                         Text("On \(a.host), \(InstantActions.shellLabel(a.shell, os: hosts.os(of: a.host)))").font(.subheadline).foregroundStyle(.secondary)
+                        if let root = a.rootLine { Text(root).font(.subheadline).foregroundStyle(.secondary) }
                     }
                 }
                 .accessibilityElement(children: .combine)
@@ -450,9 +451,10 @@ struct InstantOutput: View {
 // MARK: the editor
 
 /// A new action or a change to one: its title, machine (from the hub's list), shell (those the machine's OS offers),
-/// command, time limit, how to undo it, icon and color. Save as draft writes it through sync and never saves it for
-/// running; the slide saves it for running (the hub's approve route, with exactly the fields shown). Changing the
-/// machine, shell, command or time limit of one saved for running says first that it will need the slide again.
+/// Run as root with its sudo password item (on Linux and Mac machines), command, time limit, how to undo it, icon and
+/// color. Save as draft writes it through sync and never saves it for running; the slide saves it for running (the
+/// hub's approve route, with exactly the fields shown). Changing the machine, shell, command, time limit, Run as root or
+/// sudo password of one saved for running says first that it will need the slide again (`clearsApproval`).
 struct InstantActionEditor: View {
     @EnvironmentObject var engine: SyncEngine
     @Environment(\.dismiss) private var dismiss
@@ -466,6 +468,9 @@ struct InstantActionEditor: View {
     @State private var shell: InstantActions.Shell = .default
     @State private var command = ""
     @State private var timeoutS = InstantActions.Limits.timeoutDefault
+    @State private var asRoot = false
+    /// The password manager item whose password sudo gets: its name, never a password.
+    @State private var sudoItem = ""
     @State private var rollback = ""
     @State private var icon: InstantActions.Icon = .bolt
     @State private var color: InstantActions.Tint = .accent
@@ -488,12 +493,13 @@ struct InstantActionEditor: View {
     private var fields: InstantActions.ApproveFields {
         InstantActions.ApproveFields(title: title.trimmingCharacters(in: .whitespacesAndNewlines),
                                      host: InstantActions.hostKey(hostName), shell: shell.rawValue, command: InstantActions.normalizedLines(command),
-                                     timeout_s: timeoutS, rollback: rollback.isEmpty ? nil : InstantActions.normalizedLines(rollback),
+                                     timeout_s: timeoutS, as_root: asRoot, sudo_item: sudoItem,
+                                     rollback: rollback.isEmpty ? nil : InstantActions.normalizedLines(rollback),
                                      icon: icon.rawValue, color: color.rawValue)
     }
     private var problems: [InstantActions.Field: String] {
         InstantActions.problems(title: title, host: hostName, shell: shell, command: InstantActions.normalizedLines(command), timeoutS: timeoutS,
-                                rollback: InstantActions.normalizedLines(rollback), os: hosts.loaded ? os : nil)
+                                rollback: InstantActions.normalizedLines(rollback), os: hosts.loaded ? os : nil, asRoot: asRoot, sudoItem: sudoItem)
     }
     /// What the editor would write over what is stored, for the "needs the slide again" line.
     private var changesApproval: Bool {
@@ -516,6 +522,8 @@ struct InstantActionEditor: View {
                         ForEach(offered) { s in Text(InstantActions.shellLabel(s, os: os)).tag(s) }
                     }
                     problem(.shell)
+                    // On Linux and Mac machines; kept in view while it is on and the machine's OS is not known yet.
+                    if InstantActions.rootOffered(os) || asRoot { rootRows }
                 } header: {
                     Text("Where it runs")
                 } footer: {
@@ -609,11 +617,42 @@ struct InstantActionEditor: View {
             }
             .onAppear(perform: load)
             .task { await hosts.load(engine) }
-            .onChange(of: hostName) { _, _ in if !offered.contains(shell) || !(os.map { InstantActions.shellAllowed(shell, os: $0) } ?? true) { shell = .default } }
+            .onChange(of: hostName) { _, _ in
+                if !offered.contains(shell) || !(os.map { InstantActions.shellAllowed(shell, os: $0) } ?? true) { shell = .default }
+                // A machine that runs nothing as root (Windows): the switch is gone, so it is off.
+                if let os, !InstantActions.rootOffered(os) { asRoot = false; sudoItem = "" }
+            }
         }
         #if os(macOS)
         .frame(minWidth: 540, minHeight: 680)
         #endif
+    }
+
+    /// Run as root, and while it is on, the sudo password item with what it is for. Turning it on picks Bash when the
+    /// shell was the default one; turning it off clears the item.
+    @ViewBuilder
+    private var rootRows: some View {
+        Toggle(InstantActions.Texts.asRoot, isOn: Binding(get: { asRoot }, set: { on in
+            asRoot = on
+            if on, shell == .default { shell = .bash }
+            if !on { sudoItem = "" }
+        }))
+        .toggleStyle(.switch)
+        problem(.asRoot)
+        if asRoot {
+            VStack(alignment: .leading, spacing: 6) {
+                LabeledContent(InstantActions.Texts.sudoItem) {
+                    TextField(InstantActions.Texts.sudoItem, text: $sudoItem, prompt: Text("None"))
+                        .multilineTextAlignment(.trailing)
+                        .autocorrectionDisabled()
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        #endif
+                }
+                problem(.sudoItem)
+                Text(InstantActions.Texts.sudoItemHint).font(.footnote).foregroundStyle(.secondary)
+            }
+        }
     }
 
     /// A new identity for the slide each time the fields change, so one that saved and failed can be slid again.
@@ -703,16 +742,20 @@ struct InstantActionEditor: View {
         shell = a.shell
         command = a.command
         timeoutS = a.timeoutS
+        asRoot = a.asRoot
+        sudoItem = a.sudoItem ?? ""
         rollback = a.rollback ?? ""
         icon = a.icon
         color = a.color
     }
 
-    /// Through sync, never saved for running. Only what changed goes for one that exists.
+    /// Through sync, never saved for running. Only what changed goes for one that exists: an empty rollback or sudo
+    /// password item, or Run as root off, is no change to one that never had them.
     private func saveDraft() {
         let f = fields.draft
         if let e = entry {
-            let changed = f.filter { e.fields[$0.key] != $0.value && !($0.key == "rollback" && e.fields[$0.key] == nil && $0.value == "") }
+            let unset: [String: JSONValue] = ["rollback": "", "sudo_item": "", "as_root": false]
+            let changed = f.filter { e.fields[$0.key] != $0.value && !(e.fields[$0.key] == nil && unset[$0.key] == $0.value) }
             if !changed.isEmpty { Task { _ = await engine.update(e.id, fields: changed) } }
         } else {
             Task { _ = await engine.create(kind: .instant_action, space: .personal, fields: f, id: newId) }

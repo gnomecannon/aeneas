@@ -2,10 +2,11 @@ import SwiftUI
 import EACore
 
 /// An instant action pressed in the bottom bar, in Tech, Instant actions or on a machine's page: a sheet over the screen
-/// that is showing, never another screen (CONTRACT.md, Tech: instant actions). Its title and machine, Show command (the
-/// whole command, monospace), how to undo it, then the run: the pre-flight lines in the danger color when the command
-/// is destructive, and "Slide up to run" (in the danger color then), or, while it is not saved for running, why and
-/// "Slide up to save" first. After a run: the result line, the exit code, the time and the output with Copy.
+/// that is showing, never another screen (CONTRACT.md, Tech: instant actions). Its title and machine, the root line for
+/// one that runs as root, Show command (the whole command, monospace), how to undo it, then the run: the pre-flight
+/// lines in the danger color when the command is destructive, and "Slide up to run" (in the danger color then), or,
+/// while it is not saved for running, why and "Slide up to save" first. After a run: the result line, the exit code,
+/// the time and the output with Copy.
 struct InstantActionSheet: View {
     @EnvironmentObject var engine: SyncEngine
     @Environment(\.dismiss) private var dismiss
@@ -54,6 +55,7 @@ struct InstantActionSheet: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(StyleGuard.dashes(a.title)).font(.headline)
                     Text("On \(a.host), \(InstantActions.shellLabel(a.shell, os: hosts.os(of: a.host)))").font(.subheadline).foregroundStyle(.secondary)
+                    if let root = a.rootLine { Text(root).font(.subheadline).foregroundStyle(.secondary) }
                 }
             }
             .accessibilityElement(children: .combine)

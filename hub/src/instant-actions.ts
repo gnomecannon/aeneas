@@ -1,12 +1,12 @@
 import crypto from "node:crypto";
 import {
-  INSTANT_LIMITS, INSTANT_TEXTS, InstantApproveBody, instantClearsApproval, instantShellAllowed, instantShellLabel, instantShellsFor, nowIso, readInstantAction,
+  INSTANT_LIMITS, INSTANT_TEXTS, InstantApproveBody, instantClearsApproval, instantRootProblem, instantShellAllowed, instantShellLabel, instantShellsFor, nowIso, readInstantAction,
   type Entity, type InstantHost, type InstantLastRun, type InstantNeedsApproval, type InstantRun, type InstantRunState, type InstantShell,
 } from "@everythingapp/shared";
 import type { Hub } from "./hub.js";
 import { StoreError } from "./store.js";
-import { findHost, isReadOnly, nonInteractive, redactValues, type ActionRow, type Host, type HostOs, type SecretQuote } from "./ai/hosts.js";
-import { quoteFor } from "./secrets.js";
+import { findHost, isReadOnly, nonInteractive, redactValues, type ActionRow, type Host, type HostOs, type Prepared, type SecretQuote } from "./ai/hosts.js";
+import { quoteFor, secretValue } from "./secrets.js";
 import { detectDestructive } from "./preflight.js";
 import { errCode } from "./logsafe.js";
 
@@ -28,26 +28,89 @@ import { errCode } from "./logsafe.js";
 
 export const INSTANT_DIGEST_TAG = "aeneas-instant-action/1";
 
-/** sha256 of what the owner approved: the action, its machine's identity now, its shell, command and time limit. */
-export function instantDigest(id: string, host: Host, shell: string, command: string, timeoutS: number): string {
-  return crypto.createHash("sha256").update(JSON.stringify([INSTANT_DIGEST_TAG, id, host.name, host.target, host.os, host.local, shell, command, timeoutS])).digest("hex");
+/**
+ * sha256 of what the owner approved: the action, its machine's identity now, its shell, command and time limit, and
+ * for one that runs as root, that and its sudo password item (added at the end, so an action that does not run as
+ * root keeps the digest it had before running as root was possible).
+ */
+export function instantDigest(id: string, host: Host, shell: string, command: string, timeoutS: number, root?: { sudoItem: string }): string {
+  const parts: unknown[] = [INSTANT_DIGEST_TAG, id, host.name, host.target, host.os, host.local, shell, command, timeoutS];
+  if (root) parts.push("root", root.sudoItem);
+  return crypto.createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 }
 
 /** A stored action's shell and time limit, defaults filled in, the way the approve route records them. */
 const shellOf = (f: Record<string, unknown>): InstantShell => (f.shell === "bash" || f.shell === "python" ? f.shell : "default");
 const timeoutOf = (f: Record<string, unknown>): number => (typeof f.timeout_s === "number" ? f.timeout_s : INSTANT_LIMITS.timeoutDefault);
 const commandOf = (f: Record<string, unknown>): string => (typeof f.command === "string" ? f.command : "");
+/** Runs as root, and with which sudo password item ("" for none), as stored; undefined when it does not run as root. */
+const rootOf = (f: Record<string, unknown>): { sudoItem: string } | undefined => (f.as_root === true ? { sudoItem: typeof f.sudo_item === "string" ? f.sudo_item.trim() : "" } : undefined);
+
+/** The first line of an instant action's standard input, before its script; anything before it is not the script. */
+export const INSTANT_MARK = "#aeneas-action";
 
 /**
- * How an action's command runs on a machine of `os`: how its secrets are quoted, and what goes around it once they are
- * filled in. Built at run time and never stored. `default` is the command as it is (commandArgv then gives it sudo -n,
- * SSH, a local login shell or PowerShell, as the assistant's commands get them); `bash` runs it in bash whatever the
- * login shell is; `python` runs it as a Python script.
+ * Blank lines after the sudo password. A wrong password has sudo read a line for each further try (3 by default); these
+ * are what it reads, so no line of the script is ever tried as a password (and sent on to a directory server that
+ * checks passwords). The readers skip them, and the password too when sudo asked none and left it there.
  */
-export function instantWrapper(shell: InstantShell, os: HostOs): { quote: SecretQuote; wrap?: (filled: string) => string } {
-  if (shell === "bash") return { quote: "posix", wrap: (s) => `bash -c ${quoteFor("linux", nonInteractive(s))}` };
-  if (shell === "python") return { quote: "python", wrap: os === "windows" ? pythonOnWindows : (s) => `python3 -c ${quoteFor("linux", s)}` };
-  return { quote: os === "windows" ? "powershell" : "posix" };
+export const INSTANT_SUDO_PAD = "\n".repeat(5);
+
+/**
+ * What runs on the machine for a bash script sent on standard input: it reads all of it, skips every line before the
+ * first mark line, and runs the script with standard input from /dev/null, so neither the script nor a secret in it is
+ * ever on a command line or in a file. No mark runs nothing (exit 125). Written for bash 3.2, the Mac's.
+ */
+export const INSTANT_BASH_READER = [
+  "s=$(cat; printf x); s=${s%x}",
+  `m='${INSTANT_MARK}`,
+  "'",
+  "case $s in",
+  `  "$m"*) s=\${s#"$m"} ;;`,
+  `  *$'\\n'"$m"*) s=\${s#*$'\\n'"$m"} ;;`,
+  "  *) echo 'The script did not arrive.' >&2; exit 125 ;;",
+  "esac",
+  "unset m",
+  'eval "$s" </dev/null',
+].join("\n");
+
+/** INSTANT_BASH_READER for a Python script: read as UTF-8, run as __main__, standard input /dev/null (exit 125 without the mark). */
+export const INSTANT_PYTHON_READER = [
+  "import os, sys",
+  "s = sys.stdin.buffer.read().decode('utf-8')",
+  `m = '${INSTANT_MARK}\\n'`,
+  "if s.startswith(m): s = s[len(m):]",
+  "elif '\\n' + m in s: s = s.split('\\n' + m, 1)[1]",
+  "else: sys.stderr.write('The script did not arrive.\\n'); sys.exit(125)",
+  "d = os.open(os.devnull, os.O_RDONLY); os.dup2(d, 0); os.close(d); sys.stdin = open(os.devnull)",
+  "exec(compile(s, 'instant action', 'exec'), {'__name__': '__main__'})",
+].join("\n");
+
+/**
+ * How an action's command runs on a machine of `os`: how its secrets are quoted, and what it becomes once they are
+ * filled in. Built at run time and never stored. `default` is the command as it is (commandArgv then gives it sudo -n,
+ * SSH, a local login shell or PowerShell, as the assistant's commands get them). On Linux and macOS, `bash` and
+ * `python` send the script on standard input after INSTANT_MARK, read by INSTANT_BASH_READER or INSTANT_PYTHON_READER;
+ * with `root`, that reader runs under `sudo -S -k -p ''` with the sudo password as the first line (`password`, read
+ * from the password manager just before) and INSTANT_SUDO_PAD after it, or under `sudo -n` without one. `python` on Windows is pythonOnWindows.
+ */
+export function instantWrapper(shell: InstantShell, os: HostOs, root = false): { quote: SecretQuote; wrap: (filled: string, password?: string) => Prepared } {
+  if (os === "windows" || shell === "default") {
+    const quote: SecretQuote = shell === "python" ? "python" : os === "windows" ? "powershell" : "posix";
+    return { quote, wrap: (s) => ({ command: shell === "python" ? pythonOnWindows(s) : s }) };
+  }
+  const reader = shell === "bash" ? `bash -c ${quoteFor("linux", INSTANT_BASH_READER)}` : `python3 -c ${quoteFor("linux", INSTANT_PYTHON_READER)}`;
+  return {
+    quote: shell === "python" ? "python" : "posix",
+    wrap: (s, password) => {
+      const script = `${INSTANT_MARK}\n${shell === "bash" ? nonInteractive(s) : s}`;
+      if (!root) return { command: reader, input: script };
+      if (password === undefined) return { command: `sudo -n ${reader}`, input: script };
+      // sudo -S reads one line: a password with a line break in it would leave the rest to the script.
+      if (/[\r\n]/.test(password)) throw new Error("The sudo password has a line break in it, which sudo cannot take.");
+      return { command: `sudo -S -k -p '' ${reader}`, input: `${password}\n${INSTANT_SUDO_PAD}${script}`, values: [password] };
+    },
+  };
 }
 
 /**
@@ -175,18 +238,20 @@ export class InstantActions {
   /** The digest of an action's fields as stored, with its machine as Machines resolves it now; null when it has none. */
   private digestOf(id: string, f: Record<string, unknown>, host: Host | null): string | null {
     const shell = shellOf(f);
-    if (!host || !instantShellAllowed(shell, host.os)) return null;
-    return instantDigest(id, host, shell, commandOf(f), timeoutOf(f));
+    const root = rootOf(f);
+    if (!host || !instantShellAllowed(shell, host.os) || (root && instantRootProblem(shell, host.os))) return null;
+    return instantDigest(id, host, shell, commandOf(f), timeoutOf(f), root);
   }
 
   /**
    * Only reads: shell default or bash, and every part of the command read-only by the assistant's rules for the
-   * machine's OS. Never Python (a script can do anything) and never with a secret (a command naming one always waits).
+   * machine's OS. Never Python (a script can do anything), never with a secret (a command naming one always waits) and
+   * never as root (root reads what no one else may).
    */
   private readsOnly(f: Record<string, unknown>, host: Host | null): boolean {
     const shell = shellOf(f);
     const command = commandOf(f);
-    return !!host && shell !== "python" && instantShellAllowed(shell, host.os) && !/\{\{\s*secret:/i.test(command) && isReadOnly(command, host.os);
+    return !!host && shell !== "python" && !rootOf(f) && instantShellAllowed(shell, host.os) && !/\{\{\s*secret:/i.test(command) && isReadOnly(command, host.os);
   }
 
   private deviceName(deviceId: string | null): string | undefined {
@@ -307,11 +372,16 @@ export class InstantActions {
     if (!instantShellAllowed(f.shell, host.os)) {
       throw new StoreError(422, `${instantShellLabel(f.shell, host.os)} does not run on ${host.name}. Choose ${instantShellsFor(host.os).map((s) => instantShellLabel(s, host.os)).join(" or ")}.`);
     }
+    const root = f.as_root === true ? { sudoItem: f.sudo_item?.trim() ?? "" } : undefined;
+    const rootProblem = root ? instantRootProblem(f.shell, host.os) : null;
+    if (rootProblem) throw new StoreError(422, rootProblem);
     const write: Record<string, unknown> = { title: f.title, host: f.host, shell: f.shell, command: f.command, timeout_s: f.timeout_s, icon: f.icon, color: f.color };
-    // The rollback as shown: none shown is none kept.
-    if (f.rollback) write.rollback = f.rollback;
-    else if (cur && cur.fields.rollback !== undefined) write.rollback = null;
-    const digest = instantDigest(id, host, f.shell, f.command, f.timeout_s);
+    // The rollback, running as root and the sudo password item as shown: none shown is none kept.
+    const keep = (k: string, v: unknown) => { if (v !== undefined) write[k] = v; else if (cur && cur.fields[k] !== undefined) write[k] = null; };
+    keep("rollback", f.rollback || undefined);
+    keep("as_root", root ? true : undefined);
+    keep("sudo_item", root?.sudoItem || undefined);
+    const digest = instantDigest(id, host, f.shell, f.command, f.timeout_s, root);
     const db = this.hub.db;
     db.transaction(() => {
       db.prepare("INSERT INTO instant_approvals (action_id, digest, approved_at, device_id) VALUES (?, ?, ?, ?) ON CONFLICT(action_id) DO UPDATE SET digest = excluded.digest, approved_at = excluded.approved_at, device_id = excluded.device_id")
@@ -401,12 +471,17 @@ export class InstantActions {
     const host = this.machine(a.host);
     if (!host) throw new StoreError(422, `${a.host} is not in Machines any more, so the action cannot run there.`);
     if (!instantShellAllowed(a.shell, host.os)) throw new StoreError(422, `${instantShellLabel(a.shell, host.os)} does not run on ${host.name}.`);
+    const rootProblem = a.as_root ? instantRootProblem(a.shell, host.os) : null;
+    if (rootProblem) throw new StoreError(422, rootProblem);
     const reason = this.needsApproval(id, e, host);
     if (reason) throw new StoreError(409, INSTANT_TEXTS.needsApproval[reason], undefined, { needs_approval: true, reason });
-    const how = instantWrapper(a.shell, host.os);
+    const how = instantWrapper(a.shell, host.os, a.as_root);
+    const item = a.as_root ? a.sudo_item : undefined;
     const started = this.hub.ai.hosts.runApproved({
       sessionId: instantSession(id), host, command: a.command, purpose: `Instant action: ${a.title}`, rollback: a.rollback ?? null, timeoutS: a.timeout_s,
-      lookup: this.readsOnly(e.fields, host), quote: how.quote, wrap: how.wrap,
+      lookup: this.readsOnly(e.fields, host), quote: how.quote,
+      // The sudo password is read from the password manager only now, used once and cut from the output.
+      prepare: async (filled) => how.wrap(filled, item ? await this.sudoPassword(item) : undefined),
       payload: JSON.stringify({ local: host.local, ...(typeof rid === "string" ? { request_id: rid } : {}) }),
     });
     const done = started.done.then(
@@ -420,6 +495,18 @@ export class InstantActions {
     this.healQuietly(id);
     await this.hold(done, this.holdMs);
     return this.answer(id, started.id);
+  }
+
+  /** Reads a password manager item's password in the hub's own process (tests put a stand-in here). */
+  readSecret: (item: string) => Promise<string> = (item) => secretValue(this.hub, item);
+
+  /** The password of a sudo password item, for one run. */
+  private async sudoPassword(item: string): Promise<string> {
+    try {
+      return await this.readSecret(item);
+    } catch (e) {
+      throw new Error(`Could not read the sudo password from ${item}: ${(e as Error).message}`);
+    }
   }
 
   private action(id: string): Entity {

@@ -12,7 +12,7 @@ import { addressKey, factsAbout, findPeople, mergeList, resolvePerson } from "..
 import { relatedItems } from "../related.js";
 import { diaryDay, readDiary } from "../diary.js";
 import type { Entity } from "@everythingapp/shared";
-import { completeTaskPatch, FactCategory, FieldsByKind, GONE_KINDS, INSTANT_ICONS, instantApproved, instantShellAllowed, instantShellLabel, instantShellsFor, invitationList, MUSIC_PROFILE_ID, musicCountsLine, nowIso, organizerName, personFactGroups, personFactKey, readInstantAction, readMusicProfile, replyLine, shownTaskStatus, torrentBytes, type MusicProfile } from "@everythingapp/shared";
+import { completeTaskPatch, FactCategory, FieldsByKind, GONE_KINDS, INSTANT_ICONS, instantApproved, instantRootProblem, instantShellAllowed, instantShellLabel, instantShellsFor, invitationList, MUSIC_PROFILE_ID, musicCountsLine, nowIso, organizerName, personFactGroups, personFactKey, readInstantAction, readMusicProfile, replyLine, shownTaskStatus, torrentBytes, type MusicProfile } from "@everythingapp/shared";
 import type { z } from "zod";
 import type { Config } from "../config.js";
 import type { Store } from "../store.js";
@@ -1746,8 +1746,8 @@ export const TOOLS: ToolDef[] = [
   {
     name: "save_instant_action", writes: true, maxChars: 3000,
     available: (cfg) => cfg.hostActions,
-    description: "Write an instant action: a button in Tech that runs one command on one of {{owner}}'s machines (list_hosts) after a slide. Only when {{owner}} asks for one (a button, a kill switch, one tap to do something). You never save it to run: a card under your reply shows the command, and it runs only after {{owner}} reads it and slides Slide up to save there. You can never run one. To change one, give its id (list_items kind=instant_action). shell: default (PowerShell on Windows, the login shell elsewhere), bash or python. timeout_s: 5 to 3600, 600 when left out. A password goes in as {{secret:Name}}.",
-    parameters: { type: "object", properties: { id: { type: "string" }, title: { type: "string", description: "short, shown on the button" }, host: { type: "string" }, shell: { type: "string", enum: ["default", "bash", "python"] }, command: { type: "string" }, rollback: { type: "string", description: "how to undo it" }, timeout_s: { type: "number" }, icon: { type: "string", enum: [...INSTANT_ICONS] } }, required: ["title", "host", "command"] },
+    description: "Write an instant action: a button in Tech that runs one command on one of {{owner}}'s machines (list_hosts) after a slide. Only when {{owner}} asks for one (a button, a kill switch, one tap to do something). You never save it to run: a card under your reply shows the command, and it runs only after {{owner}} reads it and slides Slide up to save there. You can never run one. To change one, give its id (list_items kind=instant_action). command holds the whole script, every step written out, up to 16000 characters: never a script or file on the machine that would have to be put there first. shell: default (PowerShell on Windows, the login shell elsewhere), bash or python. as_root: true when the script needs root, on Linux and Mac machines only, with shell bash or python (no sudo inside it then); sudo_item: the password manager item whose password sudo needs ({{owner}} names it, or leave it out when sudo asks no password there). timeout_s: 5 to 3600, 600 when left out. A password inside the script goes in as {{secret:Name}}.",
+    parameters: { type: "object", properties: { id: { type: "string" }, title: { type: "string", description: "short, shown on the button" }, host: { type: "string" }, shell: { type: "string", enum: ["default", "bash", "python"] }, command: { type: "string", description: "the whole script" }, as_root: { type: "boolean", description: "run it as root through sudo (Linux and Mac, bash or python)" }, sudo_item: { type: "string", description: "password manager item with the sudo password" }, rollback: { type: "string", description: "how to undo it" }, timeout_s: { type: "number" }, icon: { type: "string", enum: [...INSTANT_ICONS] } }, required: ["title", "host", "command"] },
     run: async (api, a, ctx) => {
       if (!ctx.proposeInstantAction) return { error: "An instant action can only be written in a chat with {{owner}}." };
       if (!ctx.hosts) return { error: "host commands are off" };
@@ -1758,13 +1758,26 @@ export const TOOLS: ToolDef[] = [
       const host = ctx.hosts.host(str(a.host) ?? "");
       const own = ctx.hosts.hosts().filter((h) => !h.helper);
       if (!host || host.helper) return { error: `unknown machine (an instant action runs only on {{owner}}'s own machines); known: ${own.map((h) => h.name).join(", ")}` };
-      const shell = normalize(a.shell, { default: ["powershell", "pwsh", "sh", "shell", "zsh", "login"], bash: [], python: ["python3", "py"] }) ?? "default";
+      // Running as root as asked, else as the action being changed has it.
+      const was = id ? ctx.store.get(id)?.fields : undefined;
+      const root = typeof a.as_root === "boolean" ? a.as_root : a.as_root === "true" ? true : a.as_root === "false" ? false : was?.as_root === true;
+      // The shell named, else the one the action being changed has; root runs bash or python, so bash when none was named.
+      const named = normalize(a.shell, { default: ["powershell", "pwsh", "sh", "shell", "zsh", "login"], bash: [], python: ["python3", "py"] });
+      let shell = named ?? (typeof was?.shell === "string" ? was.shell : "default");
+      if (root && !named && shell === "default") shell = "bash";
       if (!["default", "bash", "python"].includes(shell)) return { error: "shell is default, bash or python" };
+      const rootProblem = root ? instantRootProblem(shell, host.os) : null;
+      if (rootProblem) return { error: rootProblem };
       if (!instantShellAllowed(shell, host.os)) return { error: `${instantShellLabel(shell, host.os)} does not run on ${host.name}; use ${instantShellsFor(host.os).join(" or ")}` };
       const command = typeof a.command === "string" ? a.command.replace(/\r\n?/g, "\n") : "";
       if (!command.trim()) return { error: "command is required" };
       // Only the fields a writer may set: the hub keeps the approval and its display copies, and puts back any other.
       const fields: Record<string, unknown> = { title: str(a.title), host: host.name, shell, command, source: "assistant", source_session: ctx.sessionId.slice(0, 200) };
+      if (root) {
+        fields.as_root = true;
+        // A sudo item named (empty is none), else the one the action being changed has.
+        if (typeof a.sudo_item === "string") fields.sudo_item = a.sudo_item.trim() || null;
+      } else if (was?.as_root !== undefined || was?.sudo_item !== undefined) { fields.as_root = null; fields.sudo_item = null; }
       if (str(a.rollback)) fields.rollback = str(a.rollback);
       if (num(a.timeout_s) !== undefined) fields.timeout_s = Math.round(num(a.timeout_s)!);
       if (str(a.icon)) fields.icon = str(a.icon);
@@ -1780,7 +1793,7 @@ export const TOOLS: ToolDef[] = [
       return {
         status: "waiting_for_owner", id: r.id, host: host.name, command,
         instruction: still
-          ? "Its command, machine, shell and time limit are as {{owner}} saved them, so it stays saved to run; the card under your reply shows it. Say what you changed in one sentence. You cannot run it: it runs only from Tech, Instant actions, with {{owner}}'s slide."
+          ? "Its command, machine, shell, time limit and running as root are as {{owner}} saved them, so it stays saved to run; the card under your reply shows it. Say what you changed in one sentence. You cannot run it: it runs only from Tech, Instant actions, with {{owner}}'s slide."
           : "Not saved to run. The card under your reply shows the command, and it can run only after {{owner}} reads it and slides Slide up to save there; then it runs from Tech, Instant actions, with another slide. Say that plainly in one or two sentences. Never say it was saved to run, approved or ran, and never offer to run it: you cannot.",
       };
     },
@@ -2062,7 +2075,7 @@ export function toolGuide(on: ModuleCheck = () => true, opts: { voiceModel?: boo
     "Memory: when {{owner}} tells you something lasting about themself, their gear, their hosts or their preferences, save it with remember without being asked, then confirm in a few words what you saved; do not start a conversation about it. In troubleshooting, record each result with ledger_update and never suggest anything listed as ruled out." + (on("homelab") ? " When a troubleshooting fix works, or {{owner}} tells you how a host is set up, write it with runbook_note; never for something you only looked up to answer a question. {{owner}} calls these fix notes (on each machine's page under Tech), so say fix notes, not runbook. When {{owner}} says they changed something on a machine themself, write it with journal_entry: it shows in that machine's History." : ""),
     on("web") && has("web_search") && "Facts you do not know: search the web (web_search, then read_web_page on the best result) instead of answering from memory when it is about versions, releases, docs, prices, news, or anything you are unsure of. Name the source. If you still do not know, say so.",
     on("homelab") && has("run_command") && "People {{owner}} helps: their computers are machines too (helping lists them, with the passwords they saved for {{owner}}); when {{owner}} asks about someone's computer or phone, start with helping.",
-    on("homelab") && has("save_instant_action") && "Instant actions: buttons in Tech that run one saved command on a machine after a slide. When {{owner}} asks for one, write it with save_instant_action; a card under your reply shows it, and it runs only once {{owner}} slides Slide up to save there. You can never save one to run or run one: never say it was saved to run, approved or ran.",
+    on("homelab") && has("save_instant_action") && "Instant actions: buttons in Tech that run one saved command on a machine after a slide. When {{owner}} asks for one, write it with save_instant_action, the whole script in it (never one it would have to find on the machine), as root when it needs root; a card under your reply shows it, and it runs only once {{owner}} slides Slide up to save there. You can never save one to run or run one: never say it was saved to run, approved or ran.",
     on("homelab") && has("start_torrent") && "Torrents: when {{owner}} asks to download something by torrent, use the link they gave, or look on the site they named; otherwise find the project's own download page and use its torrent (torrent_links, then start_torrent). The card under your reply starts nothing until {{owner}} taps Start: never say it started. torrent_status says what is downloading.",
     on("homelab") && has("run_command") && "Machines: you can run commands on {{owner}}'s hosts with run_command (list_hosts names them). Check before advising: look at status, logs and config yourself rather than asking them to paste it. Read-only commands run at once: run them yourself, as many as the question needs, and never ask first or describe one as waiting. A change waits for their approval: propose it with run_command, say in a sentence or two what it changes and why, then stop. They approve it in the app with one gesture, and a plain yes typed back runs it too; any other reply sets it aside. Asking for a yes in words without proposing the command gives them nothing to approve. Changes go into that machine's History automatically; a command that needs approval but only reads, counts or lists gets lookup=true, so it stays out.",
     "The hub's own software: when {{owner}} asks about updates or to update the hub (you, the app's server), use update_hub. The apps on their devices (the Windows, Android, iPhone, Mac and Watch apps): update_apps, which also says which version each one runs.",

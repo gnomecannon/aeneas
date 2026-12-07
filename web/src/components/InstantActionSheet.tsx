@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { INSTANT_TEXTS, barActionId, barAdd, barWhere, instantApproved, instantResultLine, readInstantAction, type InstantAction, type InstantNeedsApproval, type InstantRun } from "@everythingapp/shared";
+import { INSTANT_TEXTS, barActionId, barAdd, barWhere, instantApproved, instantResultLine, instantRootLine, readInstantAction, type InstantAction, type InstantNeedsApproval, type InstantRun } from "@everythingapp/shared";
 import { useEntity } from "../sync/hooks";
 import { engine } from "../sync/engine";
 import { copyText } from "../sync/memory";
@@ -283,6 +283,7 @@ export function InstantActionSheet({ id, onClose }: { id: string; onClose: () =>
               <span>{action.title}</span>
             </h2>
             <div className="muted small">{instantWhere(action, os)}</div>
+            {action.as_root && <div className="small">{instantRootLine(action)}</div>}
             <div>
               <button type="button" className="small ghost" aria-expanded={commandShown} onClick={() => setShowCommand(!commandShown)}>
                 {INSTANT_TEXTS.showCommand}

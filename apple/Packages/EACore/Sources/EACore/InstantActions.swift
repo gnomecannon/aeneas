@@ -14,6 +14,8 @@ public enum InstantActions {
         public static let host = 100
         public static let command = 16_000
         public static let rollback = 2_000
+        /// The name of the password manager item whose password sudo gets (`sudo_item`).
+        public static let sudoItem = 200
         public static let timeoutMin = 5
         public static let timeoutMax = 3_600
         public static let timeoutDefault = 600
@@ -104,6 +106,31 @@ public enum InstantActions {
         }
     }
 
+    // MARK: running as root
+
+    /// Why an action cannot run as root with this shell on a machine of this OS, or nil when it can (`as_root`, since
+    /// 2026-12-07): through sudo, on Linux and macOS, with Bash or Python, whose script goes on standard input.
+    public static func rootProblem(_ shell: Shell, os: String?) -> String? {
+        if os == "windows" { return "Run as root is for Linux and Mac machines. On Windows, an administrator's SSH session already runs as administrator." }
+        if !rootOffered(os) { return "Run as root is for Linux and Mac machines." }
+        if shell != .bash && shell != .python { return rootShellProblem }
+        return nil
+    }
+
+    static let rootShellProblem = "Run as root runs Bash or Python. Choose one of them as the shell."
+
+    /// Whether a machine of this OS can run actions as root at all: the editor shows the switch only then.
+    public static func rootOffered(_ os: String?) -> Bool { os == "linux" || os == "macos" }
+
+    /// The line the sheet and the assistant's card show for an `as_root` action: "Runs as root, with the sudo password
+    /// from Storage sudo." or "Runs as root. sudo must ask no password on nas." Nil when it does not run as root.
+    public static func rootLine(asRoot: Bool, sudoItem: String?, host: String?) -> String? {
+        guard asRoot else { return nil }
+        let item = sudoItem.map(trimmed) ?? ""
+        if !item.isEmpty { return "Runs as root, with the sudo password from \(item)." }
+        return "Runs as root. sudo must ask no password on \(host.flatMap { $0.isEmpty ? nil : $0 } ?? "its machine")."
+    }
+
     // MARK: what a command, a rollback, a title or a machine name may hold
 
     public struct TextIssue: Equatable, Sendable {
@@ -118,9 +145,9 @@ public enum InstantActions {
 
     /// The fields the messages name.
     public enum Field: String, Sendable {
-        case title, machineName = "machine name", command, rollback
-        /// Only the editor names these two: the hub's messages never do.
-        case shell, timeLimit = "time limit"
+        case title, machineName = "machine name", command, rollback, sudoItem = "sudo password item"
+        /// Only the editor names these: the hub's messages never do.
+        case shell, timeLimit = "time limit", asRoot = "run as root"
     }
 
     /// Control characters but line feed and tab: C0, DEL and C1. A pasted `\r\n` is turned into `\n` before saving.
@@ -196,8 +223,10 @@ public enum InstantActions {
     }
 
     /// What the editor says under each field before anything is sent, keyed by field; empty when the hub would take it.
-    /// The machine's OS (from `GET /instant-actions/hosts`) says which shells it offers; nil when it is not known.
-    public static func problems(title: String, host: String, shell: Shell, command: String, timeoutS: Int, rollback: String, os: String?) -> [Field: String] {
+    /// The machine's OS (from `GET /instant-actions/hosts`) says which shells it offers, and whether it runs anything as
+    /// root; nil when it is not known, and then only the shell is checked for running as root.
+    public static func problems(title: String, host: String, shell: Shell, command: String, timeoutS: Int, rollback: String, os: String?,
+                                asRoot: Bool = false, sudoItem: String = "") -> [Field: String] {
         var out: [Field: String] = [:]
         let t = trimmed(title)
         if t.isEmpty { out[.title] = "Give it a title." }
@@ -213,6 +242,12 @@ public enum InstantActions {
         if rollback.utf16.count > Limits.rollback { out[.rollback] = "The rollback is longer than 2,000 characters." }
         else if let i = textIssue(rollback, lines: true, secrets: true) { out[.rollback] = issueMessage(.rollback, i) }
         if !(Limits.timeoutMin...Limits.timeoutMax).contains(timeoutS) { out[.timeLimit] = "The time limit is from 5 seconds to 1 hour." }
+        if asRoot {
+            if let p = os.map({ rootProblem(shell, os: $0) }) ?? (shell == .default ? rootShellProblem : nil) { out[.asRoot] = p }
+            let item = trimmed(sudoItem)
+            if item.utf16.count > Limits.sudoItem { out[.sudoItem] = "The sudo password item is longer than 200 characters." }
+            else if let i = textIssue(item, lines: false, secrets: true) { out[.sudoItem] = issueMessage(.sudoItem, i) }
+        }
         return out
     }
 
@@ -231,15 +266,18 @@ public enum InstantActions {
     // MARK: approval
 
     /// The fields the approval covers (with the action's id and its machine's identity): changing one takes it away.
-    public static let approvalFields = ["host", "shell", "command", "timeout_s"]
+    public static let approvalFields = ["host", "shell", "command", "timeout_s", "as_root", "sudo_item"]
 
-    /// A field the approval covers, as the hub stores it: a machine name trimmed and lowercased, the defaults filled in.
+    /// A field the approval covers, as the hub stores it: a machine name trimmed and lowercased, the defaults filled in,
+    /// running as root only when it is `true`, and the sudo password item trimmed ("" for none).
     static func approvalValue(_ key: String, _ v: JSONValue?) -> JSONValue? {
         let given = v.flatMap { $0.isNull ? nil : $0 }
         switch key {
         case "host": return given?.stringValue.map { .string(hostKey($0)) } ?? given
         case "shell": return given ?? .string(Shell.default.rawValue)
         case "timeout_s": return given ?? .number(Double(Limits.timeoutDefault))
+        case "as_root": return .bool(given == .bool(true))
+        case "sudo_item": return .string(given?.stringValue.map(trimmed) ?? "")
         default: return given
         }
     }
@@ -315,6 +353,10 @@ public enum InstantActions {
         public var shell: Shell
         public var command: String
         public var timeoutS: Int
+        /// Runs as root through sudo (Linux and macOS, Bash or Python; `rootProblem`).
+        public var asRoot: Bool
+        /// With `asRoot` only: the password manager item whose password sudo gets, trimmed. Nil: sudo asks none.
+        public var sudoItem: String?
         public var rollback: String?
         public var icon: Icon
         public var color: Tint
@@ -342,6 +384,8 @@ public enum InstantActions {
             } else {
                 timeoutS = Limits.timeoutDefault
             }
+            asRoot = f["as_root"] == .bool(true)
+            sudoItem = asRoot ? f["sudo_item"]?.stringValue.map(InstantActions.trimmed).flatMap { $0.isEmpty ? nil : $0 } : nil
             icon = f["icon"]?.stringValue.flatMap(Icon.init(rawValue:)) ?? .bolt
             color = f["color"]?.stringValue.flatMap(Tint.init(rawValue:)) ?? .accent
             source = f["source"]?.stringValue == "assistant" ? "assistant" : "owner"
@@ -361,34 +405,74 @@ public enum InstantActions {
 
         /// The fields the approve route takes: exactly what the owner sees when they slide.
         public var approveFields: ApproveFields {
-            ApproveFields(title: title, host: host, shell: shell.rawValue, command: command, timeout_s: timeoutS, rollback: rollback, icon: icon.rawValue, color: color.rawValue)
+            ApproveFields(title: title, host: host, shell: shell.rawValue, command: command, timeout_s: timeoutS, as_root: asRoot, sudo_item: sudoItem,
+                          rollback: rollback, icon: icon.rawValue, color: color.rawValue)
         }
+
+        /// The sheet's and the assistant card's line for one that runs as root, or nil.
+        public var rootLine: String? { InstantActions.rootLine(asRoot: asRoot, sudoItem: sudoItem, host: host) }
 
         /// The last-run line of the list and the machine's page.
         public var lastRunLine: String { InstantActions.resultLine(lastRun.map { RunFacts($0, host: host) }, timeoutS: Double(timeoutS)) }
     }
 
-    /// The body of `POST /instant-actions/:id/approve`'s `fields`.
+    /// The body of `POST /instant-actions/:id/approve`'s `fields`. `as_root` is sent only when it is true, and
+    /// `sudo_item` only with it and not empty, so one that does not run as root sends what it did before.
     public struct ApproveFields: Codable, Equatable, Sendable {
         public var title: String
         public var host: String
         public var shell: String
         public var command: String
         public var timeout_s: Int
+        public var as_root: Bool
+        /// Only with `as_root`: trimmed, nil when empty.
+        public var sudo_item: String?
         public var rollback: String?
         public var icon: String?
         public var color: String?
 
-        public init(title: String, host: String, shell: String, command: String, timeout_s: Int, rollback: String? = nil, icon: String? = nil, color: String? = nil) {
+        public init(title: String, host: String, shell: String, command: String, timeout_s: Int, as_root: Bool = false, sudo_item: String? = nil,
+                    rollback: String? = nil, icon: String? = nil, color: String? = nil) {
             self.title = title; self.host = host; self.shell = shell; self.command = command; self.timeout_s = timeout_s
+            self.as_root = as_root
+            self.sudo_item = as_root ? sudo_item.map(InstantActions.trimmed).flatMap { $0.isEmpty ? nil : $0 } : nil
             self.rollback = rollback; self.icon = icon; self.color = color
         }
 
+        enum CodingKeys: String, CodingKey { case title, host, shell, command, timeout_s, as_root, sudo_item, rollback, icon, color }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            self.init(title: try c.decode(String.self, forKey: .title), host: try c.decode(String.self, forKey: .host),
+                      shell: try c.decode(String.self, forKey: .shell), command: try c.decode(String.self, forKey: .command),
+                      timeout_s: try c.decode(Int.self, forKey: .timeout_s), as_root: (try c.decodeIfPresent(Bool.self, forKey: .as_root)) ?? false,
+                      sudo_item: try c.decodeIfPresent(String.self, forKey: .sudo_item), rollback: try c.decodeIfPresent(String.self, forKey: .rollback),
+                      icon: try c.decodeIfPresent(String.self, forKey: .icon), color: try c.decodeIfPresent(String.self, forKey: .color))
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(title, forKey: .title)
+            try c.encode(host, forKey: .host)
+            try c.encode(shell, forKey: .shell)
+            try c.encode(command, forKey: .command)
+            try c.encode(timeout_s, forKey: .timeout_s)
+            if as_root {
+                try c.encode(true, forKey: .as_root)
+                if let item = sudo_item.map(InstantActions.trimmed), !item.isEmpty { try c.encode(item, forKey: .sudo_item) }
+            }
+            try c.encodeIfPresent(rollback, forKey: .rollback)
+            try c.encodeIfPresent(icon, forKey: .icon)
+            try c.encodeIfPresent(color, forKey: .color)
+        }
+
         /// The same fields for Save as draft, which writes through sync (the owner wrote it last, so `source` is theirs).
-        /// An empty rollback is sent as "" so it clears one that was there.
+        /// An empty rollback is sent as "" so it clears one that was there; so is an item when it does not run as root,
+        /// and `as_root` goes as false so turning it off is written.
         public var draft: [String: JSONValue] {
             ["title": .string(title), "host": .string(host), "shell": .string(shell), "command": .string(command),
-             "timeout_s": .number(Double(timeout_s)), "rollback": .string(rollback ?? ""), "icon": .string(icon ?? Icon.bolt.rawValue),
+             "timeout_s": .number(Double(timeout_s)), "as_root": .bool(as_root), "sudo_item": .string(as_root ? (sudo_item.map(InstantActions.trimmed) ?? "") : ""),
+             "rollback": .string(rollback ?? ""), "icon": .string(icon ?? Icon.bolt.rawValue),
              "color": .string(color ?? Tint.accent.rawValue), "source": .string("owner")]
         }
     }
@@ -525,6 +609,9 @@ public enum InstantActions {
         public static let assistantWrote = "The assistant wrote this. Read it before you save it."
         public static let savedFromChat = "Saved. Run it from Tech, Instant actions."
         public static let notRun = "Not run yet."
+        public static let asRoot = "Run as root"
+        public static let sudoItem = "sudo password"
+        public static let sudoItemHint = "The password manager item whose password sudo gets, only when it runs. Leave it empty when sudo asks no password on this machine."
 
         public static func needsApproval(_ reason: NeedsApproval) -> String {
             switch reason {
@@ -538,7 +625,7 @@ public enum InstantActions {
         public static let intro = "Buttons that each run one saved command on one of your machines. Every press needs a slide, and a command runs only as you saved it."
         public static let inBar = "In the bottom bar"
         public static let added = "Added to the bottom bar."
-        public static let willNeedSlide = "Changing the machine, shell, command or time limit means it needs the slide again before it runs."
+        public static let willNeedSlide = "Changing the machine, shell, command, time limit, Run as root or sudo password means it needs the slide again before it runs."
         public static let notStarted = "The hub did not start it. Slide again to run it."
         public static let unknownRun = "The hub did not answer, so it is not known whether it ran. Look at its recent runs before you slide again."
         public static let recentRuns = "Recent runs"

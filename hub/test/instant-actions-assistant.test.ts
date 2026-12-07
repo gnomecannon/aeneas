@@ -181,6 +181,35 @@ test("instant actions from the assistant: what it writes is checked as the owner
   } finally { done(t); }
 });
 
+test("instant actions from the assistant: the whole script in the action, as root when it needs it, never on Windows", async () => {
+  const t = setup();
+  try {
+    const ctx = () => chatCtx(t, "Make a button that stops the torrent server as root");
+    const script = "set -e\nsystemctl stop transmission-daemon\nzfs unmount pool/torrent";
+    // Root with no shell named runs bash; the sudo item goes in trimmed.
+    const made = await save(t, ctx(), { title: "Stop torrents", host: "nas", command: script, as_root: true, sudo_item: " Storage sudo " });
+    assert.equal(made.out.status, "waiting_for_owner");
+    const e = t.hub.store.get(made.out.id)!;
+    assert.deepEqual([e.fields.shell, e.fields.as_root, e.fields.sudo_item, e.fields.command, e.fields.approved_at], ["bash", true, "Storage sudo", script, undefined]);
+    // A change that names neither keeps both, and the shell; as_root false takes both away.
+    await save(t, ctx(), { id: made.out.id, title: "Stop torrents now", host: "nas", command: script });
+    const kept = t.hub.store.get(made.out.id)!;
+    assert.deepEqual([kept.fields.shell, kept.fields.as_root, kept.fields.sudo_item], ["bash", true, "Storage sudo"]);
+    await save(t, ctx(), { id: made.out.id, title: "Stop torrents", host: "nas", command: script, as_root: false });
+    const plain = t.hub.store.get(made.out.id)!;
+    assert.deepEqual([plain.fields.as_root, plain.fields.sudo_item], [undefined, undefined]);
+    // Windows, and the default shell named, are refused with the shared words.
+    const win = await save(t, chatCtx(t, "Make a button for that"), { title: "Admin", host: "desk-pc", command: "Get-Date", as_root: true });
+    assert.match(win.out.error, /Run as root is for Linux and Mac machines\. On Windows/);
+    const dflt = await save(t, chatCtx(t, "Make a button for that"), { title: "Who", host: "nas", shell: "default", command: "id -u", as_root: true });
+    assert.match(dflt.out.error, /Choose one of them as the shell/);
+    // The tool tells the model to carry the whole script.
+    const tool = availableTools(t.hub.cfg).find((x) => x.name === "save_instant_action")!;
+    assert.match(tool.description, /whole script/);
+    assert.match(tool.description, /never a script or file on the machine/);
+  } finally { done(t); }
+});
+
 test("instant actions from the assistant: a change to an approved one takes the approval away; naming the same command keeps it", async () => {
   const t = setup();
   try {

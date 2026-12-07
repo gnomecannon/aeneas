@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { INSTANT_TEXTS, instantResultLine, type InstantHost, type InstantRun } from "@everythingapp/shared";
 import { deviceKey, makeHub, TOKEN, type TestHub } from "./helpers.js";
-import { instantDigest, instantWrapper } from "../src/instant-actions.js";
+import { INSTANT_BASH_READER, INSTANT_MARK, INSTANT_PYTHON_READER, INSTANT_SUDO_PAD, instantDigest, instantWrapper } from "../src/instant-actions.js";
 import { quoteSecret, SECRET_REF, shellQuote } from "../src/secrets.js";
 import { refuseToolCall } from "../src/ai/api-guard.js";
 import { loadConfig } from "../src/config.js";
@@ -22,7 +22,7 @@ const MACHINES = [
   { name: "desk-pc", ssh: "robin@desk-pc.lan", os: "windows" },
 ];
 
-type Call = { host: string; command: string; timeoutS: number };
+type Call = { host: string; command: string; timeoutS: number; input?: string };
 
 function setup(opts: { result?: (call: Call) => RunResult | Promise<RunResult>; hub?: Record<string, unknown> } = {}): TestHub & { calls: Call[] } {
   const t = makeHub(opts.hub);
@@ -30,8 +30,8 @@ function setup(opts: { result?: (call: Call) => RunResult | Promise<RunResult>; 
   t.hub.cfg.hostsFile = path.join(t.dir, "hosts.json");
   t.hub.ai.hosts.forget();
   const calls: Call[] = [];
-  t.hub.ai.hosts.runner = async (host: Host, command: string, timeoutS: number) => {
-    const call = { host: host.name, command, timeoutS };
+  t.hub.ai.hosts.runner = async (host: Host, command: string, timeoutS: number, meta) => {
+    const call: Call = { host: host.name, command, timeoutS, ...(meta?.input !== undefined ? { input: meta.input } : {}) };
     calls.push(call);
     return opts.result ? opts.result(call) : { exit_code: 0, output: "ok", timed_out: false, ms: 2100 };
   };
@@ -58,6 +58,11 @@ test("instant actions: the digest is the contract's, of the machine as Machines 
   assert.notEqual(instantDigest("id-1", { ...host, os: "macos" }, "bash", "uptime", 60), want);
   assert.notEqual(instantDigest("id-1", { ...host, local: true }, "bash", "uptime", 60), want);
   assert.notEqual(instantDigest("id-2", host, "bash", "uptime", 60), want);
+  // Running as root adds "root" and the sudo password item at the end; an action that does not keeps its digest.
+  const root = crypto.createHash("sha256").update(JSON.stringify(["aeneas-instant-action/1", "id-1", "nas", "admin@nas.lan", "linux", false, "bash", "uptime", 60, "root", "Storage sudo"])).digest("hex");
+  assert.equal(instantDigest("id-1", host, "bash", "uptime", 60, { sudoItem: "Storage sudo" }), root);
+  assert.notEqual(instantDigest("id-1", host, "bash", "uptime", 60, { sudoItem: "" }), root);
+  assert.equal(instantDigest("id-1", host, "bash", "uptime", 60, undefined), want);
 });
 
 test("instant actions: the machines an action may run on, with the shells each offers; a helped person's computer is not one", async () => {
@@ -264,18 +269,23 @@ test("instant actions: wrappers are made at run time for each shell and system, 
       quotes.push(quote ?? "none");
       return { command: command.replace(SECRET_REF, () => quoteSecret(quote ?? shellQuote(host.os), SECRET)), values: [SECRET] };
     };
-    const cases: [Record<string, unknown>, (c: string) => void][] = [
-      [{ host: "nas", shell: "default", command: "sudo mount -a && echo {{secret:Mount}}" }, (c) => assert.equal(c, `sudo mount -a && echo 'pa'\\''ss"w$rd'`)],
-      [{ host: "nas", shell: "bash", command: "sudo reboot" }, (c) => assert.equal(c, "bash -c 'sudo -n reboot'")],
-      [{ host: "nas", shell: "bash", command: "echo {{secret:Mount}}" }, (c) => assert.equal(c, `bash -c 'echo '\\''pa'\\''\\'\\'''\\''ss"w$rd'\\'''`)],
-      [{ host: "nas", shell: "python", command: "p = {{secret:Mount}}\nprint('ok')" }, (c) => assert.equal(c, `python3 -c 'p = "pa'\\''ss\\"w$rd"\nprint('\\''ok'\\'')'`)],
-      [{ host: "desk-pc", shell: "default", command: "Restart-Service Spooler; '{{secret:Mount}}'" }, (c) => assert.equal(c, `Restart-Service Spooler; ''pa''ss"w$rd''`)],
+    // bash and python on Linux and macOS: the line that runs is the reader alone, and the script goes on standard input.
+    const BASH = `bash -c ${quoteSecret("posix", INSTANT_BASH_READER)}`;
+    const PY = `python3 -c ${quoteSecret("posix", INSTANT_PYTHON_READER)}`;
+    const cases: [Record<string, unknown>, (c: string, input?: string) => void][] = [
+      [{ host: "nas", shell: "default", command: "sudo mount -a && echo {{secret:Mount}}" }, (c, i) => { assert.equal(c, `sudo mount -a && echo 'pa'\\''ss"w$rd'`); assert.equal(i, undefined); }],
+      [{ host: "nas", shell: "bash", command: "sudo reboot" }, (c, i) => { assert.equal(c, BASH); assert.equal(i, `${INSTANT_MARK}\nsudo -n reboot`); }],
+      [{ host: "nas", shell: "bash", command: "echo {{secret:Mount}}" }, (c, i) => { assert.equal(c, BASH); assert.equal(i, `${INSTANT_MARK}\necho 'pa'\\''ss"w$rd'`); }],
+      [{ host: "nas", shell: "python", command: "p = {{secret:Mount}}\nprint('ok')" }, (c, i) => { assert.equal(c, PY); assert.equal(i, `${INSTANT_MARK}\np = "pa'ss\\"w$rd"\nprint('ok')`); }],
+      [{ host: "desk-pc", shell: "default", command: "Restart-Service Spooler; '{{secret:Mount}}'" }, (c, i) => { assert.equal(c, `Restart-Service Spooler; ''pa''ss"w$rd''`); assert.equal(i, undefined); }],
     ];
     for (const [over, check] of cases) {
       const id = crypto.randomUUID();
       await approve(t, id, over);
       assert.equal((await run(t, id)).status, 200, JSON.stringify(over));
-      check(t.calls.at(-1)!.command);
+      check(t.calls.at(-1)!.command, t.calls.at(-1)!.input);
+      // The secret is never on the line that runs: the machine's process list never shows it.
+      if (over.shell !== "default") assert.ok(!t.calls.at(-1)!.command.includes("w$rd"));
       // The run and the journal keep the command as saved, with the secret's name and never its value.
       const row = t.hub.chatDb.prepare("SELECT command FROM ai_actions WHERE session_id = ? ORDER BY created_at DESC LIMIT 1").get(`instant-${id}`) as { command: string };
       assert.equal(row.command, over.command);
@@ -294,9 +304,9 @@ test("instant actions: wrappers are made at run time for each shell and system, 
     assert.equal(Buffer.from(b64, "base64").toString("utf8"), `import os\nprint(${JSON.stringify(SECRET)})`);
     assert.equal(quotes.at(-1), "python");
     // The wrappers themselves.
-    assert.equal(instantWrapper("default", "linux").wrap, undefined);
+    assert.deepEqual(instantWrapper("default", "linux").wrap("uptime"), { command: "uptime" });
     assert.equal(instantWrapper("default", "windows").quote, "powershell");
-    assert.equal(instantWrapper("python", "macos").wrap!("print(1)"), "python3 -c 'print(1)'");
+    assert.deepEqual(instantWrapper("python", "macos").wrap("print(1)"), { command: PY, input: `${INSTANT_MARK}\nprint(1)` });
   } finally { t.cleanup(); }
 });
 
@@ -324,6 +334,90 @@ test("instant actions: a secret that does not fill fails the run with the reason
     assert.equal(entity(t, id).fields.last_run && (entity(t, id).fields.last_run as { state: string }).state, "failed");
     // It is not left going: the next press runs again.
     assert.equal((await run(t, id)).status, 200);
+  } finally { t.cleanup(); }
+});
+
+test("instant actions: running as root sends the sudo password, read only then, and the script on standard input, never on a command line", async () => {
+  const PASSWORD = "correct horse battery";
+  const t = setup({ result: (c) => ({ exit_code: 0, output: `echoed ${PASSWORD} by mistake`, timed_out: false, ms: 10 }) });
+  try {
+    const reads: string[] = [];
+    t.hub.instant.readSecret = async (item) => { reads.push(item); return PASSWORD; };
+    const BASH = `bash -c ${quoteSecret("posix", INSTANT_BASH_READER)}`;
+    const PY = `python3 -c ${quoteSecret("posix", INSTANT_PYTHON_READER)}`;
+    const id = crypto.randomUUID();
+    const saved = await json<{ action: { fields: Record<string, unknown> } }>(await approve(t, id, { shell: "bash", command: "df -h /", as_root: true, sudo_item: "  Storage sudo  " }));
+    assert.deepEqual([saved.action.fields.as_root, saved.action.fields.sudo_item], [true, "Storage sudo"]);
+    // A command that only reads is still no lookup as root: root reads what no one else may.
+    assert.deepEqual([saved.action.fields.reads_only, saved.action.fields.risk], [false, "medium"]);
+    const nas = t.hub.ai.hosts.host("nas")!;
+    const row = t.hub.db.prepare("SELECT digest FROM instant_approvals WHERE action_id = ?").get(id) as { digest: string };
+    assert.equal(row.digest, instantDigest(id, nas, "bash", "df -h /", 120, { sudoItem: "Storage sudo" }));
+    assert.deepEqual(reads, [], "nothing is read from the password manager when it is saved");
+    const r = await json<{ run: InstantRun }>(await run(t, id));
+    assert.equal(r.run.state, "done");
+    assert.deepEqual(reads, ["Storage sudo"]);
+    const call = t.calls.at(-1)!;
+    assert.equal(call.command, `sudo -S -k -p '' ${BASH}`);
+    assert.equal(call.input, `${PASSWORD}\n${INSTANT_SUDO_PAD}${INSTANT_MARK}\ndf -h /`);
+    // The password is cut from the output, in the run and its stored row.
+    const full = (await json<{ run: InstantRun }>(await t.api(`/instant-actions/${id}/runs/${r.run.id}`))).run;
+    assert.equal(full.output, "echoed [secret] by mistake");
+    // Python as root; and without a sudo password item, sudo -n and no password line.
+    const py = crypto.randomUUID();
+    await approve(t, py, { shell: "python", command: "print(1)", as_root: true, sudo_item: "Storage sudo" });
+    await run(t, py);
+    assert.deepEqual([t.calls.at(-1)!.command, t.calls.at(-1)!.input], [`sudo -S -k -p '' ${PY}`, `${PASSWORD}\n${INSTANT_SUDO_PAD}${INSTANT_MARK}\nprint(1)`]);
+    const nopw = crypto.randomUUID();
+    const plain = await json<{ action: { fields: Record<string, unknown> } }>(await approve(t, nopw, { shell: "bash", command: "id -u", as_root: true, sudo_item: "" }));
+    assert.deepEqual([plain.action.fields.as_root, plain.action.fields.sudo_item], [true, undefined]);
+    await run(t, nopw);
+    assert.deepEqual([t.calls.at(-1)!.command, t.calls.at(-1)!.input], [`sudo -n ${BASH}`, `${INSTANT_MARK}\nid -u`]);
+    assert.deepEqual(reads, ["Storage sudo", "Storage sudo"]);
+    // Saved again without running as root: neither field is kept, and the digest is the plain one.
+    const back = await json<{ action: { fields: Record<string, unknown> } }>(await approve(t, nopw, { shell: "bash", command: "id -u" }, false));
+    assert.deepEqual([back.action.fields.as_root, back.action.fields.sudo_item], [undefined, undefined]);
+    assert.equal((t.hub.db.prepare("SELECT digest FROM instant_approvals WHERE action_id = ?").get(nopw) as { digest: string }).digest, instantDigest(nopw, nas, "bash", "id -u", 120));
+    await run(t, nopw);
+    assert.deepEqual([t.calls.at(-1)!.command, t.calls.at(-1)!.input], [BASH, `${INSTANT_MARK}\nid -u`]);
+  } finally { t.cleanup(); }
+});
+
+test("instant actions: running as root is refused where it cannot run, and changing it or its sudo item takes the approval away", async () => {
+  const t = setup();
+  try {
+    t.hub.instant.readSecret = async () => "pw-one";
+    const win = await approve(t, crypto.randomUUID(), { host: "desk-pc", shell: "python", command: "print(1)", as_root: true });
+    assert.equal(win.status, 422);
+    assert.match((await json(win)).error, /Run as root is for Linux and Mac machines\. On Windows/);
+    const dflt = await approve(t, crypto.randomUUID(), { shell: "default", command: "id -u", as_root: true });
+    assert.equal(dflt.status, 422);
+    assert.match((await json(dflt)).error, /Choose one of them as the shell/);
+    const id = crypto.randomUUID();
+    for (const [k, v] of [["sudo_item", "Other sudo"], ["as_root", false], ["shell", "default"]] as const) {
+      await approve(t, id, { shell: "bash", command: "id -u", as_root: true, sudo_item: "Storage sudo" }, true);
+      assert.ok(entity(t, id).fields.approved_at, k);
+      await t.api(`/entities/${id}`, { method: "PATCH", json: { fields: { [k]: v } } });
+      assert.equal(entity(t, id).fields.approved_at, undefined, k);
+      const r = await run(t, id);
+      // Root with the default shell cannot run at all: the run says why, as for a shell the machine does not offer.
+      if (k === "shell") { assert.equal(r.status, 422); assert.match((await json(r)).error, /Choose one of them as the shell/); continue; }
+      assert.equal(r.status, 409, k);
+      assert.equal((await json(r)).reason, "changed", k);
+    }
+    // A sudo password the password manager cannot give fails the run with the reason, and nothing runs.
+    await approve(t, id, { shell: "bash", command: "id -u", as_root: true, sudo_item: "Storage sudo" });
+    const before = t.calls.length;
+    t.hub.instant.readSecret = async () => { throw new Error("\"Storage sudo\" is not an item that may be used"); };
+    const failed = (await json<{ run: InstantRun }>(await run(t, id))).run;
+    assert.equal(failed.state, "failed");
+    assert.match(String((await json<{ run: InstantRun }>(await t.api(`/instant-actions/${id}/runs/${failed.id}`))).run.output), /^Could not read the sudo password from Storage sudo: "Storage sudo" is not an item/);
+    // A password with a line break would leave the rest of it to the script: refused.
+    t.hub.instant.readSecret = async () => "one\ntwo";
+    const broken = (await json<{ run: InstantRun }>(await run(t, id))).run;
+    assert.equal(broken.state, "failed");
+    assert.match(String((await json<{ run: InstantRun }>(await t.api(`/instant-actions/${id}/runs/${broken.id}`))).run.output), /line break/);
+    assert.equal(t.calls.length, before, "nothing ran");
   } finally { t.cleanup(); }
 });
 

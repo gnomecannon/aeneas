@@ -1548,9 +1548,10 @@ private struct OptionRowStyle: ButtonStyle {
 #endif
 
 /// An instant action the assistant wrote in a reply (`save_instant_action`), never saved for running: the card under
-/// the reply says so, shows what it runs and where (the command, machine, shell and time limit, how to undo it, and the
-/// pre-flight lines when it is destructive), and has the slide that saves it for running with exactly those fields.
-/// Once saved: where to run it from, and Add to bottom bar. The card reads the action itself, so a later change shows.
+/// the reply says so, shows what it runs and where (the command, machine, the root line when it runs as root, shell and
+/// time limit, how to undo it, and the pre-flight lines when it is destructive), and has the slide that saves it for
+/// running with exactly those fields. Once saved: where to run it from, and Add to bottom bar. The card reads the action
+/// itself, so a later change shows.
 struct InstantActionCard: View {
     @EnvironmentObject var engine: SyncEngine
     @ObservedObject private var hosts = InstantHosts.shared
@@ -1599,6 +1600,13 @@ struct InstantActionCard: View {
             .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
         Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 4) {
             row("Machine", a.host)
+            // Under the machine, in the values' column: whether it runs as root, and with which sudo password.
+            if let root = a.rootLine {
+                GridRow {
+                    Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
+                    Text(verbatim: root).textSelection(.enabled)
+                }
+            }
             row("Shell", InstantActions.shellLabel(a.shell, os: hosts.os(of: a.host)))
             row("Time limit", InstantActions.durationWords(Double(a.timeoutS)))
             if let r = a.rollback { row("To undo", r) }

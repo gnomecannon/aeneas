@@ -27,7 +27,7 @@ import { chatBody, chatsGone, thinkFrom } from "../lib/chats";
 import { ASSISTANT_DRAFT_KEY } from "../lib/reference";
 import { useMediaQuery } from "../lib/useMediaQuery";
 import { SlideToRun } from "../components/SlideToRun";
-import { INSTANT_TEXTS, instantDurationWords, instantShellLabel } from "@everythingapp/shared";
+import { INSTANT_TEXTS, instantDurationWords, instantRootLine, instantShellLabel } from "@everythingapp/shared";
 import { useEntity } from "../sync/hooks";
 import { INSTANT_UI, hostOs, instantCardFace, useInstantHosts } from "../lib/instantActions";
 import { AddToBar, BeforeItRuns, SAVE_SLIDE, saveForRunning } from "../components/InstantActionSheet";
@@ -210,6 +210,7 @@ export function InstantActionCard({ id }: { id: string }) {
         <dt>{INSTANT_UI.shell}</dt><dd>{instantShellLabel(a.shell, os)}</dd>
         <dt>{INSTANT_UI.timeLimit}</dt><dd>{instantDurationWords(a.timeout_s)}</dd>
       </dl>
+      {a.as_root && <div className="small">{instantRootLine(a)}</div>}
       <BeforeItRuns action={a} />
       {face.state === "draft" ? (
         <SlideToRun onRun={save} danger={high} texts={SAVE_SLIDE} />

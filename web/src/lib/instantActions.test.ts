@@ -14,7 +14,7 @@ const HOSTS: InstantHost[] = [
   { name: "desk-pc", os: "windows", local: false, via: "ssh desk-pc", shells: ["default", "python"] },
   { name: "server", os: "macos", local: true, via: "this machine", shells: ["default", "bash", "python"] },
 ];
-const good: InstantDraft = { title: "Restart the web server", host: "nas", shell: "default", command: "systemctl restart nginx", timeout: "600", rollback: "", icon: "restart", color: "accent" };
+const good: InstantDraft = { title: "Restart the web server", host: "nas", shell: "default", command: "systemctl restart nginx", asRoot: false, sudoItem: "", timeout: "600", rollback: "", icon: "restart", color: "accent" };
 const problems = (o: Partial<InstantDraft>, hosts: InstantHost[] | null = HOSTS) => instantDraftProblems({ ...good, ...o }, hosts);
 
 const entity = (fields: Record<string, unknown>, o: Partial<Entity> = {}): Entity => ({
@@ -74,8 +74,29 @@ describe("instant actions: the editor's checks", () => {
     expect(instantDraftPatch({ ...good, title: "Reload" }, stored)).toEqual({ title: "Reload", source: "owner" });
   });
 
+  it("runs as root only on Linux and macOS with Bash or Python; the sudo password item is saved trimmed, and turned off as off and empty", () => {
+    expect(problems({ asRoot: true, shell: "bash", sudoItem: "Storage sudo" })).toEqual({});
+    expect(problems({ host: "server", asRoot: true, shell: "python" })).toEqual({});
+    expect(problems({ asRoot: true, shell: "default" }).asRoot).toBe("Run as root runs Bash or Python. Choose one of them as the shell.");
+    expect(problems({ host: "desk-pc", asRoot: true, shell: "python" }).asRoot).toMatch(/^Run as root is for Linux and Mac machines\. On Windows/);
+    expect(problems({ asRoot: true, shell: "bash", sudoItem: "x".repeat(201) }).sudoItem).toBe("The sudo password item's name is longer than 200 characters.");
+    expect(problems({ asRoot: true, shell: "bash", sudoItem: "a\u200bb" }).sudoItem).toBeTruthy();
+    // Off, the item is not looked at.
+    expect(problems({ sudoItem: "x".repeat(201) })).toEqual({});
+    const root: InstantDraft = { ...good, shell: "bash", asRoot: true, sudoItem: "  Storage sudo  " };
+    expect(instantFieldsOf(root)).toMatchObject({ shell: "bash", as_root: true, sudo_item: "Storage sudo" });
+    expect(instantFieldsOf({ ...root, sudoItem: " " })).not.toHaveProperty("sudo_item");
+    expect(instantFieldsOf(good)).not.toHaveProperty("as_root");
+    const stored = { ...instantFieldsOf(root), source: "owner" };
+    expect(instantDraftPatch(root, stored)).toBeNull();
+    expect(instantDraftPatch({ ...root, sudoItem: "Other sudo" }, stored)).toEqual({ sudo_item: "Other sudo", source: "owner" });
+    expect(instantDraftPatch({ ...root, asRoot: false, sudoItem: "" }, stored)).toEqual({ as_root: false, sudo_item: "", source: "owner" });
+  });
+
   it("starts from an action as stored, or a new one on a machine", () => {
-    expect(instantDraftFrom(null, "NAS")).toEqual({ title: "", host: "nas", shell: "default", command: "", timeout: "600", rollback: "", icon: "bolt", color: "accent" });
+    expect(instantDraftFrom(null, "NAS")).toEqual({ title: "", host: "nas", shell: "default", command: "", asRoot: false, sudoItem: "", timeout: "600", rollback: "", icon: "bolt", color: "accent" });
+    expect(instantDraftFrom({ title: "T", host: "nas", command: "id -u", shell: "bash", as_root: true, sudo_item: " Storage sudo " })).toMatchObject({ asRoot: true, sudoItem: "Storage sudo" });
+    expect(instantDraftFrom({ title: "T", host: "nas", command: "id -u", shell: "bash", sudo_item: "Storage sudo" })).toMatchObject({ asRoot: false, sudoItem: "" });
     expect(instantDraftFrom({ title: "T", host: "nas", command: "uptime", shell: "bash", timeout_s: 30, icon: "nope", color: "ok" })).toMatchObject({ shell: "bash", timeout: "30", icon: "bolt", color: "ok" });
   });
 });

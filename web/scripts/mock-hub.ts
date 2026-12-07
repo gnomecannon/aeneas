@@ -40,7 +40,7 @@
  */
 import http from "node:http";
 import { randomUUID } from "node:crypto";
-import { CaptureLocation, classifyCapture, effectiveAt, isWorkCapture, livePlaces, nextOccurrence, placeName, roundSpot, startedTask } from "@everythingapp/shared";
+import { CaptureLocation, classifyCapture, effectiveAt, instantRootProblem, isWorkCapture, livePlaces, nextOccurrence, placeName, roundSpot, startedTask } from "@everythingapp/shared";
 import type { Entity, Patch } from "@everythingapp/shared";
 import {
   addDays,
@@ -225,7 +225,9 @@ function instantHostList() {
 }
 function instantDigest(id: string, f: Record<string, unknown>): string {
   const h = instantHostList().find((x) => x.name === String(f.host ?? "").toLowerCase());
-  return JSON.stringify(["aeneas-instant-action/1", id, h?.name, h?.local, h?.os, f.shell ?? "default", f.command, f.timeout_s ?? 600]);
+  const parts: unknown[] = ["aeneas-instant-action/1", id, h?.name, h?.local, h?.os, f.shell ?? "default", f.command, f.timeout_s ?? 600];
+  if (f.as_root === true) parts.push("root", typeof f.sudo_item === "string" ? f.sudo_item.trim() : "");
+  return JSON.stringify(parts);
 }
 /** As the hub heals its display fields after every write: approval from the digest, then risk; only what differs. */
 function healInstant(e: Entity) {
@@ -2119,7 +2121,11 @@ const server = http.createServer(async (req, res) => {
         const host = instantHostList().find((x) => x.name === String(f.host ?? "").trim().toLowerCase());
         if (!host) return json(res, 422, { error: `${String(f.host)} is not in Machines.` });
         if (!host.shells.includes(String(f.shell ?? "default"))) return json(res, 422, { error: `That shell does not run on ${host.name}.` });
+        const rootProblem = f.as_root === true ? instantRootProblem(f.shell ?? "default", host.os) : null;
+        if (rootProblem) return json(res, 422, { error: rootProblem });
         if (!e && !b.create) return json(res, 404, { error: "not found" });
+        // Running as root and its sudo item as shown: none shown is none kept.
+        if (f.as_root !== true) { delete f.as_root; delete f.sudo_item; if (e) { delete e.fields.as_root; delete e.fields.sudo_item; } }
         if (!e) { const at = now(); e = { id, kind: "instant_action", space: "personal", created_at: at, updated_at: at, deleted_at: null, fields: {}, field_ts: {} }; }
         for (const [k, v] of Object.entries({ ...f, host: host.name, source: "owner" })) { e.fields[k] = v; e.field_ts[k] = now(); }
         e.deleted_at = null;

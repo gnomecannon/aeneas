@@ -70,6 +70,9 @@ import EACore
 ///   -EAInstantEditor <new|id>    with -EASection actions, the editor opens over Instant actions, new or on that action;
 ///                                -EAInstantDetails <id> opens that action's page (InstantActionsView)
 ///   -EAInstantCard <id>          with -EASection assistant, a made-up chat whose reply wrote that action, with its card
+///   -EAInstantRoot YES           a made-up action saved for running that runs as root on nas with the sudo password from
+///                                Storage sudo (id DebugHooks.instantRootId), for -EAInstantEditor, -EAInstantSheet
+///                                and -EAInstantCard
 ///   -EAPlacesSample YES          Places on with Home, Gym and a capture made at the gym with its spot (PlacesDebug);
 ///                                -EAPlacesExact YES opens Capture with Location open and Use Phone Location on
 @MainActor
@@ -82,6 +85,7 @@ enum DebugHooks {
         if d.bool(forKey: "EASample"), !model.isConfigured { await model.startSample() }
         if d.bool(forKey: "EASourcesSample") { await sourcesSample(model.engine) }
         if PlacesDebug.on { await PlacesDebug.seed(model) }
+        if d.bool(forKey: "EAInstantRoot") { await instantRoot(model.engine) }
         applyTheme()
         if let id = d.string(forKey: "EAOpenItem"), !id.isEmpty {
             Task { try? await Task.sleep(for: .seconds(1.5)); model.open(itemId: id) }
@@ -98,6 +102,20 @@ enum DebugHooks {
         // Week's sample calendars (WeekDebug): after the launch's own read of the feel setting, which would put the
         // sample's (none) back.
         if d.bool(forKey: "EAWeekSample") { Task { try? await Task.sleep(for: .seconds(3)); await WeekDebug.seed(model.engine) } }
+    }
+
+    /// The made-up action `-EAInstantRoot` puts on the device.
+    static let instantRootId = "6c1d2e3f-4a5b-4c6d-8e7f-90a1b2c3d4e5"
+
+    /// `-EAInstantRoot YES`: an action that runs as root, saved for running, on the sample's Linux machine.
+    static func instantRoot(_ engine: SyncEngine) async {
+        let now = ISO.now()
+        let e = Entity(id: instantRootId, kind: .instant_action, created_at: now, fields: [
+            "title": "Restart file sharing", "host": "nas", "shell": "bash", "command": "systemctl restart smbd\nsystemctl is-active smbd",
+            "timeout_s": 60, "as_root": true, "sudo_item": "Storage sudo", "rollback": "systemctl start smbd", "icon": "restart", "color": "accent",
+            "source": "owner", "approved_at": .string(now), "approved_on": "Alex's iPhone", "risk": "medium", "reads_only": false,
+        ])
+        await engine.absorb([e])
     }
 
     /// `-EASourcesSample YES`: the sample hub's sources setting, with an iCloud list for each list the sample's tasks

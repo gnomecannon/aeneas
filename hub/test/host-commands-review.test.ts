@@ -86,6 +86,9 @@ test("H2 sudo -n goes only where sudo is the command a segment runs, never into 
   assert.equal(nonInteractive('echo "sudo rm x" && sudo apt update'), 'echo "sudo rm x" && sudo -n apt update');
   assert.equal(nonInteractive("sudo -n true; ls | sudo tee /x; FOO=1 sudo ls; if sudo test -f x; then sudo rm x; fi"), "sudo -n true; ls | sudo -n tee /x; FOO=1 sudo -n ls; if sudo -n test -f x; then sudo -n rm x; fi");
   assert.equal(nonInteractive("echo sudo; sudo -u postgres psql"), "echo sudo; sudo -n -u postgres psql");
+  // sudo -S reads the password from standard input, never a terminal: an instant action's root run keeps it as it is.
+  assert.equal(nonInteractive("sudo -S -k -p '' bash -c 'x'"), "sudo -S -k -p '' bash -c 'x'");
+  assert.equal(nonInteractive("sudo --stdin id; sudo -kS id; sudo -k id"), "sudo --stdin id; sudo -kS id; sudo -n -k id");
 });
 
 test("H3 the model cannot propose a change and approve it in the same reply", async () => {

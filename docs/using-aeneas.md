@@ -614,7 +614,10 @@ good.
   a service, start a backup, check a disk. Choose the machine and the shell (the machine's own, Bash or Python; on
   Windows the machine's own is PowerShell), write the command, read it and slide **Slide up to save**. Only that exact
   command can run: a change to it, its machine, its shell or its time limit needs the slide again, and **Take back
-  approval** keeps an action without letting it run. A password goes in as `{{secret:Item}}`, filled in from your
+  approval** keeps an action without letting it run. The action holds the whole script, sent to the machine only when
+  it runs, so nothing has to be put on the machine first. On Linux and Mac machines, **Run as root** runs a Bash or
+  Python script as root through sudo; name the password manager item that holds the sudo password under **sudo
+  password**, or leave it empty where sudo asks none. A password goes in as `{{secret:Item}}`, filled in from your
   password manager only when it runs; a password typed in as it is is refused. Every press needs **Slide up to run**,
   then shows how it went and what it printed, and a second press waits until the first is done. **Add to bottom bar**
   puts one in the bottom bar. Ask the assistant ("make an instant action that restarts the web server on the NAS")

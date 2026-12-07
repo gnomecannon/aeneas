@@ -17,6 +17,7 @@ export const INSTANT_LIMITS = {
   host: 100,
   command: 16_000,
   rollback: 2_000,
+  sudoItem: 200,
   timeoutMin: 5,
   timeoutMax: 3_600,
   timeoutDefault: 600,
@@ -71,6 +72,22 @@ export function instantShellLabel(shell: unknown, os: unknown): string {
   if (shell === "bash") return "Bash";
   if (shell === "python") return "Python";
   return os === "windows" ? "PowerShell" : "Default shell";
+}
+
+/**
+ * Why an action cannot run as root with this shell on a machine of this OS, or null when it can (`as_root`, since
+ * 2026-12-07): through sudo, on Linux and macOS, with Bash or Python, whose script goes on standard input.
+ */
+export function instantRootProblem(shell: unknown, os: unknown): string | null {
+  if (os === "windows") return "Run as root is for Linux and Mac machines. On Windows, an administrator's SSH session already runs as administrator.";
+  if (os !== "linux" && os !== "macos") return "Run as root is for Linux and Mac machines.";
+  if (shell !== "bash" && shell !== "python") return "Run as root runs Bash or Python. Choose one of them as the shell.";
+  return null;
+}
+
+/** Whether a machine of this OS can run actions as root at all (the editor shows the switch only then). */
+export function instantRootOffered(os: unknown): boolean {
+  return os === "linux" || os === "macos";
 }
 
 // ---------- what a command, a rollback, a title or a machine name may hold ----------
@@ -132,7 +149,7 @@ export function instantTextIssue(text: string, opts: { lines: boolean; secrets: 
   return null;
 }
 
-export type InstantTextField = "title" | "machine name" | "command" | "rollback";
+export type InstantTextField = "title" | "machine name" | "command" | "rollback" | "sudo password item";
 
 /** The message the hub refuses with (422) and the editor shows under the field. */
 export function instantIssueMessage(field: InstantTextField, issue: InstantTextIssue): string {
@@ -190,6 +207,10 @@ export const InstantActionFields = z.object({
   shell: InstantShell.default("default"),
   command: checked("command", z.string().min(1).max(INSTANT_LIMITS.command).refine((s) => s.trim().length > 0, "The command is empty."), { lines: true, secrets: true }),
   timeout_s: z.number().int().min(INSTANT_LIMITS.timeoutMin).max(INSTANT_LIMITS.timeoutMax).default(INSTANT_LIMITS.timeoutDefault),
+  /** Runs as root through sudo (Linux and macOS, Bash or Python; `instantRootProblem`). Changing it takes the approval away. */
+  as_root: z.boolean().optional(),
+  /** With `as_root`: the password manager item whose password sudo gets, only when it runs. Empty: sudo asks none. */
+  sudo_item: checked("sudo password item", z.string().trim().max(INSTANT_LIMITS.sudoItem), { lines: false, secrets: true }).optional(),
   /** How to undo it, in words or as a command: shown before it runs and written into the change journal with each run. */
   rollback: checked("rollback", z.string().max(INSTANT_LIMITS.rollback), { lines: true, secrets: true }).optional(),
   icon: InstantIcon.default("bolt"),
@@ -209,7 +230,7 @@ export type InstantActionFieldsT = z.infer<typeof InstantActionFields>;
 
 /** The body of `POST /instant-actions/:id/approve`: exactly the fields the owner saw when they slid. */
 export const InstantApproveBody = z.object({
-  fields: InstantActionFields.pick({ title: true, host: true, shell: true, command: true, timeout_s: true, rollback: true, icon: true, color: true }),
+  fields: InstantActionFields.pick({ title: true, host: true, shell: true, command: true, timeout_s: true, as_root: true, sudo_item: true, rollback: true, icon: true, color: true }),
   create: z.literal(true).optional(),
 });
 export type InstantApproveBody = z.infer<typeof InstantApproveBody>;
@@ -223,13 +244,15 @@ export function instantOwnFields(fields: Record<string, unknown>): Record<string
 }
 
 /** The fields the approval covers (with the action's id and its machine's identity): changing one takes it away. */
-export const INSTANT_APPROVAL_FIELDS = ["host", "shell", "command", "timeout_s"] as const;
+export const INSTANT_APPROVAL_FIELDS = ["host", "shell", "command", "timeout_s", "as_root", "sudo_item"] as const;
 
 /** A field the approval covers, as the hub stores it: a machine name trimmed and lowercased, the defaults filled in. */
 function approvalValue(k: (typeof INSTANT_APPROVAL_FIELDS)[number], v: unknown): unknown {
   if (k === "host") return typeof v === "string" ? v.trim().toLowerCase() : v;
   if (k === "shell") return v ?? "default";
   if (k === "timeout_s") return v ?? INSTANT_LIMITS.timeoutDefault;
+  if (k === "as_root") return v === true;
+  if (k === "sudo_item") return typeof v === "string" ? v.trim() : "";
   return v;
 }
 
@@ -252,6 +275,9 @@ export interface InstantAction {
   shell: InstantShell;
   command: string;
   timeout_s: number;
+  as_root: boolean;
+  /** Only with `as_root`. */
+  sudo_item?: string;
   rollback?: string;
   icon: InstantIcon;
   color: InstantColor;
@@ -284,10 +310,12 @@ export function readInstantAction(fields: unknown): InstantAction | null {
     shell: pick(InstantShell, f.shell) ?? "default",
     command: f.command,
     timeout_s: timeout ?? INSTANT_LIMITS.timeoutDefault,
+    as_root: f.as_root === true,
     icon: pick(InstantIcon, f.icon) ?? "bolt",
     color: pick(InstantColor, f.color) ?? "accent",
     source: f.source === "assistant" ? "assistant" : "owner",
   };
+  if (out.as_root && typeof f.sudo_item === "string" && f.sudo_item.trim()) out.sudo_item = f.sudo_item.trim();
   if (typeof f.rollback === "string" && f.rollback) out.rollback = f.rollback;
   if (typeof f.source_session === "string") out.source_session = f.source_session;
   if (typeof f.approved_at === "string" && f.approved_at) out.approved_at = f.approved_at;
@@ -351,12 +379,26 @@ export const INSTANT_TEXTS = {
   assistantWrote: "The assistant wrote this. Read it before you save it.",
   savedFromChat: "Saved. Run it from Tech, Instant actions.",
   notRun: "Not run yet.",
+  asRoot: "Run as root",
+  sudoItem: "sudo password",
+  sudoItemHint: "The password manager item whose password sudo gets, only when it runs. Leave it empty when sudo asks no password on this machine.",
   needsApproval: {
     never: "Not saved for running yet. Read the command, then slide up to save it.",
     changed: "It changed since it was saved. Read the command, then slide up to save it again.",
     machine_changed: "Its machine changed in Machines since it was saved. Read the command, then slide up to save it again.",
   } as Record<InstantNeedsApproval, string>,
 } as const;
+
+/**
+ * The line the sheet and the assistant's card show for an `as_root` action: "Runs as root, with the sudo password from
+ * Storage sudo." or "Runs as root. sudo must ask no password on nas."
+ */
+export function instantRootLine(a: { as_root?: unknown; sudo_item?: unknown; host?: unknown }): string | null {
+  if (a.as_root !== true) return null;
+  const item = typeof a.sudo_item === "string" ? a.sudo_item.trim() : "";
+  if (item) return `Runs as root, with the sudo password from ${item}.`;
+  return `Runs as root. sudo must ask no password on ${typeof a.host === "string" && a.host ? a.host : "its machine"}.`;
+}
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 

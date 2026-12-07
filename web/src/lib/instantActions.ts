@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   INSTANT_LIMITS, INSTANT_TEXTS, barActionId, barActionOf, instantApproved,
-  instantCommandProblem, instantDurationWords, instantIssueMessage, instantResultLine, instantShellLabel, instantShellsFor, instantTextIssue,
+  instantCommandProblem, instantDurationWords, instantIssueMessage, instantResultLine, instantRootProblem, instantShellLabel, instantShellsFor, instantTextIssue,
   readInstantAction, type Entity, type InstantAction, type InstantApproveBody, type InstantColor, type InstantHost, type InstantIcon,
   type InstantNeedsApproval, type InstantRun, type InstantShell,
 } from "@everythingapp/shared";
@@ -105,6 +105,9 @@ export interface InstantDraft {
   host: string;
   shell: InstantShell;
   command: string;
+  /** Run as root (Linux and macOS, Bash or Python), with the sudo password from `sudoItem` (empty: sudo asks none). */
+  asRoot: boolean;
+  sudoItem: string;
   timeout: string;
   rollback: string;
   icon: InstantIcon;
@@ -119,6 +122,8 @@ export function instantDraftFrom(fields?: Record<string, unknown> | null, host?:
     host: a?.host ?? (host ?? "").trim().toLowerCase(),
     shell: a?.shell ?? "default",
     command: a?.command ?? "",
+    asRoot: a?.as_root ?? false,
+    sudoItem: a?.sudo_item ?? "",
     timeout: String(a?.timeout_s ?? INSTANT_LIMITS.timeoutDefault),
     rollback: a?.rollback ?? "",
     icon: a?.icon ?? "bolt",
@@ -129,7 +134,7 @@ export function instantDraftFrom(fields?: Record<string, unknown> | null, host?:
 /** A pasted Windows line end becomes a plain one (CONTRACT.md: clients turn `\r\n` into `\n`), and so does a lone `\r`. */
 export const plainLines = (s: string) => s.replace(/\r\n?/g, "\n");
 
-export type InstantDraftField = "title" | "host" | "shell" | "command" | "timeout" | "rollback";
+export type InstantDraftField = "title" | "host" | "shell" | "command" | "asRoot" | "sudoItem" | "timeout" | "rollback";
 
 /** The time limit as whole seconds, or null when it is not one from 5 to 3600. */
 export function draftTimeout(t: string): number | null {
@@ -174,6 +179,15 @@ export function instantDraftProblems(d: InstantDraft, hosts: InstantHost[] | nul
   const command = instantCommandProblem(plainLines(d.command));
   if (command) out.command = command;
 
+  if (d.asRoot) {
+    // The machine's OS when it is known; the shell alone while it is not.
+    const root = instantRootProblem(d.shell, machine?.os ?? "linux");
+    if (root) out.asRoot = root;
+    const itemIssue = instantTextIssue(d.sudoItem, { lines: false, secrets: true });
+    if (itemIssue) out.sudoItem = instantIssueMessage("sudo password item", itemIssue);
+    else if (d.sudoItem.trim().length > INSTANT_LIMITS.sudoItem) out.sudoItem = `The sudo password item's name is longer than ${INSTANT_LIMITS.sudoItem} characters.`;
+  }
+
   if (draftTimeout(d.timeout) === null) out.timeout = `The time limit is a whole number of seconds from ${INSTANT_LIMITS.timeoutMin} to ${INSTANT_LIMITS.timeoutMax}.`;
 
   const rollback = plainLines(d.rollback);
@@ -190,6 +204,8 @@ export function instantFieldsOf(d: InstantDraft): InstantApproveBody["fields"] {
     host: d.host.trim().toLowerCase(),
     shell: d.shell,
     command: plainLines(d.command),
+    // Only when it runs as root; the sudo password item trimmed, empty as none.
+    ...(d.asRoot ? { as_root: true, ...(d.sudoItem.trim() ? { sudo_item: d.sudoItem.trim() } : {}) } : {}),
     timeout_s: draftTimeout(d.timeout) ?? INSTANT_LIMITS.timeoutDefault,
     // Empty is none, sent as it is: the approve route writes exactly what was shown, a rollback taken out included.
     rollback: plainLines(d.rollback).trim() ? plainLines(d.rollback) : "",
@@ -207,7 +223,9 @@ export function instantApproveBody(d: InstantDraft, isNew: boolean): InstantAppr
 export function instantApproveBodyOf(a: InstantAction): InstantApproveBody {
   return {
     fields: {
-      title: a.title, host: a.host, shell: a.shell, command: a.command, timeout_s: a.timeout_s, rollback: a.rollback ?? "", icon: a.icon, color: a.color,
+      title: a.title, host: a.host, shell: a.shell, command: a.command,
+      ...(a.as_root ? { as_root: true, ...(a.sudo_item ? { sudo_item: a.sudo_item } : {}) } : {}),
+      timeout_s: a.timeout_s, rollback: a.rollback ?? "", icon: a.icon, color: a.color,
     },
   };
 }
@@ -221,7 +239,10 @@ export function instantDraftPatch(d: InstantDraft, stored?: Record<string, unkno
   if (!stored) return { ...next, source: "owner" };
   const was = readInstantAction(stored);
   const before: Record<string, unknown> = was ? { ...instantApproveBodyOf(was).fields } : {};
-  const changed = Object.fromEntries(Object.entries(next).filter(([k, v]) => v !== before[k]));
+  const changed: Record<string, unknown> = Object.fromEntries(Object.entries(next).filter(([k, v]) => v !== before[k]));
+  // Running as root turned off, or its sudo password item taken out: written as off and empty.
+  if (before.as_root && !next.as_root) changed.as_root = false;
+  if (before.sudo_item && !next.sudo_item) changed.sudo_item = "";
   return Object.keys(changed).length ? { ...changed, source: "owner" } : null;
 }
 

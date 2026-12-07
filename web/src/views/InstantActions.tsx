@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-  INSTANT_COLORS, INSTANT_ICONS, INSTANT_TEXTS, instantApproved, instantClearsApproval, instantDurationWords, instantShellLabel, instantShellsFor,
+  INSTANT_COLORS, INSTANT_ICONS, INSTANT_LIMITS, INSTANT_TEXTS, instantApproved, instantClearsApproval, instantDurationWords, instantRootLine, instantRootOffered, instantShellLabel, instantShellsFor,
   readInstantAction, type Entity, type InstantAction, type InstantHost, type InstantRun,
 } from "@everythingapp/shared";
 import { useEntities, useEntity } from "../sync/hooks";
@@ -219,6 +219,7 @@ function ActionPage({ id }: { id: string }) {
           <dt>{INSTANT_UI.lastRun}</dt>
           <dd>{instantLastRunLine(a)}</dd>
         </dl>
+        {a.as_root && <div className="small">{instantRootLine(a)}</div>}
         <div className={approved ? "small" : "small warn"}>
           {approved ? INSTANT_UI.approvedOn(a.approved_on, fmtDateTime(a.approved_at)) : INSTANT_UI.notApproved}
           {a.source === "assistant" ? ` ${INSTANT_UI.byAssistant}` : ""}
@@ -359,7 +360,8 @@ function ActionEditor({ id, host }: { id?: string; host?: string | null }) {
             error={hostsError}
             onChange={(h, os) => {
               const offered = os ? instantShellsFor(os) : null;
-              set({ host: h, ...(offered && !offered.includes(draft.shell) ? { shell: "default" } : {}) });
+              // Run as root is offered on Linux and macOS only: a machine without it turns it off.
+              set({ host: h, ...(offered && !offered.includes(draft.shell) ? { shell: "default" } : {}), ...(os && !instantRootOffered(os) ? { asRoot: false, sudoItem: "" } : {}) });
             }}
           />
           <Problem field="host" text={shownProblem("host", draft.host)} />
@@ -372,6 +374,42 @@ function ActionEditor({ id, host }: { id?: string; host?: string | null }) {
           </select>
           <Problem field="shell" text={problems.shell} />
         </label>
+        {(machine ? instantRootOffered(machine.os) : draft.asRoot) && (
+          <div className="col ia-field">
+            <label className="toggle-row">
+              <span>{INSTANT_TEXTS.asRoot}</span>
+              <input
+                type="checkbox"
+                role="switch"
+                className="switch"
+                checked={draft.asRoot}
+                // On, it runs Bash when the shell was the default; off, the sudo password item goes too.
+                onChange={(ev) => set(ev.target.checked ? { asRoot: true, ...(draft.shell === "default" ? { shell: "bash" } : {}) } : { asRoot: false, sudoItem: "" })}
+                aria-describedby={describedBy("asRoot")}
+              />
+            </label>
+            <Problem field="asRoot" text={problems.asRoot} />
+            {draft.asRoot && (
+              <div className="col ia-field">
+                <label htmlFor="ia-sudo-item">{INSTANT_TEXTS.sudoItem}</label>
+                <input
+                  id="ia-sudo-item"
+                  value={draft.sudoItem}
+                  maxLength={INSTANT_LIMITS.sudoItem}
+                  spellCheck={false}
+                  autoCapitalize="off"
+                  autoCorrect="off"
+                  autoComplete="off"
+                  onChange={(ev) => set({ sudoItem: ev.target.value })}
+                  aria-invalid={!!problems.sudoItem}
+                  aria-describedby={describedBy("sudoItem") ?? "ia-sudo-hint"}
+                />
+                <div id="ia-sudo-hint" className="muted small">{INSTANT_TEXTS.sudoItemHint}</div>
+                <Problem field="sudoItem" text={problems.sudoItem} />
+              </div>
+            )}
+          </div>
+        )}
         <label className="col ia-field">
           <span>{INSTANT_UI.command}</span>
           <textarea

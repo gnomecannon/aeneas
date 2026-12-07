@@ -14,10 +14,14 @@ final class InstantActionsTests: XCTestCase {
         struct Duration: Decodable { var seconds: Double; var words: String }
         struct Elapsed: Decodable { var ms: Double; var text: String }
         struct TextCase: Decodable { var name: String; var text: String; var lines: Bool; var secrets: Bool; var issue: String?; var char: String?; var looks_like: String? }
+        struct RootCase: Decodable { var name: String; var action: [String: JSONValue]; var line: String? }
+        struct RootProblem: Decodable { var shell: String; var os: String; var problem: String? }
         var results: [RunCase]
         var durations: [Duration]
         var elapsed: [Elapsed]
         var texts: [TextCase]
+        var roots: [RootCase]
+        var root_problems: [RootProblem]
     }
 
     private func load() throws -> Cases {
@@ -62,6 +66,24 @@ final class InstantActionsTests: XCTestCase {
             if let ch = c.char { XCTAssertEqual(issue?.char, ch, c.name) }
             if let l = c.looks_like { XCTAssertEqual(issue?.looksLike, l, c.name) }
         }
+    }
+
+    func testRunningAsRootIsWordedAndRefusedAsEveryClientDoes() throws {
+        let file = try load()
+        XCTAssertFalse(file.roots.isEmpty)
+        XCTAssertFalse(file.root_problems.isEmpty)
+        for c in file.roots {
+            let a = c.action
+            XCTAssertEqual(InstantActions.rootLine(asRoot: a["as_root"] == .bool(true), sudoItem: a["sudo_item"]?.stringValue, host: a["host"]?.stringValue), c.line, c.name)
+        }
+        for c in file.root_problems {
+            let shell = try XCTUnwrap(InstantActions.Shell(rawValue: c.shell), c.shell)
+            XCTAssertEqual(InstantActions.rootProblem(shell, os: c.os), c.problem, "\(c.shell) on \(c.os)")
+        }
+        XCTAssertTrue(InstantActions.rootOffered("linux"))
+        XCTAssertTrue(InstantActions.rootOffered("macos"))
+        XCTAssertFalse(InstantActions.rootOffered("windows"))
+        XCTAssertFalse(InstantActions.rootOffered(nil))
     }
 
     // MARK: rules
@@ -123,6 +145,26 @@ final class InstantActionsTests: XCTestCase {
         XCTAssertEqual(InstantActions.problems(title: "", host: "", shell: .default, command: "x", timeoutS: 3600, rollback: "", os: nil)[.machineName], "Choose a machine.")
         XCTAssertEqual(InstantActions.problems(title: String(repeating: "t", count: 61), host: "nas", shell: .default, command: "x", timeoutS: 5, rollback: "", os: nil)[.title],
                        "The title is longer than 60 characters.")
+        // Running as root: Bash or Python on a Linux or Mac machine, and a password manager item's name on one line.
+        func root(_ shell: InstantActions.Shell, _ os: String?, item: String = "") -> [InstantActions.Field: String] {
+            InstantActions.problems(title: "Restart Samba", host: "nas", shell: shell, command: "systemctl restart smbd", timeoutS: 600, rollback: "", os: os,
+                                    asRoot: true, sudoItem: item)
+        }
+        XCTAssertEqual(root(.bash, "linux", item: " Storage sudo "), [:])
+        XCTAssertEqual(root(.python, "macos"), [:])
+        XCTAssertEqual(root(.default, "linux")[.asRoot], "Run as root runs Bash or Python. Choose one of them as the shell.")
+        XCTAssertEqual(root(.python, "windows")[.asRoot],
+                       "Run as root is for Linux and Mac machines. On Windows, an administrator's SSH session already runs as administrator.")
+        XCTAssertEqual(root(.default, nil)[.asRoot], "Run as root runs Bash or Python. Choose one of them as the shell.", "the machine not known yet: the shell still says")
+        XCTAssertNil(root(.bash, nil)[.asRoot], "the hub checks the machine when it saves")
+        XCTAssertEqual(root(.bash, "linux", item: "Storage\nsudo")[.sudoItem],
+                       "The sudo password item has a line break or control character (U+000A). Keep it to one line.")
+        XCTAssertEqual(root(.bash, "linux", item: String(repeating: "x", count: 201))[.sudoItem], "The sudo password item is longer than 200 characters.")
+        XCTAssertNil(root(.bash, "linux", item: String(repeating: "x", count: 200))[.sudoItem])
+        XCTAssertEqual(root(.bash, "linux", item: fake.aws)[.sudoItem],
+                       "The sudo password item holds what looks like an AWS access key. Keep it in your password manager and write {{secret:Name}} in its place.")
+        XCTAssertEqual(InstantActions.problems(title: "x", host: "nas", shell: .default, command: "x", timeoutS: 600, rollback: "", os: "windows", sudoItem: "a\nb"), [:],
+                       "not as root: neither is looked at")
         // A pasted Windows line end becomes a plain one, which the hub takes.
         XCTAssertEqual(InstantActions.normalizedLines("a\r\nb\rc"), "a\nb\nc")
         XCTAssertNil(InstantActions.commandProblem(InstantActions.normalizedLines("echo hi\r\necho there")))
@@ -144,11 +186,11 @@ final class InstantActionsTests: XCTestCase {
         XCTAssertEqual(InstantActions.Shell.allCases.map(\.rawValue), ["default", "bash", "python"])
     }
 
-    func testWhichChangesTakeTheApprovalAway() {
+    func testWhichChangesTakeTheApprovalAway() throws {
         let good: [String: JSONValue] = ["title": "Restart nginx", "host": "nas", "command": "sudo systemctl restart nginx"]
         var stored = good
         stored["shell"] = "default"; stored["timeout_s"] = 600; stored["approved_at"] = "2026-12-05T10:00:00.000Z"
-        XCTAssertEqual(InstantActions.approvalFields, ["host", "shell", "command", "timeout_s"])
+        XCTAssertEqual(InstantActions.approvalFields, ["host", "shell", "command", "timeout_s", "as_root", "sudo_item"])
         XCTAssertFalse(InstantActions.clearsApproval(stored: stored, patch: ["title": "Restart the web server", "icon": "restart", "color": "danger", "rollback": "start it"]))
         XCTAssertFalse(InstantActions.clearsApproval(stored: stored, patch: ["command": "sudo systemctl restart nginx"]), "the same command")
         XCTAssertFalse(InstantActions.clearsApproval(stored: stored, patch: ["host": " NAS "]), "the same machine as the hub stores it")
@@ -157,6 +199,24 @@ final class InstantActionsTests: XCTestCase {
         XCTAssertTrue(InstantActions.clearsApproval(stored: stored, patch: ["host": "server"]))
         XCTAssertTrue(InstantActions.clearsApproval(stored: stored, patch: ["shell": "bash"]))
         XCTAssertTrue(InstantActions.clearsApproval(stored: stored, patch: ["timeout_s": 60]))
+        // Running as root, and which password sudo gets, are part of what the owner approved.
+        XCTAssertFalse(InstantActions.clearsApproval(stored: stored, patch: ["as_root": false]), "not as root, as it was")
+        XCTAssertFalse(InstantActions.clearsApproval(stored: stored, patch: ["sudo_item": ""]), "no item, as it was")
+        XCTAssertTrue(InstantActions.clearsApproval(stored: stored, patch: ["as_root": true]))
+        var root = stored
+        root["shell"] = "bash"; root["as_root"] = true; root["sudo_item"] = "Storage sudo"
+        XCTAssertFalse(InstantActions.clearsApproval(stored: root, patch: ["sudo_item": " Storage sudo "]), "the same item as the hub stores it")
+        XCTAssertTrue(InstantActions.clearsApproval(stored: root, patch: ["sudo_item": "Other sudo"]))
+        XCTAssertTrue(InstantActions.clearsApproval(stored: root, patch: ["sudo_item": ""]))
+        XCTAssertTrue(InstantActions.clearsApproval(stored: root, patch: ["as_root": false]))
+        // What the editor writes over one that runs as root, unchanged, keeps the approval; turning it off does not.
+        let same = try XCTUnwrap(InstantActions.Action(fields: root)).approveFields
+        XCTAssertFalse(InstantActions.clearsApproval(stored: root, patch: same.draft))
+        var off = same
+        off.as_root = false
+        XCTAssertTrue(InstantActions.clearsApproval(stored: root, patch: off.draft))
+        XCTAssertFalse(InstantActions.clearsApproval(stored: stored, patch: try XCTUnwrap(InstantActions.Action(fields: stored)).approveFields.draft),
+                       "an action from before Run as root, saved again as it is")
         XCTAssertTrue(InstantActions.approved(stored))
         XCTAssertFalse(InstantActions.approved(good))
         XCTAssertFalse(InstantActions.approved(["approved_at": ""]))
@@ -205,6 +265,51 @@ final class InstantActionsTests: XCTestCase {
         none.rollback = nil
         XCTAssertEqual(none.draft["rollback"], "", "an emptied rollback is cleared")
         XCTAssertFalse(Set((try JSONSerialization.jsonObject(with: JSONCoding.data(none)) as? [String: Any])?.keys.map { $0 } ?? []).contains("rollback"))
+        XCTAssertEqual(body.draft["as_root"], false, "a draft writes Run as root off, so turning it off is written")
+        XCTAssertEqual(body.draft["sudo_item"], "")
+    }
+
+    func testRunningAsRootReadsOffUnlessSaidAndSendsOnlyWhenOn() throws {
+        let good: [String: JSONValue] = ["title": "Restart Samba", "host": "nas", "command": "systemctl restart smbd", "shell": "bash"]
+        let off = try XCTUnwrap(InstantActions.Action(fields: good))
+        XCTAssertFalse(off.asRoot, "absent is false, so actions written before it stay as they were")
+        XCTAssertNil(off.sudoItem)
+        XCTAssertNil(off.rootLine)
+        var f = good
+        f["as_root"] = true; f["sudo_item"] = "  Storage sudo  "
+        let on = try XCTUnwrap(InstantActions.Action(fields: f))
+        XCTAssertTrue(on.asRoot)
+        XCTAssertEqual(on.sudoItem, "Storage sudo")
+        XCTAssertEqual(on.rootLine, "Runs as root, with the sudo password from Storage sudo.")
+        f["sudo_item"] = "  "
+        XCTAssertNil(try XCTUnwrap(InstantActions.Action(fields: f)).sudoItem)
+        XCTAssertEqual(try XCTUnwrap(InstantActions.Action(fields: f)).rootLine, "Runs as root. sudo must ask no password on nas.")
+        // An item's name is read only while it runs as root, and only true is true.
+        f["as_root"] = false; f["sudo_item"] = "Storage sudo"
+        XCTAssertNil(try XCTUnwrap(InstantActions.Action(fields: f)).sudoItem)
+        f["as_root"] = "yes"
+        XCTAssertFalse(try XCTUnwrap(InstantActions.Action(fields: f)).asRoot)
+
+        // The slide sends as_root only when on, and the item only with it and not empty.
+        func keys(_ b: InstantActions.ApproveFields) throws -> [String: Any] {
+            try XCTUnwrap(JSONSerialization.jsonObject(with: JSONCoding.data(b)) as? [String: Any])
+        }
+        let sent = try keys(on.approveFields)
+        XCTAssertEqual(sent["as_root"] as? Bool, true)
+        XCTAssertEqual(sent["sudo_item"] as? String, "Storage sudo")
+        XCTAssertEqual(on.approveFields.draft["as_root"], true)
+        XCTAssertEqual(on.approveFields.draft["sudo_item"], "Storage sudo")
+        let noItem = try keys(InstantActions.ApproveFields(title: "t", host: "nas", shell: "bash", command: "x", timeout_s: 600, as_root: true, sudo_item: " "))
+        XCTAssertEqual(noItem["as_root"] as? Bool, true)
+        XCTAssertNil(noItem["sudo_item"])
+        let notRoot = InstantActions.ApproveFields(title: "t", host: "nas", shell: "bash", command: "x", timeout_s: 600, as_root: false, sudo_item: "Storage sudo")
+        XCTAssertNil(notRoot.sudo_item, "an item is kept only with as_root")
+        XCTAssertNil(try keys(notRoot)["as_root"])
+        XCTAssertNil(try keys(notRoot)["sudo_item"])
+        XCTAssertEqual(notRoot.draft["sudo_item"], "", "a draft clears an item that was there")
+        // Read back as sent.
+        XCTAssertEqual(try JSONDecoder().decode(InstantActions.ApproveFields.self, from: JSONCoding.data(on.approveFields)), on.approveFields)
+        XCTAssertEqual(try JSONDecoder().decode(InstantActions.ApproveFields.self, from: JSONCoding.data(notRoot)), notRoot)
     }
 
     func testTheWordsAreThoseOfEveryClientInPlainEnglish() {
@@ -219,9 +324,12 @@ final class InstantActionsTests: XCTestCase {
         XCTAssertEqual(T.deleted, "Deleted instant action")
         XCTAssertEqual(T.needsApproval(.never), "Not saved for running yet. Read the command, then slide up to save it.")
         XCTAssertEqual(T.needsApproval(.machine_changed), "Its machine changed in Machines since it was saved. Read the command, then slide up to save it again.")
+        XCTAssertEqual(T.asRoot, "Run as root")
+        XCTAssertEqual(T.sudoItem, "sudo password")
+        XCTAssertEqual(T.sudoItemHint, "The password manager item whose password sudo gets, only when it runs. Leave it empty when sudo asks no password on this machine.")
         let all = [T.title, T.one, T.none, T.showCommand, T.copy, T.close, T.saveDraft, T.slideSave, T.saving, T.slideRun, T.running, T.addToBar, T.barFull,
-                   T.deleted, T.assistantWrote, T.savedFromChat, T.notRun, T.intro, T.inBar, T.added, T.willNeedSlide, T.notStarted, T.unknownRun,
-                   T.recentRuns, T.noRuns, T.outputGone, T.noOutput, T.commandsOff]
+                   T.deleted, T.assistantWrote, T.savedFromChat, T.notRun, T.asRoot, T.sudoItem, T.sudoItemHint, T.intro, T.inBar, T.added, T.willNeedSlide,
+                   T.notStarted, T.unknownRun, T.recentRuns, T.noRuns, T.outputGone, T.noOutput, T.commandsOff]
             + [InstantActions.NeedsApproval.never, .changed, .machine_changed].map(T.needsApproval)
             + InstantActions.Icon.allCases.map(\.label) + InstantActions.Tint.allCases.map(\.label)
         for text in all {
@@ -273,6 +381,13 @@ final class InstantActionsTests: XCTestCase {
         t.responses = [(200, Data(action.utf8))]
         _ = try await c.approveInstantAction(id, fields: fields)
         XCTAssertNil((try JSONSerialization.jsonObject(with: t.calls.last?.body ?? Data()) as? [String: Any])?["create"], "create only for a new one")
+        XCTAssertNil(((try JSONSerialization.jsonObject(with: t.calls.last?.body ?? Data()) as? [String: Any])?["fields"] as? [String: Any])?["as_root"])
+        t.responses = [(200, Data(action.utf8))]
+        _ = try await c.approveInstantAction(id, fields: InstantActions.ApproveFields(title: "Restart Samba", host: "nas", shell: "bash", command: "x", timeout_s: 600,
+                                                                                    as_root: true, sudo_item: "Storage sudo", icon: "bolt", color: "accent"))
+        let rootSent = (try JSONSerialization.jsonObject(with: t.calls.last?.body ?? Data()) as? [String: Any])?["fields"] as? [String: Any]
+        XCTAssertEqual(rootSent?["as_root"] as? Bool, true)
+        XCTAssertEqual(rootSent?["sudo_item"] as? String, "Storage sudo")
 
         t.responses = [(200, Data(action.utf8))]
         _ = try await c.unapproveInstantAction(id)
