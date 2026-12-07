@@ -48,11 +48,15 @@ struct GenericItemView: View {
                                               "filing_attempts", "external_id", "fired", "snooze_log", "checkins", "attachments", "source", "processed", "thread",
                                               "calendar_key", "caldav"]
 
+    /// A capture's place and spot are shown under Where (CaptureWhereSection), not as raw fields.
+    private static let captureWhere: Set<String> = ["place", "location"]
+
     private var rows: [(String, String)] {
         // An all-day event is stored at midnight UTC: its day is the date part, not a local time.
         let allDay = item.kind == .event && item.bool("all_day") == true
         return item.fields.keys.sorted().compactMap { k in
-            guard !Self.hidden.contains(k), !k.hasSuffix("_id"), !(allDay && (k == "end" || k == "all_day")) else { return nil }
+            guard !Self.hidden.contains(k), !k.hasSuffix("_id"), !(allDay && (k == "end" || k == "all_day")),
+                  !(item.kind == .capture && Self.captureWhere.contains(k)) else { return nil }
             if allDay && k == "start" { return ("Day", Self.day(item.str("start"))) }
             guard let v = Self.text(item.fields[k]), !v.isEmpty else { return nil }
             return (k.replacingOccurrences(of: "_", with: " ").capitalized, v)
@@ -81,7 +85,7 @@ struct GenericItemView: View {
         }
     }
 
-    private var editable: Bool { [.task, .fact, .food_option].contains(item.kind) }
+    private var editable: Bool { [.task, .fact, .food_option, .place].contains(item.kind) }
 
     /// What one item of a kind is called (the section title names the screen, e.g. Week for an event).
     static func kindName(_ k: Kind) -> String {
@@ -97,6 +101,7 @@ struct GenericItemView: View {
         case .pet_event: return PetView.pet
         case .image: return "Image"
         case .inventory: return "Inventory item"
+        case .place: return "Place"
         default: return SearchView.section(for: k).title
         }
     }
@@ -116,6 +121,7 @@ struct GenericItemView: View {
                     }
                 }
             }
+            if item.kind == .capture { CaptureWhereSection(capture: item) }
             RelatedSection(id: item.id)
         }
         .navigationTitle(Self.kindName(item.kind))
@@ -135,6 +141,7 @@ struct GenericItemView: View {
             case .task: TaskEditView(task: item)
             case .fact: FactEditView(fact: item)
             case .food_option: FoodOptionEditor(option: item)
+            case .place: PlaceEditor(place: item)
             default: EmptyView()
             }
         }

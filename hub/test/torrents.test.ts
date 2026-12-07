@@ -38,7 +38,13 @@ function torrentFile(name: string, files: number[] = [4_000_000_000]): { bytes: 
   return { bytes, hash: crypto.createHash("sha1").update(benc(info)).digest("hex") };
 }
 
-interface Fake { url: string; socket: string; requests: { method: string; arguments: Record<string, unknown> }[]; torrents: Record<string, unknown>[]; password: string; close: () => Promise<void> }
+interface Fake {
+  url: string; socket: string; requests: { method: string; arguments: Record<string, unknown> }[]; torrents: Record<string, unknown>[]; password: string; close: () => Promise<void>;
+  /** torrent-add answers only once this settles (the torrent is added at once). */
+  hold?: Promise<void>;
+  /** torrent-add adds the torrent, then the answer is lost (an HTTP 500 stands in for a dropped reply). */
+  lostReply?: boolean;
+}
 
 async function transmission(opts: { socket?: boolean } = {}): Promise<Fake> {
   const sid = "sid-" + crypto.randomBytes(4).toString("hex");
@@ -64,7 +70,9 @@ async function transmission(opts: { socket?: boolean } = {}): Promise<Fake> {
         const facts = a.metainfo ? readTorrentFile(Buffer.from(String(a.metainfo), "base64")) : readMagnet(String(a.filename));
         const t = { id: fake.torrents.length + 1, name: facts.name, hashString: facts.info_hash, status: 4, percentDone: 0.25, sizeWhenDone: facts.size ?? 0, rateDownload: 5_200_000, eta: 720, error: 0, errorString: "", peersConnected: 9, metadataPercentComplete: 1, addedDate: 1_800_000_000 + fake.torrents.length };
         fake.torrents.push(t);
-        return ok({ "torrent-added": { id: t.id, name: t.name, hashString: t.hashString } });
+        const answer = () => { if (fake.lostReply) { res.writeHead(500); res.end(); } else ok({ "torrent-added": { id: t.id, name: t.name, hashString: t.hashString } }); };
+        if (fake.hold) { void fake.hold.then(answer); return; }
+        return answer();
       }
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ result: "method name not recognized" }));
@@ -364,5 +372,79 @@ test("torrents: the tools are offered only with a torrent server set, never whil
     assert.equal(names().includes("torrent_links"), names().includes("read_web_page"));
     const filing = filingCheck((id) => t.hub.modules.on(id));
     for (const n of ["start_torrent", "torrent_status", "torrent_links"]) assert.equal(toolOn(n, filing), false, n);
+  } finally { await finish(t, [fake]); }
+});
+
+// ---------- races between taps, the reply and Transmission ----------
+
+test("torrents: Cancel while Start is still on its way is refused, and a second Start is too; the card ends started", async () => {
+  const t = makeHub();
+  const fake = await transmission({ socket: true });
+  try {
+    setUp(t, fake);
+    const { out } = await ask(t, `Get this: ${MAGNET}`, MAGNET);
+    const id = (out as { torrent_proposals?: { id: string }[] }).torrent_proposals![0].id;
+    let release!: () => void;
+    fake.hold = new Promise<void>((r) => { release = r; });
+    const starting = post(t, id, "start");
+    // Wait until Transmission has the add request: the tap is on its way.
+    for (let i = 0; i < 200 && !fake.requests.some((r) => r.method === "torrent-add"); i++) await new Promise((r) => setTimeout(r, 25));
+    assert.ok(fake.requests.some((r) => r.method === "torrent-add"));
+    const cancel = await post(t, id, "cancel");
+    assert.equal(cancel.status, 409, "Cancel while starting must not say Cancelled");
+    assert.equal((await post(t, id, "start")).status, 409, "a second Start while starting is refused");
+    assert.equal((await view(t, id)).state, "proposed");
+    release();
+    const started = (await (await starting).json()) as TorrentProposalView;
+    assert.equal(started.state, "started");
+    assert.equal(fake.requests.filter((r) => r.method === "torrent-add").length, 1);
+    const chat = (await (await t.api("/ai/sessions/torrent-chat")).json()) as { messages: { torrent_proposals?: { id: string; state?: string }[] }[] };
+    assert.deepEqual(chat.messages.at(-1)!.torrent_proposals, [{ id, state: "started" }]);
+  } finally { await finish(t, [fake]); }
+});
+
+test("torrents: Start whose answer is lost after Transmission took it says started, not Not started", async () => {
+  const t = makeHub();
+  const fake = await transmission({ socket: true });
+  try {
+    setUp(t, fake);
+    const { out } = await ask(t, `Get this: ${MAGNET}`, MAGNET);
+    const id = (out as { torrent_proposals?: { id: string }[] }).torrent_proposals![0].id;
+    fake.lostReply = true;
+    const v = (await (await post(t, id, "start")).json()) as TorrentProposalView;
+    assert.equal(fake.torrents.length, 1);
+    assert.equal(v.state, "started");
+    assert.equal(v.progress!.state, "downloading");
+    // Not taken at all: still Not started, with why.
+    fake.torrents.length = 0;
+    fake.requests.length = 0;
+    const { out: out2 } = await ask(t, `Get this: ${MAGNET}`, MAGNET);
+    const id2 = (out2 as { torrent_proposals?: { id: string }[] }).torrent_proposals![0].id;
+    fake.lostReply = false;
+    fake.password = "changed";
+    const v2 = (await (await post(t, id2, "start")).json()) as TorrentProposalView;
+    assert.equal(v2.state, "failed");
+  } finally { await finish(t, [fake]); }
+});
+
+test("torrents: Start tapped while the reply still streams is kept in the chat", async () => {
+  const t = makeHub();
+  const fake = await transmission({ socket: true });
+  try {
+    setUp(t, fake);
+    const model = scripted([() => ({ text: "" })]);
+    let step = 0;
+    model.streamTools = async (_msgs, _tools, on) => {
+      if (step++ === 0) return { text: "", usage: {}, tool_calls: [{ function: { name: "start_torrent", arguments: { link: MAGNET } } }] };
+      const row = t.hub.chatDb.prepare("SELECT id FROM torrent_proposals").get() as { id: string };
+      assert.equal(((await (await post(t, row.id, "start")).json()) as TorrentProposalView).state, "started");
+      on("Here it is, nothing downloads until you tap Start.");
+      return { text: "Here it is, nothing downloads until you tap Start.", usage: {}, tool_calls: [] };
+    };
+    setBackendOverride(model);
+    const out = (await (await t.api("/ai/chat", { method: "POST", json: { session_id: "torrent-chat", message: `Get this: ${MAGNET}` } })).json()) as { torrent_proposals?: { id: string }[] };
+    const id = out.torrent_proposals![0].id;
+    const chat = (await (await t.api("/ai/sessions/torrent-chat")).json()) as { messages: { torrent_proposals?: { id: string; state?: string }[] }[] };
+    assert.deepEqual(chat.messages.at(-1)!.torrent_proposals, [{ id, state: "started" }]);
   } finally { await finish(t, [fake]); }
 });

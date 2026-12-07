@@ -805,6 +805,10 @@ final class AppModel: ObservableObject {
     /// module switched on offers what it needs. A fetch at launch never does. Right after pairing, the first list
     /// offers what every module that is on needs. `here`: the switch was changed in this app (`offerPermissions`).
     func applyModules(_ list: [ModuleInfo], offer: Bool = false, here: Bool = false) {
+        #if DEBUG
+        // Places on for screenshots in sample mode, whose recording has none (PlacesDebug).
+        let list = PlacesDebug.on ? PlacesDebug.withPlaces(list) : list
+        #endif
         let before = modules
         if list != modules { modules = list }
         config.modules = list
@@ -854,6 +858,13 @@ final class AppModel: ObservableObject {
     }
     /// An item shown on its own over the current screen (ItemView), for kinds whose screen has no selection.
     @Published var openItemId: String?
+    /// A Settings page asked for from elsewhere (the Mac's small capture windows open Settings, Places): Settings opens it.
+    @Published var settingsPage: SettingsPage?
+
+    func openSettings(_ page: SettingsPage) {
+        settingsPage = page
+        section = .settings
+    }
     /// A wiki page asked for by an everythingapp://wiki?id= link; the wiki opens it.
     @Published var wikiPageId: String?
     /// What came back from Sign in with Atlassian when it returned through the app's URL handler.

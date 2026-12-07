@@ -70,6 +70,8 @@ import EACore
 ///   -EAInstantEditor <new|id>    with -EASection actions, the editor opens over Instant actions, new or on that action;
 ///                                -EAInstantDetails <id> opens that action's page (InstantActionsView)
 ///   -EAInstantCard <id>          with -EASection assistant, a made-up chat whose reply wrote that action, with its card
+///   -EAPlacesSample YES          Places on with Home, Gym and a capture made at the gym with its spot (PlacesDebug);
+///                                -EAPlacesExact YES opens Capture with Location open and Use Phone Location on
 @MainActor
 enum DebugHooks {
     /// The machine page `-EAMachine` asked for opens once, not again each time the Overview shows.
@@ -79,6 +81,7 @@ enum DebugHooks {
         let d = UserDefaults.standard
         if d.bool(forKey: "EASample"), !model.isConfigured { await model.startSample() }
         if d.bool(forKey: "EASourcesSample") { await sourcesSample(model.engine) }
+        if PlacesDebug.on { await PlacesDebug.seed(model) }
         applyTheme()
         if let id = d.string(forKey: "EAOpenItem"), !id.isEmpty {
             Task { try? await Task.sleep(for: .seconds(1.5)); model.open(itemId: id) }

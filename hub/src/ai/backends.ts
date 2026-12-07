@@ -130,14 +130,26 @@ export function isLocalUrl(u: string): boolean {
 }
 
 /**
- * A function that takes the given strings (private fact values, work item titles) out of a text bound for a cloud
- * model, longest first, in one pass. Strings under 4 characters are left (they would match ordinary words).
+ * An exact spot as words ("45.52310, -122.67650", a diary line's ending): two numbers with 3 or more decimals each, as
+ * a pair. An approximate area ("near 45.52, -122.68") is a town, and is left.
+ */
+const SPOT_PAIR = /(?<![\d.])-?\d{1,3}\.\d{3,}\s*,\s*-?\d{1,3}\.\d{3,}(?![\d.])/g;
+/** A spot as an item's fields in a tool result (`"lat": 45.5231`): every `lat` and `lon` value, whatever its decimals. */
+const SPOT_FIELD = /"(lat|lon)"\s*:\s*-?\d+(?:\.\d+)?(?:e-?\d+)?/g;
+
+/**
+ * A function that takes the given strings (private fact values, work item titles, the addresses of saved places) out of
+ * a text bound for a cloud model, longest first, in one pass, and every exact spot (Places). Strings under 4 characters
+ * are left (they would match ordinary words).
  */
 export function cloudScrubber(literals: string[]): (text: string) => string {
   const uniq = [...new Set(literals.map((l) => l.trim()).filter((l) => l.length >= 4))].sort((a, b) => b.length - a.length);
-  if (!uniq.length) return (t) => t;
-  const re = new RegExp(uniq.map((l) => l.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"), "gi");
-  return (t) => (typeof t === "string" && t ? t.replace(re, "[withheld]") : t);
+  const re = uniq.length ? new RegExp(uniq.map((l) => l.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"), "gi") : null;
+  return (t) => {
+    if (typeof t !== "string" || !t) return t;
+    const out = re ? t.replace(re, "[withheld]") : t;
+    return out.replace(SPOT_PAIR, "[withheld]").replace(SPOT_FIELD, '"$1": "[withheld]"');
+  };
 }
 
 /**

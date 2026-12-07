@@ -457,6 +457,8 @@ struct SearchView: View {
         case .person: return .people
         case .image: return .images
         case .device: return .settings
+        // Saved places are in Settings, Places.
+        case .place: return .settings
         }
     }
 }

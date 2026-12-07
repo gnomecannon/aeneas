@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { PeoplePage, usePeopleSummary } from "./settings/People";
 import { HelpersPage, useHelpersSummary } from "./settings/Helpers";
 import { ReferenceSettingsPage, useReferenceSummary } from "./settings/Reference";
+import { PlacesPage, usePlacesSummary } from "./settings/Places";
 import { hubLabel, useHubIdentity } from "../lib/hubIdentity";
 import { HubClient, normalizeHubUrl } from "../sync/api";
 import { directState, isDirect, parseDirect, relayOwner } from "../sync/direct";
@@ -85,6 +86,7 @@ export function Settings({ parts, params }: { parts: string[]; params: URLSearch
   if (a === "people") return <PeoplePage />;
   if (a === "helpers") return <HelpersPage />;
   if (a === "reference") return <ReferenceSettingsPage />;
+  if (a === "places") return <PlacesPage />;
   return <SettingsHome />;
 }
 
@@ -111,6 +113,7 @@ function SettingsHome() {
   const people = usePeopleSummary();
   const helpers = useHelpersSummary();
   const reference = useReferenceSummary();
+  const places = usePlacesSummary();
 
   const ready = useHubReady();
   useEffect(() => {
@@ -143,6 +146,7 @@ function SettingsHome() {
         <NavRow href="/settings/accounts" title="Accounts" summary={rowWarning(links?.problems, "account") ?? accountsSummary(links)} extra={brokenBadge(links?.problems, "account")} />
         <NavRow href="/settings/connections" title="Connections" summary={rowWarning(links?.problems, "connections") ?? connectionsSummary(links)} extra={brokenBadge(links?.problems, "connections")} />
         {reference !== null && <NavRow href="/settings/reference" title="Reference" summary={reference} />}
+        {places !== null && <NavRow href="/settings/places" title="Places" summary={places} />}
         <NavRow href="/settings/notifications" title="Notifications" summary={isWindowsApp ? "Windows notifications and banners" : "Banners while the app is open"} />
         <NavRow href="/settings/planner" title="Planner" summary="Plan rules, week and renewals" />
         <NavRow href="/settings/data" title="Data" summary="Export notes, clear this device" />

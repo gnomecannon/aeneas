@@ -94,7 +94,10 @@ final class WatchCaptureRelay {
             // Online it goes to the hub, which files it; with no hub in reach it is saved here and goes with the next
             // sync. The Watch's own hearing goes along for the filer, unless it is the words being saved.
             let second = c.heard == words ? nil : c.heard
-            if let saved = await engine.capture(words, source: .watch, id: c.id, heardOnWatch: second) {
+            // With Places on, the iPhone's own guess for its Capture Location (the choice saved in the last hour, else home
+            // on the home network): the Watch has no Location, and a spoken capture never gets a spot.
+            let place = AppModel.shared.isOn(.places) ? CapturePlaceState.guess(engine) : nil
+            if let saved = await engine.capture(words, source: .watch, id: c.id, heardOnWatch: second, placeId: place) {
                 // Being filed in the background (or sorted once it reaches the hub): the Watch hears how once it is done.
                 let filing = saved.str("filing") == "pending" || saved.bool("sort") == true
                 queue.finish(c.id, awaitsFiling: filing)

@@ -464,6 +464,33 @@ Each capture goes into the day's diary and the assistant files it where it belon
 a fact in memory, a tagged note, a song idea, a film to watch, a gift idea on that person's page), or nowhere when it
 is only a passing thought (the diary has it). One it could not file after three tries waits in Unsorted Info.
 
+### Where you were (Places)
+
+With the Places module on (Settings, Modules; off until you turn it on), Capture can say where you were.
+
+- **Saved places.** Settings, Places lists them: a name and, if you want, an address, exactly as you type them. Nothing
+  is looked up, so a place is never turned into a map position and no position is ever turned into an address. Add
+  Home there in one tap, and mark one place as the one picked when this device is on your home network.
+- **Location** on Capture shows the place the capture is from ("Location Home"). It picks one for you: the place you
+  chose on this device in the last hour (None too), else your home place while this device reaches the hub on your
+  home network, else None. Tap it to open its menu: your places and None, Add a place, Edit places, and the Use Phone
+  Location switch. Location always shows what will be saved. A capture whose words say you were at one of your places
+  ("at the gym", "at home") gets that place when you picked none.
+- **Use Phone Location** (Use iPad Location, Use Mac Location or Use Computer Location on those) takes your exact spot
+  for this one capture: parking, a trailhead, where you left something. It is off every time Capture opens and turns
+  itself off after each capture, so it is never left on; while it is on, Location shows a small arrow. The first time, your
+  device asks whether Aeneas may use your location; on an iPhone, iPad or Mac, Precise Location must stay on for an
+  exact spot (with it off, you get only an approximate area, and Capture says so). On a computer or an Android device,
+  the browser or the system finds the spot and may ask Google's or Microsoft's location service; the switch says so the
+  first time.
+- **What is kept.** The capture keeps the place's name and the spot, and its diary line ends with where it was:
+  `(at Gym)`, `(at 45.52310, -122.67650)` or both. A capture's page shows Where, with Open in Maps (Apple Maps on Apple
+  devices, OpenStreetMap elsewhere; the spot goes there only when you tap it) and Save as a place, which names the spot
+  so the next capture near it gets that place on its own.
+- **Never.** The Watch never takes a spot (a capture spoken on it gets the place your iPhone would pick). A `work:`
+  capture keeps neither a place nor a spot. Spots and saved addresses never go to a cloud model, even in a chat that
+  allows one. The assistant can list your places and save one you name with its address, never with a position.
+
 ## People
 
 A person's page (Library, Notes, People) shows what you have told Aeneas about them in sections that open and close:

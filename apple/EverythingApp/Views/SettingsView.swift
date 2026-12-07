@@ -43,7 +43,16 @@ struct SettingsView: View {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { debugPage = p }
             }
             #endif
+            openAskedPage()
         }
+        .onChange(of: model.settingsPage) { _, _ in openAskedPage() }
+    }
+
+    /// A page another screen asked for (`AppModel.openSettings`), once.
+    private func openAskedPage() {
+        guard let p = model.settingsPage else { return }
+        model.settingsPage = nil
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { debugPage = p }
     }
 
     static var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?" }
@@ -125,6 +134,11 @@ struct SettingsView: View {
         }
         SettingsAreaLink(card: card) { NotificationSettingsView(status: $notifStatus) } label: {
             SettingsRow(title: "Notifications", symbol: "bell.badge", summary: notificationsSummary)
+        }
+        if model.isOn(.places) {
+            SettingsAreaLink(card: card) { PlacesSettingsView() } label: {
+                SettingsRow(title: "Places", symbol: "mappin.and.ellipse", summary: PlacesSettingsView.summary(engine))
+            }
         }
         if model.isOn(.images) {
             SettingsAreaLink(card: card) { ImageSettingsView() } label: {
@@ -209,11 +223,12 @@ struct SettingsView: View {
 
 }
 
-/// The Settings screens that can be opened directly in Debug builds (`-EASettingsPage theme`). `accounts` is Settings,
+/// The Settings screens that can be opened directly in Debug builds (`-EASettingsPage theme`), and by another screen
+/// (`AppModel.openSettings`: `places` from the Mac's small capture windows). `accounts` is Settings,
 /// Accounts (`-EAAccount <address>` then opens that account's page), `addAccount` its Add account, `calendar` From this
 /// iPhone, Calendars, `appleHealth` From this iPhone, Apple Health (Settings, Accounts on the Mac, which has none).
 enum SettingsPage: String, Hashable, Identifiable {
-    case theme, connection, connections, accounts, addAccount, notifications, calendar, health, appleHealth, about, appColors, tapEffects, noteSounds, calendarColors, bottomBar, today, todoLists, modules, reference, helpers, permissions
+    case theme, connection, connections, accounts, addAccount, notifications, calendar, health, appleHealth, about, appColors, tapEffects, noteSounds, calendarColors, bottomBar, today, todoLists, modules, reference, helpers, permissions, places
     var id: String { rawValue }
 
     /// A page named by a launch argument, once per launch.
@@ -251,6 +266,7 @@ enum SettingsPage: String, Hashable, Identifiable {
         case .reference: ReferenceSettingsView()
         case .helpers: HelpersSettingsView()
         case .permissions: ReviewPermissionsView()
+        case .places: PlacesSettingsView()
         }
     }
 }

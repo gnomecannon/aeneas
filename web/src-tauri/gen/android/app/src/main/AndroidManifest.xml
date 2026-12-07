@@ -9,6 +9,9 @@
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <!-- Updating the app from the hub (Settings, About, Update app): Android asks once whether Aeneas may install apps, and shows its own prompt for each update. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Places (Capture's Exact location) and Calculators' Use my location: the web view shares a position only while these are declared; asked the first time either is used, never at start. -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
 
 
     <application

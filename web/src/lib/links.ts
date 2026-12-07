@@ -65,6 +65,8 @@ export function linkFor(kind: string, id: string, title?: string): string {
       return `#/actions/${id}`;
     case "device":
       return "#/settings";
+    case "place":
+      return "#/settings/places";
     default:
       return "#/today";
   }
@@ -77,7 +79,7 @@ export const KIND_LABELS: Record<string, string> = {
   journal: "change journal", snippet: "snippet", pet_event: "pet", sensor: "sensor", reading: "reading", food_option: "food",
   inventory: "inventory", procedure: "procedure", music_idea: "music idea", quiz: "quiz", monitor: "monitor", incident: "incident",
   checklist: "list", game: "game", film: "film", person: "person", image: "image",
-  music_profile: "Apple Music taste", invitation: "invitation", instant_action: "instant action",
+  music_profile: "Apple Music taste", invitation: "invitation", instant_action: "instant action", place: "place",
 };
 export const kindLabel = (kind: string) => KIND_LABELS[kind] ?? kind;
 

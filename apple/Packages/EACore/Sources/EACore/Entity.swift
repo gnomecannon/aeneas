@@ -11,6 +11,8 @@ public enum Kind: String, Codable, CaseIterable, Sendable {
     /// A button that runs one saved command on one of the owner's machines after a slide (since 2026-12-05, Tech:
     /// instant actions; InstantActions.swift).
     case instant_action
+    /// A place the owner saved by name, to say where a capture was made (since 2026-12-07, Places; Places.swift).
+    case place
 }
 
 extension Kind {

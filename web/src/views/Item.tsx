@@ -1,17 +1,103 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState, type MouseEvent } from "react";
 import type { Entity } from "@everythingapp/shared";
-import { useEntity, useSyncState } from "../sync/hooks";
+import { CaptureLocation, PLACE_NAME_MAX, osmUrl, placeIssue, placeName, spotAccuracy, spotWords } from "@everythingapp/shared";
+import { useEntities, useEntity, useSyncState } from "../sync/hooks";
 import { engine } from "../sync/engine";
 import { softDelete } from "../sync/edits";
+import { addPlace } from "../sync/actions";
+import { useModules } from "../lib/modules";
+import { isTauri, openExternal } from "../tauri/bridge";
 import type { RelatedItem } from "../sync/api";
 import { itemTitle } from "../components/LinkedItem";
 import { kindLabel, linkFor } from "../lib/links";
 import { fmtDateTime } from "../lib/time";
 import { go } from "../lib/router";
+import { plainError } from "../lib/errors";
 
 /** Bookkeeping, links (shown under Related) and device state. */
 const HIDDEN = new Set(["apple", "field_ts", "converted_to", "links", "suggested_tags", "suggested_kind", "sorted_by", "filing", "filing_attempts",
   "external_id", "fired", "snooze_log", "checkins", "attachments", "source", "processed", "thread"]);
+/** A capture's place and spot, shown together as Where instead (Places). */
+const CAPTURE_WHERE = new Set(["place", "location"]);
+
+const rowStyle = { display: "flex", gap: 12, padding: "6px 0", borderBottom: "1px solid var(--line, rgba(127,127,127,.15))" } as const;
+
+/**
+ * Where a capture was made (CONTRACT.md, section 3, Places): the place, the spot with how close it is, Open in Maps
+ * (OpenStreetMap, which gets the position only on that tap) and, for an exact spot, Save as a place. Nothing when the
+ * capture has neither.
+ */
+function CaptureWhere({ fields }: { fields: Record<string, unknown> }) {
+  const parsed = CaptureLocation.safeParse(fields.location);
+  const loc = parsed.success ? parsed.data : null;
+  // Kept on this device and not sorted yet, a capture has its place's id but not its name.
+  const picked = useEntity(typeof fields.place_id === "string" ? fields.place_id : undefined);
+  const name = typeof fields.place === "string" && fields.place.trim() ? fields.place.trim() : picked && !picked.deleted_at && picked.kind === "place" ? placeName(picked) : "";
+  const { on } = useModules();
+  if (!name && !loc) return null;
+  const map = loc ? osmUrl(loc) : "";
+  // The Windows and Android apps open web pages in the system browser.
+  const openMap = (e: MouseEvent) => {
+    if (!isTauri) return;
+    e.preventDefault();
+    void openExternal(map).catch(() => undefined);
+  };
+  const how = loc ? spotAccuracy(loc) : "";
+  return (
+    <div style={rowStyle}>
+      <dt className="muted" style={{ minWidth: 120 }}>Where</dt>
+      <dd className="col" style={{ margin: 0, gap: 4, overflowWrap: "anywhere" }}>
+        {name && <div>{name}</div>}
+        {loc && (
+          <div>
+            {spotWords(loc)}{how ? `, ${how}` : ""}{" "}
+            <a className="small" href={map} target="_blank" rel="noopener noreferrer" onClick={openMap}>Open in Maps</a>
+          </div>
+        )}
+        {/* An approximate area is kilometers across: as a place's own spot it would match captures it is not at. */}
+        {loc && !loc.approximate && on("places") && <SaveAsPlace lat={loc.lat} lon={loc.lon} />}
+      </dd>
+    </div>
+  );
+}
+
+/** Save as a place: a name, then a place with the capture's spot (and no address). */
+function SaveAsPlace({ lat, lon }: { lat: number; lon: number }) {
+  const id = useId();
+  const places = useEntities("place");
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [saved, setSaved] = useState("");
+  if (saved) return <div className="small ok" role="status">Saved as a place: {saved}. It is in <a href="#/settings/places">Places</a>.</div>;
+  if (!open) return <div><button type="button" className="small" onClick={() => setOpen(true)}>Save as a place</button></div>;
+  const save = async () => {
+    const issue = placeIssue({ name });
+    if (issue) return setErr(issue);
+    setBusy(true);
+    setErr("");
+    try {
+      const p = await addPlace({ name, lat, lon }, places);
+      setSaved(placeName(p));
+    } catch (e) {
+      setErr(plainError(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <form className="col" style={{ gap: 6 }} aria-label="Save as a place" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+      <label htmlFor={`${id}-name`} style={{ margin: 0 }}>Name of the place</label>
+      <div className="row">
+        <input id={`${id}-name`} value={name} onChange={(e) => setName(e.target.value)} maxLength={PLACE_NAME_MAX} autoFocus style={{ width: "auto", flex: "1 1 160px", maxWidth: 260 }} />
+        <button type="submit" className="small primary" disabled={busy || !name.trim()}>Save</button>
+        <button type="button" className="small ghost" onClick={() => { setOpen(false); setErr(""); }}>Cancel</button>
+      </div>
+      {err && <div className="error" role="alert">{err}</div>}
+    </form>
+  );
+}
 
 function show(v: unknown): string {
   if (typeof v === "string") return /^\d{4}-\d{2}-\d{2}T/.test(v) ? fmtDateTime(v) : v;
@@ -68,22 +154,24 @@ export function Item({ id }: { id: string }) {
   // An all-day event is stored at midnight UTC: its day is the date part, not a local time.
   const allDay = item.kind === "event" && item.fields.all_day === true;
   const day = (v: unknown) => new Date(`${String(v).slice(0, 10)}T12:00:00`).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+  const isCapture = item.kind === "capture";
   const rows = Object.keys(item.fields).sort()
-    .filter((k) => !HIDDEN.has(k) && !k.endsWith("_id") && !(allDay && (k === "end" || k === "all_day")))
+    .filter((k) => !HIDDEN.has(k) && !k.endsWith("_id") && !(allDay && (k === "end" || k === "all_day")) && !(isCapture && CAPTURE_WHERE.has(k)))
     .map((k) => [allDay && k === "start" ? "day" : k.replace(/_/g, " "), allDay && k === "start" ? day(item.fields[k]) : show(item.fields[k])] as const)
     .filter(([, v]) => v && v !== title);
   return (
     <div>
       <h1 style={{ overflowWrap: "anywhere" }}>{title}</h1>
       <div className="muted small">{kindLabel(item.kind)}, added {fmtDateTime(item.created_at)}</div>
-      {rows.length > 0 && (
+      {(rows.length > 0 || isCapture) && (
         <dl className="fields" style={{ marginTop: 16 }}>
           {rows.map(([k, v]) => (
-            <div key={k} style={{ display: "flex", gap: 12, padding: "6px 0", borderBottom: "1px solid var(--line, rgba(127,127,127,.15))" }}>
+            <div key={k} style={rowStyle}>
               <dt className="muted" style={{ minWidth: 120, textTransform: "capitalize" }}>{k}</dt>
               <dd style={{ margin: 0, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{v}</dd>
             </div>
           ))}
+          {isCapture && <CaptureWhere fields={item.fields} />}
         </dl>
       )}
       <Related id={item.id} />

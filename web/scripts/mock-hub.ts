@@ -40,7 +40,7 @@
  */
 import http from "node:http";
 import { randomUUID } from "node:crypto";
-import { classifyCapture, effectiveAt, nextOccurrence, startedTask } from "@everythingapp/shared";
+import { CaptureLocation, classifyCapture, effectiveAt, isWorkCapture, livePlaces, nextOccurrence, placeName, roundSpot, startedTask } from "@everythingapp/shared";
 import type { Entity, Patch } from "@everythingapp/shared";
 import {
   addDays,
@@ -77,6 +77,8 @@ import { APP_THEMES, DEFAULT_FEEL, MAX_IMAGES, appThemeExists, cleanPatch, norma
 import { MODULES } from "../../hub/src/modules";
 
 const mockModuleOn = new Map<string, boolean>();
+// Places is off for a new hub; on here, so Capture's place chip, Settings, Places and a capture's Where can be shown.
+mockModuleOn.set("places", true);
 const mockMachines: { name: string; ssh?: string; os?: string; local?: boolean }[] = [
   { name: "server", local: true, os: "linux" },
   { name: "desktop", ssh: "alex@desktop", os: "windows" },
@@ -1000,6 +1002,10 @@ function seed() {
   create("capture", { text: "remind me to renew the car registration next week", source: "iphone", processed: false, suggested_kind: "reminder" });
   create("capture", { text: "weight 164", source: "watch", processed: false, suggested_kind: "log" });
   create("capture", { text: "Idea: a fortune page for board game nights", source: "mac", processed: false, suggested_kind: "note" });
+  // Places: Home (picked at home) and Gym, and a capture made at Gym with its exact spot.
+  create("place", { name: "Home", address: "12 Example St", home: true });
+  const gym = create("place", { name: "Gym" });
+  create("capture", { text: "parked on level 3 by the stairs", source: "web", processed: false, suggested_kind: "note", place_id: gym.id, place: "Gym", location: { lat: 45.5231, lon: -122.6765, accuracy_m: 8, at: hoursAgo(1) } });
   for (let d = 6; d >= 0; d--) {
     create("log", { type: "weight", value: 164 - (6 - d) * 0.3 + (d % 2) * 0.4, unit: "lb", at: hoursAgo(d * 24 + 8) });
     create("log", { type: "caffeine", value: 1, at: hoursAgo(d * 24 + 9) });
@@ -1464,10 +1470,13 @@ const server = http.createServer(async (req, res) => {
     }
     if (path === "/sync/changes") {
       touchDevice(url.searchParams.get("device_id"));
-      const since = Number(url.searchParams.get("since") ?? 0);
+      // As the hub: a cursor ahead of this hub (one from before a restart, whose ids are all new) starts the device over.
+      const asked = Number(url.searchParams.get("since") ?? 0);
+      const reset = asked > seq;
+      const since = reset ? 0 : asked;
       const rows = changes.filter((c) => c.seq > since);
       const page = rows.slice(0, 500);
-      return json(res, 200, { changes: page, seq: page.length ? page[page.length - 1].seq : seq, more: rows.length > 500 });
+      return json(res, 200, { changes: page, seq: page.length ? page[page.length - 1].seq : seq, more: rows.length > 500, ...(reset ? { reset: true } : {}) });
     }
     if (path === "/sync/push" && req.method === "POST") {
       const b = await readBody(req);
@@ -1662,7 +1671,17 @@ const server = http.createServer(async (req, res) => {
       const b = await readBody(req);
       if (!b.text) return json(res, 400, { error: "text required" });
       const cls = classifyCapture(b.text);
-      const cap = create("capture", { text: b.text, source: b.source ?? "api", processed: false, suggested_kind: cls.kind });
+      // Places, as the hub keeps them: the place picked (with its name) and the spot, only while Places is on and never
+      // on a work capture; a spot outside the ranges is refused.
+      const spot = b.location === undefined ? undefined : CaptureLocation.safeParse(b.location);
+      if (spot && !spot.success) return json(res, 422, { error: "invalid location" });
+      const where: Record<string, unknown> = {};
+      if ((mockModuleOn.get("places") ?? false) && !isWorkCapture(String(b.text))) {
+        const picked = typeof b.place_id === "string" ? livePlaces(allLive().filter((e) => e.kind === "place")).find((p) => p.id === b.place_id) : undefined;
+        if (picked) Object.assign(where, { place_id: picked.id, place: placeName(picked) });
+        if (spot?.success) where.location = roundSpot(spot.data);
+      }
+      const cap = create("capture", { text: b.text, source: b.source ?? "api", processed: false, suggested_kind: cls.kind, ...where });
       const created: Entity[] = [];
       if (b.auto) {
         let kind = cls.kind;

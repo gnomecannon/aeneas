@@ -1,6 +1,6 @@
 import { plainError } from "../lib/errors";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import type { Entity } from "@everythingapp/shared";
+import { isWorkCapture, type CaptureLocation, type Entity } from "@everythingapp/shared";
 import { capture, type CaptureResult } from "../sync/actions";
 import { hideCurrentWindow, isTauri } from "../tauri/bridge";
 import { enterShortcut, showKeyboardHints } from "../lib/keyboardHints";
@@ -15,6 +15,8 @@ import { HumSongIcon } from "../components/HumSongIcon";
 import { useModules } from "../lib/modules";
 import { engine } from "../sync/engine";
 import { DictationNotice } from "../components/DictationNotice";
+import { PlaceControls, PlaceNotes, useCapturePlace } from "../components/CapturePlace";
+import { keepPlaceChoice, savedWithoutSpot } from "../lib/places";
 
 function describe(e: Entity): string {
   const f = e.fields as Record<string, unknown>;
@@ -43,6 +45,10 @@ export function Capture({ mini = false }: { mini?: boolean }) {
   const live = useEntity(result?.capture?.id);
   const filing = String((live ?? result?.capture)?.fields.filing ?? "");
   const [err, setErr] = useState("");
+  // Where it was made (Places, while the module is on): Location and its Use Phone Location switch.
+  const placesOn = on("places");
+  const where = useCapturePlace();
+  const [spotNote, setSpotNote] = useState("");
   const ref = useRef<HTMLTextAreaElement>(null);
   // Set when dictation added text, so the capture is tagged as voice.
   const [usedVoice, setUsedVoice] = useState(false);
@@ -71,10 +77,26 @@ export function Capture({ mini = false }: { mini?: boolean }) {
     setBusy(true);
     setErr("");
     try {
-      const r = await capture(t, usedVoice ? "voice" : undefined);
+      // A work capture keeps no place and no spot. Otherwise Save waits for a spot still on its way, up to 10 seconds,
+      // then saves without it and says why.
+      const work = isWorkCapture(t);
+      let location: CaptureLocation | undefined;
+      let without = "";
+      if (placesOn && !work) {
+        const got = await where.spot.settle();
+        if (got && "loc" in got) location = got.loc;
+        else if (got) without = got.reason;
+      }
+      const r = await capture(t, usedVoice ? "voice" : undefined, undefined, placesOn ? { placeId: where.chosen, location } : {});
       setResult(r);
+      setSpotNote(without ? savedWithoutSpot(without) : "");
       setText("");
       setUsedVoice(false);
+      // The choice is shown again on the next Capture within the hour; the switch goes off so it is never left on.
+      if (placesOn) {
+        keepPlaceChoice(where.chosen);
+        where.reset();
+      }
       ref.current?.focus();
       if (mini && isTauri) setTimeout(() => void hideCurrentWindow(), 900);
     } catch (e) {
@@ -89,7 +111,13 @@ export function Capture({ mini = false }: { mini?: boolean }) {
       e.preventDefault();
       void save();
     }
-    if (e.key === "Escape" && mini && isTauri) void hideCurrentWindow();
+    if (e.key === "Escape" && mini && isTauri) hide();
+  };
+
+  // The small window is hidden, not closed: shown again, it is Capture opening, with the switch off.
+  const hide = () => {
+    where.reset();
+    void hideCurrentWindow();
   };
 
   return (
@@ -120,8 +148,9 @@ export function Capture({ mini = false }: { mini?: boolean }) {
             <HumSongIcon /> Hum Song
           </button>
         )}
+        {placesOn && <PlaceControls cp={where} mini={mini} />}
         {mini && isTauri && (
-          <button className="small ghost" onClick={() => hideCurrentWindow()}>
+          <button className="small ghost" onClick={hide}>
             Close
           </button>
         )}
@@ -129,6 +158,7 @@ export function Capture({ mini = false }: { mini?: boolean }) {
           Save
         </button>
       </div>
+      {placesOn && <PlaceNotes cp={where} work={isWorkCapture(text)} />}
       <p className="muted small capture-note">Saved to today's diary, then filed for you.{showKeyboardHints() ? ` ${enterShortcut()} saves.` : ""}</p>
       {humming && (
         <div className="card" style={{ marginTop: 12 }}>
@@ -148,6 +178,7 @@ export function Capture({ mini = false }: { mini?: boolean }) {
             Saved{result.offline ? " locally, will sync" : ""}
             {result.suggested_kind && result.suggested_kind !== "none" && !result.created.length ? `, looks like a ${result.suggested_kind}` : ""}
           </div>
+          {spotNote && <div className="small muted">{spotNote}</div>}
           {filing === "pending" ? (
             <div>Saved to your diary. Filing it now.</div>
           ) : filing === "done" && live ? (

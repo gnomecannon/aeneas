@@ -7,7 +7,7 @@ import { AREAS } from "../components/Shell";
 import { GONE_KINDS, LIBRARY_AREAS } from "@everythingapp/shared";
 
 // The hub's module ids (hub/src/modules.ts). A screen naming any other id would never be hidden.
-const HUB_IDS = ["renewals", "dashboard", "homelab", "projects", "music", "wiki", "images", "quiz", "health", "pet", "food", "sensors", "games", "films", "apple_music", "calc", "mail_inbox", "web", "reference"];
+const HUB_IDS = ["places", "renewals", "dashboard", "homelab", "projects", "music", "wiki", "images", "quiz", "health", "pet", "food", "sensors", "games", "films", "apple_music", "calc", "mail_inbox", "web", "reference"];
 const CORE = ["/inbox", "/tasks", "/week", "/notes", "/memory", "/people", "/lists"];
 
 describe("modules", () => {
@@ -34,6 +34,11 @@ describe("modules", () => {
     expect(isOn([], "apple_music")).toBe(false);
     expect(isOn(null, "apple_music")).toBe(false);
     expect(isOn([{ id: "apple_music", title: "Music", summary: "", group: "Media", on: true }], "apple_music")).toBe(true);
+    // Places too: off for a new hub, and a hub from before it keeps no place, so Capture shows no place chip there.
+    expect(isOn([], "places")).toBe(false);
+    expect(isOn(null, "places")).toBe(false);
+    expect(isOn([{ id: "places", title: "Places", summary: "", group: "On your devices", on: true }], "places")).toBe(true);
+    expect(moduleOfScreen("/settings/places")).toBe("places");
   });
 
   it("has the Library areas of every client, each module's screens in the area the hub names (CONTRACT.md, Modules)", () => {

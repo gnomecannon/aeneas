@@ -8,13 +8,17 @@ import EACore
 final class QuickCapturePanel {
     static let shared = QuickCapturePanel()
     private var panel: NSPanel?
+    /// Location and Use Mac Location (Places). The panel's view lives on between showings, so the switch is
+    /// turned off each time it shows: it is never left on.
+    let places = CapturePlaceState()
 
     func toggle() {
-        if let p = panel, p.isVisible { p.orderOut(nil); return }
+        if let p = panel, p.isVisible { p.orderOut(nil); places.reset(); return }
         show()
     }
 
     func show() {
+        places.reset()
         if panel == nil {
             let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 520, height: 220), styleMask: [.titled, .closable, .nonactivatingPanel, .fullSizeContentView], backing: .buffered, defer: false)
             p.title = "Capture"
@@ -25,7 +29,7 @@ final class QuickCapturePanel {
             p.hidesOnDeactivate = false
             p.isReleasedWhenClosed = false
             p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-            p.contentView = NSHostingView(rootView: QuickCaptureView(close: { [weak p] in p?.orderOut(nil) })
+            p.contentView = NSHostingView(rootView: QuickCaptureView(places: places, close: { [weak p, weak self] in p?.orderOut(nil); self?.places.reset() })
                 .environmentObject(AppModel.shared)
                 .environmentObject(AppModel.shared.engine))
             panel = p
@@ -37,8 +41,11 @@ final class QuickCapturePanel {
 }
 
 struct QuickCaptureView: View {
+    @EnvironmentObject var model: AppModel
     @EnvironmentObject var engine: SyncEngine
+    @ObservedObject var places: CapturePlaceState
     var close: () -> Void
+    @Environment(\.openWindow) private var openWindow
     @State private var text = ""
     @State private var message: String?
     /// A capture on its way: a second Return used to send it again.
@@ -57,6 +64,16 @@ struct QuickCaptureView: View {
                 .lineLimit(2...5)
                 .focused($focused)
                 .onSubmit { save() }
+            // Where it was made (Places): Location, opening to the places, None and the switch. Add a place is in
+            // Edit places, which opens Settings, Places in the main window.
+            if model.isOn(.places) {
+                CaptureLocationSection(state: places, onAdd: nil, onEdit: {
+                    close()
+                    model.openSettings(.places)
+                    MainWindow.open(openWindow, section: .settings)
+                })
+                ExactLocationStatus(state: places)
+            }
             HStack {
                 Text(message ?? engine.statusLabel).font(.caption).foregroundStyle(.secondary)
                 Spacer()
@@ -75,16 +92,23 @@ struct QuickCaptureView: View {
     private func save() {
         let t = text
         guard !saving, !t.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        let placesOn = model.isOn(.places)
+        let placeId = placesOn ? places.shownPlace(engine) : nil
         saving = true
         Task {
-            let e = await engine.capture(t)
+            var spot: CaptureLocation?
+            var missing: String?
+            if placesOn, !Places.isWorkCapture(t) { (spot, missing) = await places.spotForSave() }
+            let e = await engine.capture(t, placeId: placeId, location: spot)
             saving = false
             guard e != nil else { message = "Nothing saved"; return }
+            if placesOn { places.didSave(placeId: placeId, missing: missing) }
             // Only what was sent is cleared: words typed while it saved used to be wiped too, and the panel stays
             // open for them.
             text = CaptureDraft.remainder(after: t, now: text).text
             message = engine.status == .online ? "Saved" : "Saved offline"
-            guard text.isEmpty else { return }
+            // A save that went without the spot stays open, so the note under the field can be read.
+            guard text.isEmpty, missing == nil else { return }
             try? await Task.sleep(nanoseconds: 400_000_000)
             close()
             message = nil

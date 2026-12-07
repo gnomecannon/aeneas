@@ -1247,6 +1247,35 @@ textarea.capture-box { field-sizing: content; min-height: 9.5em; max-height: 60v
 .capture-actions { align-items: center; }
 .capture-actions .capture-save { margin-left: auto; min-width: 96px; }
 .capture-note { margin: 6px 0 0; }
+/* Places: Location beside the voice buttons ("Location Home"), opening to a small panel with the saved places, None,
+   Add a place, Edit places and the Use Phone Location switch; under the row the switch's line, the notice said before
+   the first spot and the Add a place form. The small capture window is short, so there the panel opens upward. */
+.place-chip > summary { display: inline-flex; align-items: center; gap: 5px; min-height: 28px; max-width: 260px; padding: 3px 8px; border-radius: var(--radius);
+  background: var(--surface-2); color: var(--text); font-size: 13px; }
+.place-chip > summary:hover { border-color: var(--muted); }
+.place-chip > summary > svg:first-child { color: var(--accent); }
+.place-chip .place-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.place-chip .place-arrow { display: inline-flex; color: var(--accent); }
+.place-chip .dropdown-pop { min-width: 240px; max-width: min(320px, calc(100vw - 32px)); max-height: min(50vh, 420px); overflow-y: auto; gap: 2px; }
+.place-chip .place-choice { display: flex; justify-content: space-between; align-items: center; gap: 8px; text-align: left; }
+.place-chip .place-links { gap: 4px; justify-content: space-between; }
+.place-chip .dropdown-pop a { display: block; padding: 4px 8px; font-size: 13px; color: var(--text); border: 1px solid transparent; border-radius: var(--radius); }
+.place-chip .dropdown-pop a:hover { border-color: var(--border); text-decoration: none; }
+.place-chip .dropdown-pop hr { width: 100%; margin: 4px 0; }
+.place-chip .toggle-row.place-switch { justify-content: space-between; padding: 2px 8px; color: var(--text); }
+.place-chip .place-links button, .place-chip .place-links a { color: var(--accent); }
+.place-chip.up .dropdown-pop { top: auto; bottom: calc(100% + 4px); }
+.place-check { display: inline-block; width: 1.3em; text-align: right; color: var(--accent); }
+.capture-spot { min-height: 28px; }
+.capture-where { margin: 8px 0 0; }
+.main form.card.capture-where { max-width: 420px; }
+/* Settings, Places: each place with its address and Edit; a place being edited is its form, as wide as its fields. */
+.place-row { align-items: center; }
+.main form.card.place-form { max-width: 560px; margin-bottom: 0; }
+@media (pointer: coarse) {
+  .place-chip > summary, .place-chip .dropdown-pop a { min-height: 44px; }
+  .place-chip .dropdown-pop a { display: flex; align-items: center; }
+}
 .capture-today { margin: 0; }
 .capture-today h2 { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin: 0 0 8px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-2); }
 .capture-today h2 a { text-transform: none; letter-spacing: 0; font-weight: 400; }
@@ -1280,6 +1309,18 @@ textarea.capture-box { field-sizing: content; min-height: 9.5em; max-height: 60v
 .toggle-row input { width: 18px; height: 18px; flex: none; accent-color: var(--accent); }
 .toggle-row.small-toggle { font-size: 13px; color: var(--muted); min-height: 28px; gap: 6px; }
 .toggle-row.small-toggle input { width: 15px; height: 15px; }
+/* A checkbox drawn as a toggle switch (Capture's Use Phone Location): a track that fills with the accent while on, its
+   knob sliding to the right. Its own sizes win over the toggle rows' checkbox sizes above. */
+input[type="checkbox"].switch { appearance: none; -webkit-appearance: none; flex: none; position: relative; width: 36px; height: 20px; min-height: 0;
+  margin: 0; padding: 0; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-2); cursor: pointer; transition: background .15s, border-color .15s; }
+input[type="checkbox"].switch::before { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%;
+  background: var(--muted); transition: transform .15s, background .15s; }
+input[type="checkbox"].switch:checked { background: var(--accent); border-color: var(--accent); }
+input[type="checkbox"].switch:checked::before { transform: translateX(16px); background: #fff; }
+input[type="checkbox"].switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* A click leaves no ring (the inputs' focus ring above would make it look lit); the keyboard still shows one. */
+input[type="checkbox"].switch:focus:not(:focus-visible) { outline: none; }
+@media (prefers-reduced-motion: reduce) { input[type="checkbox"].switch, input[type="checkbox"].switch::before { transition: none; } }
 /* Settings, Connections (gnomecannon/aeneas#10, #25): each account set apart by a line, its modules indented under it,
    and the groups of the page (Services) named above their cards. */
 .account-row { gap: 4px; border-top: 1px solid var(--border); padding-top: 10px; }

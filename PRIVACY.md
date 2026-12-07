@@ -53,6 +53,10 @@ company and what goes before it starts:
   and your own devices.
 - **Location** (only if you allow it, for the meals tax in the calculator) is used once, approximately, on your device
   and hub to find your state; it is not kept or sent anywhere else.
+- **Places** (off until you turn it on): your saved places are only the names and addresses you type, and nothing is
+  looked up. Your exact spot is taken only for a capture you turn Use Phone Location (or Use Mac Location, and so on) on for, once, and the switch turns
+  itself off after that capture. Your device finds the spot (Apple's, Google's or Microsoft's location service may
+  help it, as for any app); it goes to your own hub with that capture and is never sent to a cloud model.
 
 The full list of every outside address the hub and apps can contact, and what turns each on, is in
 `docs/privacy-network.md` in the source code.

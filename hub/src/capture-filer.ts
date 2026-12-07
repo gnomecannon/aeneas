@@ -8,6 +8,7 @@ import type { Hub } from "./hub.js";
 import type { Store } from "./store.js";
 import { convertCapture, filedLabel, filedTitle, KIND_LABEL } from "./capture.js";
 import { appendDiary, captureDay, diaryDay } from "./diary.js";
+import { captureWhere, whereFields, whereForFiler } from "./places.js";
 import { titleFrom } from "./ai/sessions.js";
 import { noteFolders } from "./note-linker.js";
 import { moduleOfKind, type ModuleCheck } from "./modules.js";
@@ -67,7 +68,7 @@ export function similarTasks(store: Store, text: string): string[] {
     .map(({ t }) => `"${String(t.fields.title ?? "")}" (id ${t.id})`);
 }
 
-export function filingPrompt(text: string, at: Date, hint?: string, events: string[] = [], tasks: string[] = [], folders: string[] = [], names?: { owner: string; pet: string }, on: ModuleCheck = () => true, heardOnWatch?: string): string {
+export function filingPrompt(text: string, at: Date, hint?: string, events: string[] = [], tasks: string[] = [], folders: string[] = [], names?: { owner: string; pet: string }, on: ModuleCheck = () => true, heardOnWatch?: string, where?: string): string {
   // The hub's own words are written about `{{owner}}` and `{{pet}}` and sent about the owner and their pet; what the owner
   // wrote, their events, tasks and folders go in as they are.
   const T = (s: string) => (names ? personalize(s, names.owner, names.pet) : s);
@@ -84,6 +85,8 @@ export function filingPrompt(text: string, at: Date, hint?: string, events: stri
     // words are the note above): "Highway 192.2 today" on one can be "I weigh 192.2 today" on the other. After the day
     // line, so older stored prompts and this one read back the same way (captureInPrompt).
     heardOnWatch?.trim() ? `${T("{{owner}} said it aloud and two devices wrote it down: the note above is the phone's hearing, and the watch heard")} "${heardOnWatch.trim()}". ${T("Where the two differ, file what {{owner}} most likely said; never file both.")}` : "",
+    // Places: where it was written, as the owner saved it (a place and its address) or the spot the device found.
+    where?.trim() ? `${T("{{owner}} wrote it")} ${where.trim()}. ${T("That is only where they were; an event at that place may take the place's address as its location.")}` : "",
     T("It is already saved in that day's diary; never edit the diary. File it where it belongs, with your tools, without asking anything and without chatting:"),
     T("a plan with a day or part of a day becomes a calendar event (follow the Plans rule; name who is involved); a time given, even a bare hour (\"Saturday at 7\"), makes it a timed event starting then (a bare hour is PM unless it reads as morning), never all day;"),
     // Worked out from when the note was written, not when it is filed: a capture filed late keeps its own evening.
@@ -131,7 +134,7 @@ export function sortCapture(hub: Hub, capture: Entity): { capture: Entity; sugge
   if (workPrefix && !hub.work.enabled) {
     // The work space is off: keep no work text anywhere.
     // A photo with it is work too: it goes with the text.
-    return { capture: hub.store.patch(capture.id, { text: "work: not saved, the work space is turned off", processed: true, sort: false, attachments: null }), suggested: "none", created: [] };
+    return { capture: hub.store.patch(capture.id, { text: "work: not saved, the work space is turned off", processed: true, sort: false, attachments: null, ...whereFields(hub, capture) }), suggested: "none", created: [] };
   }
   if (workPrefix) {
     const rest = text.slice(workPrefix[0].length).trim();
@@ -141,9 +144,12 @@ export function sortCapture(hub: Hub, capture: Entity): { capture: Entity; sugge
     if (rest.includes("\n")) fields.notes = rest;
     const task = convertCapture(hub.store, capture, "task", fields, "auto", "work");
     // The work space holds no photos; one taken for work is not left in the personal space either.
-    return { capture: hub.store.patch(capture.id, { text: "work: moved to the work space", sort: false, attachments: null }), suggested: "task", created: [task] };
+    return { capture: hub.store.patch(capture.id, { text: "work: moved to the work space", sort: false, attachments: null, ...whereFields(hub, capture) }), suggested: "task", created: [task] };
   }
-  const diary = appendDiary(hub.store, text, new Date(capture.created_at));
+  // Where it was made (Places): the place picked or found, written on the capture first, then at the end of its line.
+  const where = whereFields(hub, capture);
+  const placed = Object.keys(where).length ? hub.store.patch(capture.id, where) : capture;
+  const diary = appendDiary(hub.store, `${text}${captureWhere(placed)}`, new Date(capture.created_at));
   hub.store.patch(capture.id, { diary_id: diary.id, processed: true, sorted_by: "auto", suggested_kind: "none", filing: "pending", ...(capture.fields.sort ? { sort: false } : {}) });
   void queueFiling(hub, capture.id);
   return { capture: hub.store.get(capture.id)!, suggested: classifyCapture(text).kind, created: [] };
@@ -201,7 +207,7 @@ export async function fileCapture(hub: Hub, captureId: string): Promise<Entity |
     }
     // A chat in progress goes first (up to 2 minutes): filing beside it slowed the reply the owner was waiting for.
     for (const until = Date.now() + 120_000; !hub.ai.quiet(0) && Date.now() < until;) await new Promise((r) => setTimeout(r, 2_000));
-    const out = await withPriority("filing", () => hub.ai.chat({ session_id: thread, messages: [{ role: "user", content: filingPrompt(text, new Date(cap.created_at), hint, nearbyEvents(hub.store, new Date(cap.created_at)), similarTasks(hub.store, text), noteFolders(hub.store), { owner: hub.profile.get().name, pet: hub.profile.get().pet }, hub.modules.check, typeof cap.fields.heard_on_watch === "string" ? cap.fields.heard_on_watch : undefined) }], ...(seen.length ? { images: seen } : {}), store_as: text.trim(), task_type: "general", no_web: true, filing: true }));
+    const out = await withPriority("filing", () => hub.ai.chat({ session_id: thread, messages: [{ role: "user", content: filingPrompt(text, new Date(cap.created_at), hint, nearbyEvents(hub.store, new Date(cap.created_at)), similarTasks(hub.store, text), noteFolders(hub.store), { owner: hub.profile.get().name, pet: hub.profile.get().pet }, hub.modules.check, typeof cap.fields.heard_on_watch === "string" ? cap.fields.heard_on_watch : undefined, whereForFiler(hub.store, cap)) }], ...(seen.length ? { images: seen } : {}), store_as: text.trim(), task_type: "general", no_web: true, filing: true }));
     hub.ai.sessions.rename(thread, captureTitle(text));
     const wrote = (out.actions ?? []).filter((a) => a.ok && a.writes);
     // The store has each item's true kind (a tool result may carry an item's own "kind" field, e.g. a restaurant).

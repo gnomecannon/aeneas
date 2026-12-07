@@ -2,6 +2,7 @@ import { z } from "zod";
 import { MusicProfileFields } from "./music.js";
 import { InvitationFields } from "./invitations.js";
 import { InstantActionFields } from "./instantActions.js";
+import { CaptureLocation, PlaceFields } from "./places.js";
 
 // ---------- enums ----------
 export const Kind = z.enum([
@@ -12,7 +13,7 @@ export const Kind = z.enum([
   "inventory", "procedure", "music_idea", "quiz",
   "monitor", "incident",
   "checklist", "application", "game", "film", "image", "person",
-  "music_profile", "invitation", "instant_action",
+  "music_profile", "invitation", "instant_action", "place",
 ]);
 export type Kind = z.infer<typeof Kind>;
 
@@ -86,6 +87,12 @@ export const CaptureFields = z.object({
   /** A spoken capture from a Watch that writes speech down itself: what the Watch heard, beside `text` (the iPhone's own
    *  hearing of the same recording, which is what is saved). The filer reads both. */
   heard_on_watch: z.string().optional(),
+  /** The saved place picked on Capture (Places). */
+  place_id: z.string().optional(),
+  /** That place's name when the capture was sorted, written by the hub. */
+  place: z.string().optional(),
+  /** The spot found for this one capture while Include exact location was on. */
+  location: CaptureLocation.optional(),
 });
 
 export const NoteFields = z.object({
@@ -734,6 +741,7 @@ export const FieldsByKind = {
   music_profile: MusicProfileFields,
   invitation: InvitationFields,
   instant_action: InstantActionFields,
+  place: PlaceFields,
 } as const;
 
 // ---------- envelope ----------
@@ -779,6 +787,10 @@ export const CaptureRequest = z.object({
   id: z.guid().optional(),
   /** What the Watch itself heard of a spoken capture whose `text` the iPhone wrote down: a second hearing for the filer. */
   heard_on_watch: z.string().max(8000).optional(),
+  /** The saved place picked on Capture; one that is not a live place is left out (Places). */
+  place_id: z.guid().optional(),
+  /** The spot found for this one capture while Include exact location was on. */
+  location: CaptureLocation.optional(),
 });
 
 export const ChatMessage = z.object({ role: z.enum(["system", "user", "assistant"]), content: z.string() });
@@ -1392,3 +1404,4 @@ export * from "./listRows.js";
 export * from "./library.js";
 export * from "./torrents.js";
 export * from "./instantActions.js";
+export * from "./places.js";

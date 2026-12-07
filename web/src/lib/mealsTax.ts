@@ -25,14 +25,29 @@ export const MEALS_STATES: { code: string; name: string; pct: number }[] = [
 /** The note under the tax field for a state picked by hand or found from the location. */
 export const stateNote = (name: string) => `${name}'s rate on restaurant meals. Your city or county may add its own.`;
 
+/** Whose location service the browser (or the Windows app's web view) may ask for the position, by name. */
+function locationService(inWindowsApp: boolean, ua: string): string {
+  return inWindowsApp || /\bEdg(e|A|iOS)?\//.test(ua) ? "Microsoft's location service"
+    : /\b(Chrome|CriOS|Chromium)\//.test(ua) ? "Google's location service"
+    : /\bFirefox\//.test(ua) ? "a location service (Firefox uses Google's)"
+    : "your browser's location service";
+}
+
 /**
  * Said once before the browser is asked for a position: the browser (not the hub) works it out, and the big browsers
  * ask their company's location service to do it. The position itself then goes only to the hub.
  */
 export function locationNotice(inWindowsApp: boolean, ua: string): string {
-  const who = inWindowsApp || /\bEdg(e|A|iOS)?\//.test(ua) ? "Microsoft's location service"
-    : /\b(Chrome|CriOS|Chromium)\//.test(ua) ? "Google's location service"
-    : /\bFirefox\//.test(ua) ? "a location service (Firefox uses Google's)"
-    : "your browser's location service";
-  return `Your browser works out where you are, and it may ask ${who} to do that. The rough position then goes to your hub only, to find your state. Or pick your state from the list instead.`;
+  return `Your browser works out where you are, and it may ask ${locationService(inWindowsApp, ua)} to do that. The rough position then goes to your hub only, to find your state. Or pick your state from the list instead.`;
+}
+
+/**
+ * Said once before Capture's Use Phone Location switch first asks for the position (privacy rule 16, Places): who works it out
+ * (the browser, or Windows or Android in the apps), whose location service that may ask, and that the spot goes to the
+ * hub only, with this one capture.
+ */
+export function spotNotice(app: "windows" | "android" | null, ua: string): string {
+  const finder = app === "windows" ? "Windows" : app === "android" ? "Android" : "Your browser";
+  const who = app === "android" ? "Google's location service" : locationService(app === "windows", ua);
+  return `${finder} works out where you are, and it may ask ${who} to do that. The exact spot then goes to your hub only, for this one capture.`;
 }

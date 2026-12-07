@@ -313,7 +313,7 @@ export function pastTime(v: unknown): string | null {
 }
 
 export const ITEM_KINDS = ["task", "note", "event", "log", "fact", "rule", "runbook", "project", "watch", "plan_rule", "journal", "snippet",
-  "pet_event", "sensor", "food_option", "inventory", "music_idea", "monitor", "checklist", "game", "film", "instant_action"] as const;
+  "pet_event", "sensor", "food_option", "inventory", "music_idea", "monitor", "checklist", "game", "film", "instant_action", "place"] as const;
 
 /**
  * Kinds with a tool of their own, which does what create_item skips: create_task finds an open task like it, remember
@@ -497,7 +497,7 @@ const SETTLED = /\b(work(s|ed|ing)( now| again)?|fixed|solved|did (it|the trick)
 const midnight = (v: unknown) => /T00:00(:00(\.0+)?)?(Z|[+-]\d\d:?\d\d)?$/.test(String(v ?? ""));
 
 const READ_KINDS = ["task", "note", "project", "watch", "checklist", "journal", "snippet", "runbook", "inventory", "procedure",
-  "music_idea", "game", "film", "food_option", "pet_event", "log", "event", "monitor", "incident", "fact", "plan_rule", "rule", "capture", "instant_action"] as const;
+  "music_idea", "game", "film", "food_option", "pet_event", "log", "event", "monitor", "incident", "fact", "plan_rule", "rule", "capture", "instant_action", "place"] as const;
 
 export const TOOLS: ToolDef[] = [
   // ---------- read ----------
@@ -1251,6 +1251,8 @@ export const TOOLS: ToolDef[] = [
       if (owner && ctx.moduleOn && !ctx.moduleOn(owner)) return Promise.resolve({ error: `${moduleDef(owner).title} is switched off (Settings, Modules), so there is no ${kind} to make; save it as a note or a task instead, or tell {{owner}} it can be switched on` });
       const fields = a.fields && typeof a.fields === "object" ? a.fields as Record<string, unknown> : {};
       if (kind === "film" && (fields.watchlist === true || fields.watched === false)) return Promise.resolve({ error: NO_WATCHLIST });
+      // A saved place is a name and an address the owner gave: its spot comes only from one of their captures (Places).
+      if (kind === "place") { delete fields.lat; delete fields.lon; }
       // Midnight to midnight is a whole day: the model sometimes leaves out all_day and makes a 24 hour timed event.
       if (kind === "event" && fields.all_day === undefined && midnight(fields.start) && midnight(fields.end) && String(fields.end) > String(fields.start)) fields.all_day = true;
       return call(api, "POST", "/entities", { kind, space: a.work === true ? "work" : "personal", fields }).then((r) =>
@@ -1915,11 +1917,15 @@ export function withoutWork(v: unknown): unknown {
  * A write a cloud model asks for on a work item (work=true, space work, or the id of one): refused before it is made,
  * so the reply never says it failed when it was done (the item came back hidden as an error after the write).
  */
-/** What never reaches a cloud model as text: private fact values and the titles of work tasks and meetings. */
+/**
+ * What never reaches a cloud model as text: private fact values, the titles of work tasks and meetings, and the
+ * addresses of saved places (Places; exact spots are taken out by cloudScrubber itself).
+ */
 export function cloudSecrets(store: Store): string[] {
   const priv = store.list({ kind: "fact", limit: 100000 }).filter((f) => f.fields.private === true).map((f) => String(f.fields.value ?? ""));
   const work = ["task", "event"].flatMap((kind) => store.list({ kind, space: "work", limit: 100000 })).map((e) => String(e.fields.title ?? ""));
-  return [...priv, ...work].map((x) => x.trim()).filter((x) => x.length >= 4);
+  const addresses = store.list({ kind: "place", limit: 100000 }).map((p) => String(p.fields.address ?? ""));
+  return [...priv, ...work, ...addresses].map((x) => x.trim()).filter((x) => x.length >= 4);
 }
 
 /**

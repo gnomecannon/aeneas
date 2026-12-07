@@ -256,9 +256,14 @@ public struct CaptureRequest: Codable, Sendable {
     public var id: String?
     /// What the Watch itself heard of a spoken capture, beside the iPhone's `text`: a second hearing for the filer.
     public var heard_on_watch: String?
-    public init(text: String, source: Source, attachments: [Attachment]? = nil, auto: Bool? = nil, id: String? = nil, heard_on_watch: String? = nil) {
+    /// The saved place picked on Capture (Places); the hub leaves out one that is not a live place.
+    public var place_id: String?
+    /// The spot found for this one capture while Include exact location was on (Places).
+    public var location: CaptureLocation?
+    public init(text: String, source: Source, attachments: [Attachment]? = nil, auto: Bool? = nil, id: String? = nil, heard_on_watch: String? = nil,
+                place_id: String? = nil, location: CaptureLocation? = nil) {
         self.text = text; self.source = source; self.attachments = attachments; self.auto = auto; self.id = id
-        self.heard_on_watch = heard_on_watch
+        self.heard_on_watch = heard_on_watch; self.place_id = place_id; self.location = location
     }
 }
 

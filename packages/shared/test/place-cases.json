@@ -1,0 +1,38 @@
+{
+  "places": [
+    { "id": "p-home", "updated_at": "2026-12-01T10:00:00.000Z", "fields": { "name": "Home", "address": "12 Example St", "home": true } },
+    { "id": "p-gym", "updated_at": "2026-12-02T10:00:00.000Z", "fields": { "name": "Gym" } },
+    { "id": "p-old-home", "updated_at": "2026-11-01T10:00:00.000Z", "fields": { "name": "Old flat", "home": true } },
+    { "id": "p-gone", "updated_at": "2026-12-03T10:00:00.000Z", "deleted_at": "2026-12-04T10:00:00.000Z", "fields": { "name": "Cafe" } },
+    { "id": "p-blank", "updated_at": "2026-12-03T10:00:00.000Z", "fields": { "name": "  " } }
+  ],
+  "guess": [
+    { "name": "nothing chosen, away from home", "last": null, "onHome": false, "now": "2026-12-07T12:00:00.000Z", "want": null },
+    { "name": "nothing chosen, at home: the newest home place", "last": null, "onHome": true, "now": "2026-12-07T12:00:00.000Z", "want": "p-home" },
+    { "name": "chosen 20 minutes ago", "last": { "id": "p-gym", "at": "2026-12-07T11:40:00.000Z" }, "onHome": false, "now": "2026-12-07T12:00:00.000Z", "want": "p-gym" },
+    { "name": "chosen 20 minutes ago wins over home", "last": { "id": "p-gym", "at": "2026-12-07T11:40:00.000Z" }, "onHome": true, "now": "2026-12-07T12:00:00.000Z", "want": "p-gym" },
+    { "name": "None chosen 20 minutes ago stays none at home", "last": { "id": null, "at": "2026-12-07T11:40:00.000Z" }, "onHome": true, "now": "2026-12-07T12:00:00.000Z", "want": null },
+    { "name": "chosen 61 minutes ago is forgotten", "last": { "id": "p-gym", "at": "2026-12-07T10:59:00.000Z" }, "onHome": false, "now": "2026-12-07T12:00:00.000Z", "want": null },
+    { "name": "chosen 61 minutes ago, at home", "last": { "id": "p-gym", "at": "2026-12-07T10:59:00.000Z" }, "onHome": true, "now": "2026-12-07T12:00:00.000Z", "want": "p-home" },
+    { "name": "a deleted place chosen counts as no choice", "last": { "id": "p-gone", "at": "2026-12-07T11:50:00.000Z" }, "onHome": true, "now": "2026-12-07T12:00:00.000Z", "want": "p-home" },
+    { "name": "a choice from the future is not trusted", "last": { "id": "p-gym", "at": "2026-12-07T13:00:00.000Z" }, "onHome": false, "now": "2026-12-07T12:00:00.000Z", "want": null },
+    { "name": "a choice that is not a time", "last": { "id": "p-gym", "at": "soon" }, "onHome": false, "now": "2026-12-07T12:00:00.000Z", "want": null }
+  ],
+  "suffix": [
+    { "name": "neither", "place": null, "location": null, "want": "" },
+    { "name": "a place", "place": "Gym", "location": null, "want": " (at Gym)" },
+    { "name": "a place with spaces", "place": "  The  Rusty Nail ", "location": null, "want": " (at The Rusty Nail)" },
+    { "name": "a spot", "place": null, "location": { "lat": 45.5231, "lon": -122.6765, "accuracy_m": 8 }, "want": " (at 45.52310, -122.67650)" },
+    { "name": "both", "place": "Gym", "location": { "lat": 45.5231, "lon": -122.6765, "accuracy_m": 8 }, "want": " (at Gym, 45.52310, -122.67650)" },
+    { "name": "an approximate area", "place": null, "location": { "lat": 45.5231, "lon": -122.6765, "accuracy_m": 3000, "approximate": true }, "want": " (near 45.52, -122.68)" },
+    { "name": "a place and an approximate area", "place": "Gym", "location": { "lat": 45.5231, "lon": -122.6765, "approximate": true }, "want": " (at Gym, near 45.52, -122.68)" },
+    { "name": "a spot by the equator", "place": null, "location": { "lat": -0.000001, "lon": 0.000004 }, "want": " (at 0.00000, 0.00000)" }
+  ],
+  "spot": [
+    { "location": { "lat": 45.5231, "lon": -122.6765, "accuracy_m": 8 }, "words": "45.52310, -122.67650", "accuracy": "within 8 m" },
+    { "location": { "lat": 45.5231, "lon": -122.6765, "accuracy_m": 0.4 }, "words": "45.52310, -122.67650", "accuracy": "within 1 m" },
+    { "location": { "lat": 45.5231, "lon": -122.6765, "accuracy_m": 1240 }, "words": "45.52310, -122.67650", "accuracy": "within 1.2 km" },
+    { "location": { "lat": 45.5231, "lon": -122.6765 }, "words": "45.52310, -122.67650", "accuracy": "" },
+    { "location": { "lat": 45.5231, "lon": -122.6765, "accuracy_m": 3000, "approximate": true }, "words": "near 45.52, -122.68", "accuracy": "an approximate area" }
+  ]
+}

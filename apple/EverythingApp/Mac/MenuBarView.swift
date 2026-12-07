@@ -13,6 +13,8 @@ struct MenuBarView: View {
     @State private var message: String?
     /// A capture on its way: a second Return used to send it again.
     @State private var saving = false
+    /// Location and Use Mac Location (Places).
+    @StateObject private var places = CapturePlaceState()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -41,6 +43,13 @@ struct MenuBarView: View {
             }
             Divider()
             TextField("Capture", text: $text, axis: .vertical).textFieldStyle(.roundedBorder).lineLimit(1...4).onSubmit { save() }
+            // Where it was made (Places), small: Location, opening to the places, None and the switch. Add a place is in
+            // Edit places, which opens Settings, Places in the main window.
+            if model.isOn(.places) {
+                CaptureLocationSection(state: places, onAdd: nil, onEdit: { model.openSettings(.places); MainWindow.open(openWindow, section: .settings) })
+                    .controlSize(.small)
+                ExactLocationStatus(state: places)
+            }
             HStack {
                 Button("Save") { save() }.buttonStyle(.themedProminent)
                 Spacer()
@@ -59,16 +68,25 @@ struct MenuBarView: View {
         .padding(14)
         .frame(width: 340)
         .task { await model.ensureStarted() }
+        // Use Mac Location is never left on: the menu opens with it off.
+        .onAppear { places.reset() }
+        .onDisappear { places.reset() }
     }
 
     /// Every capture is sorted: into the day's diary, then filed by the assistant.
     private func save() {
         let t = text
         guard !saving, !t.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        let placesOn = model.isOn(.places)
+        let placeId = placesOn ? places.shownPlace(engine) : nil
         saving = true
         Task {
-            let e = await engine.capture(t)
+            var spot: CaptureLocation?
+            var missing: String?
+            if placesOn, !Places.isWorkCapture(t) { (spot, missing) = await places.spotForSave() }
+            let e = await engine.capture(t, placeId: placeId, location: spot)
             saving = false
+            if placesOn, e != nil { places.didSave(placeId: placeId, missing: missing) }
             // Only what was sent is cleared: words typed while it saved used to be wiped too.
             if e != nil { text = CaptureDraft.remainder(after: t, now: text).text }
             message = e == nil ? "Nothing saved" : engine.status == .online ? "Saved" : "Saved offline"

@@ -3,7 +3,8 @@ import PhotosUI
 import EACore
 
 /// Capture: text, tap-to-talk dictation that waits and never auto-submits, optional photo. With Song ideas on, Hum Song
-/// sends a hummed, sung, tapped or beatboxed take straight to Song ideas, heard as a melody and as a rhythm.
+/// sends a hummed, sung, tapped or beatboxed take straight to Song ideas, heard as a melody and as a rhythm. With Places
+/// on, Location says where the capture was made (CapturePlaces.swift).
 struct CaptureView: View {
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var engine: SyncEngine
@@ -26,6 +27,10 @@ struct CaptureView: View {
     /// The capture whose filing the message reports; tapping the message opens it and where it went.
     @State private var lastCaptureId: String?
     @FocusState private var focused: Bool
+    /// Location and Use Phone Location (Places).
+    @StateObject private var placeState = CapturePlaceState()
+    @State private var addingPlace = false
+    @State private var editingPlaces = false
 
     private var suggestion: SuggestedKind { Classifier.classify(text).kind }
 
@@ -73,11 +78,31 @@ struct CaptureView: View {
         }
         #if DEBUG
         .onReceive(NotificationCenter.default.publisher(for: .debugPressMic)) { _ in if !hum.recording { tapTalk() } }
+        // The sample places are put in after Capture first appears, and Capture may be shown afresh meanwhile (which
+        // turns the switch off): for the first 10 seconds the switch is put back on whenever Places is on and it is off.
+        .task {
+            guard PlacesDebug.exactOnOpen else { return }
+            for _ in 0..<100 {
+                if model.isOn(.places), !placeState.exactOn { placeState.debugFound(PlacesDebug.spot) }
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+        }
         #endif
         .onDisappear {
             // Leaving while dictating used to stop without placing the words, and the next start cleared them.
             if dictation.listening { dictation.stop(); placeTranscript() }
             hum.cancel()
+            // Use Phone Location is never left on: Capture opens with it off.
+            placeState.reset()
+        }
+        .sheet(isPresented: $addingPlace) {
+            PlaceEditor(place: nil) { id in placeState.pick(id) }
+        }
+        .sheet(isPresented: $editingPlaces) {
+            NavigationStack { PlacesSettingsView(showsDone: true) }
+                #if os(macOS)
+                .frame(minWidth: 440, minHeight: 480)
+                #endif
         }
     }
 
@@ -141,6 +166,7 @@ struct CaptureView: View {
                 Text(Hum.hint).font(.footnote).foregroundStyle(.secondary)
             }
             humStatus
+            if model.isOn(.places) { ExactLocationStatus(state: placeState) }
 
             if let p = dictation.refused { PermissionOffNote(permission: p) }
             else if let e = dictation.error { Text(e).font(.footnote).foregroundStyle(.dangerText) }
@@ -188,22 +214,26 @@ struct CaptureView: View {
             .accessibilityLabel("What is on your mind")
     }
 
-    /// Photo, dictation and Hum Song as small buttons on the left, Save on the right. Where the row is too narrow for
-    /// their names (an iPhone), the buttons show their symbols alone.
+    /// With Places on, Location on a line of its own (it opens in place to the places and the switch). Under it photo,
+    /// dictation and Hum Song as small buttons on the left, Save on the right; where that row is too narrow for their
+    /// names, the buttons show their symbols alone.
     private var actions: some View {
-        HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
+            if model.isOn(.places) { placeTools }
             ViewThatFits(in: .horizontal) {
-                tools(labeled: true)
-                tools(labeled: false)
+                HStack(spacing: 8) { tools(labeled: true); Spacer(minLength: 8); saveButton }
+                HStack(spacing: 8) { tools(labeled: false); Spacer(minLength: 8); saveButton }
             }
-            Spacer(minLength: 8)
-            Button { save() } label: { Text("Save").fontWeight(.semibold).padding(.horizontal, 8) }
-                .buttonStyle(.themedProminent)
-                .controlSize(.large)
-                .disabled(!canSave)
-                .keyboardShortcut(.return, modifiers: .command)
-                .accessibilityHint("Writes it in today's diary, and the assistant files it")
         }
+    }
+
+    private var saveButton: some View {
+        Button { save() } label: { Text("Save").fontWeight(.semibold).padding(.horizontal, 8) }
+            .buttonStyle(.themedProminent)
+            .controlSize(.large)
+            .disabled(!canSave)
+            .keyboardShortcut(.return, modifiers: .command)
+            .accessibilityHint("Writes it in today's diary, and the assistant files it")
     }
 
     private func tools(labeled: Bool) -> some View {
@@ -215,6 +245,11 @@ struct CaptureView: View {
             if model.isOn(.music) { humButton.modifier(ToolButton(labeled: labeled, tint: hum.recording ? .red : nil)) }
         }
         .fixedSize()
+    }
+
+    /// Location: one line with the place the capture goes with, opening to the places and Use Phone Location.
+    private var placeTools: some View {
+        CaptureLocationSection(state: placeState, onAdd: { addingPlace = true }, onEdit: { editingPlaces = true })
     }
 
     /// Tap to start, tap to stop: no holding and no time limit, so a long thought is not cut off.
@@ -386,10 +421,18 @@ struct CaptureView: View {
         }
         let t = text
         let sentAttachment = attachment
+        // Where it was made (Places): the place Location shows, and the spot when the switch is on. A work capture keeps
+        // neither, so it waits for no spot.
+        let placesOn = model.isOn(.places)
+        let placeId = placesOn ? placeState.shownPlace(engine) : nil
         saving = true
         Task {
-            let e = await engine.capture(t, attachments: sentAttachment.map { [$0] }, source: usedVoice ? .voice : nil)
+            var spot: CaptureLocation?
+            var missing: String?
+            if placesOn, !Places.isWorkCapture(t) { (spot, missing) = await placeState.spotForSave() }
+            let e = await engine.capture(t, attachments: sentAttachment.map { [$0] }, source: usedVoice ? .voice : nil, placeId: placeId, location: spot)
             saving = false
+            if placesOn, e != nil { placeState.didSave(placeId: placeId, missing: missing) }
             if e != nil {
                 // Only what was sent is cleared: words typed or a photo picked while it saved used to be wiped too.
                 let (left, sameText) = CaptureDraft.remainder(after: t, now: text)

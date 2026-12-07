@@ -189,6 +189,14 @@ public enum AppModule: String, CaseIterable, Sendable {
     /// Music: the owner's Apple Music taste, read on the iPhone, iPad and Mac (since 2026-11-25). Off on a new hub, so
     /// the app reads and shows it only while the hub lists it as on (`isOnListed`).
     case appleMusic = "apple_music"
+    /// Places: a place chip and Include exact location on Capture, and Settings, Places (since 2026-12-07). Off on a
+    /// new hub, and a hub from before it keeps no place, so it counts as on only while the hub lists it as on
+    /// (`isOn` below), never while the switches are not known.
+    case places
+
+    /// Modules that are off on a new hub and that an older hub does not have: `isOn` counts them as on only while the
+    /// hub lists them as on, so nothing shows for a hub that would drop what it sends.
+    public static let onlyWhenListed: Set<AppModule> = [.places]
 
     /// The module an entity kind belongs to, nil for the core. Mirrors the hub's `kinds` in modules.ts.
     public static func of(kind: Kind) -> AppModule? {
@@ -205,6 +213,7 @@ public enum AppModule: String, CaseIterable, Sendable {
         case .game: return .games
         case .film: return .films
         case .music_profile: return .appleMusic
+        case .place: return .places
         default: return nil
         }
     }
@@ -213,7 +222,7 @@ public enum AppModule: String, CaseIterable, Sendable {
 extension Array where Element == ModuleInfo {
     /// Unknown or not loaded yet means on, so nothing disappears offline or before the hub first answers.
     public func isOn(_ id: String) -> Bool { first { $0.id == id }?.on ?? true }
-    public func isOn(_ m: AppModule) -> Bool { isOn(m.rawValue) }
+    public func isOn(_ m: AppModule) -> Bool { AppModule.onlyWhenListed.contains(m) ? isOnListed(m) : isOn(m.rawValue) }
     /// On only when the hub lists it and it is on: for a module that is off on a new hub (Mail), so an older hub that
     /// has no such module, or switches not loaded yet, never show a screen the hub cannot answer.
     public func isOnListed(_ m: AppModule) -> Bool { first { $0.id == m.rawValue }?.on ?? false }

@@ -323,6 +323,8 @@ export class Torrents {
   };
   /** Links torrent_links found, per chat: the page each came from, for the card's From line. */
   private found = new Map<string, { at: number; links: Map<string, string> }>();
+  /** Cards whose Start is on its way to Transmission: a second Start and Cancel wait for its answer. */
+  private starting = new Set<string>();
 
   constructor(private readonly hubOf: () => Hub) {}
   private get hub(): Hub { return this.hubOf(); }
@@ -557,25 +559,43 @@ export class Torrents {
     } catch (e) { console.error(`[torrents] the chat was not updated ${errCode(e)}`); }
   }
 
+  /** How each card ended so far, for the chat that shows them (a Start tapped while the reply still streamed included). */
+  chatCards(ids: string[]): { id: string; state?: "started" | "cancelled" }[] {
+    return ids.map((id) => {
+      const r = this.row(id);
+      return r && (r.state === "started" || r.state === "cancelled") ? { id, state: r.state } : { id };
+    });
+  }
+
   /** Start (`POST /torrents/proposals/:id/start`): the owner's tap adds exactly the torrent the card showed. */
   async start(id: string, now = new Date()): Promise<TorrentProposalView> {
     const r = this.needed(id);
+    if (this.starting.has(id)) throw new StoreError(409, STARTING);
     if (r.state === "started") throw new StoreError(409, "It was started already.");
     if (r.state === "cancelled") throw new StoreError(409, "It was cancelled.");
     if (r.expires_at <= now.toISOString()) throw new StoreError(409, "This torrent card expired after 24 hours. Ask again to see it once more.");
     const server = this.server();
     if (!server) throw new StoreError(409, "No torrent server is set up any more. Name one in Settings, Torrent server, next to Machines.");
     if (server.machine !== r.machine) throw new StoreError(409, `The torrent server is now ${server.machine}, not ${r.machine} as this card says. Ask again to see it for ${server.machine}.`);
+    // Checked and claimed with no await between: one Start reaches Transmission, and Cancel waits for it.
+    this.starting.add(id);
     try {
-      const a = await this.rpc("torrent-add", r.metainfo ? { metainfo: r.metainfo } : { filename: r.link }, 90);
-      const added = (a["torrent-added"] ?? a["torrent-duplicate"]) as { hashString?: string } | undefined;
-      if (added?.hashString && added.hashString.toLowerCase() !== r.info_hash) throw new StoreError(502, "Transmission added a different torrent than the card showed.");
-    } catch (e) {
-      this.setState(r, "failed", (e as Error).message);
-      console.log("[torrents] 1 torrent not started");
-      return (await this.view(id))!;
-    }
-    this.setState(r, "started");
+      try {
+        const a = await this.rpc("torrent-add", r.metainfo ? { metainfo: r.metainfo } : { filename: r.link }, 90);
+        const added = (a["torrent-added"] ?? a["torrent-duplicate"]) as { hashString?: string } | undefined;
+        if (added?.hashString && added.hashString.toLowerCase() !== r.info_hash) throw new StoreError(502, "Transmission added a different torrent than the card showed.");
+      } catch (e) {
+        // The answer can be lost after Transmission took it (a dropped connection, a timeout): ask before saying Not started.
+        let there = false;
+        try { there = (await this.torrents([r.info_hash])).some((t) => (t.hashString ?? "").toLowerCase() === r.info_hash); } catch { /* still unreachable */ }
+        if (!there) {
+          this.setState(r, "failed", (e as Error).message);
+          console.log("[torrents] 1 torrent not started");
+          return (await this.view(id))!;
+        }
+      }
+      this.setState(r, "started");
+    } finally { this.starting.delete(id); }
     console.log(`[torrents] 1 torrent started on the torrent server`);
     return (await this.view(id))!;
   }
@@ -583,11 +603,14 @@ export class Torrents {
   /** Cancel (`POST /torrents/proposals/:id/cancel`): never started. */
   async cancel(id: string): Promise<TorrentProposalView> {
     const r = this.needed(id);
+    if (this.starting.has(id)) throw new StoreError(409, STARTING);
     if (r.state === "started") throw new StoreError(409, "It was started already.");
     if (r.state !== "cancelled") this.setState(r, "cancelled");
     return (await this.view(id))!;
   }
 }
+
+const STARTING = "Start was tapped and is still on its way to Transmission. Look again in a moment.";
 
 /** A state in the words torrent_status uses. */
 const STATE_WORDS: Record<TorrentProgress["state"], string> = {

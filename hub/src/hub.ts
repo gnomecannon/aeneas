@@ -1,3 +1,4 @@
+import { installPlaces } from "./places.js";
 import fs from "node:fs";
 import { calendarSyncActive } from "./calendar-sync.js";
 import { createRequire } from "node:module";
@@ -213,6 +214,8 @@ export function createHub(cfg: Config): Hub {
   // display fields put right (instant-actions.ts heal).
   hub.instant.install();
   hub.torrents.install();
+  // Places: a place's name kept to one short line, and one home place only, whatever route wrote it.
+  installPlaces(hub);
   ai.owner = () => hub.profile.get().name;
   ai.pet = () => hub.profile.get().pet;
   ai.moduleOn = hub.modules.check;

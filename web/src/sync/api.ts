@@ -10,7 +10,7 @@ import type { WikiHit, WikiIndex, WikiPage } from "../lib/wiki";
 import type { BundleDelivery, CustomBundle, FolderMail, FoldNote, SearchHit, UnsubscribeOptions, MailAttachment, MailBlocked, MailMovedTo, MoveTarget, MailDraft, MailDraftRequest, MailSent, OutboxItem, MailGreeting, MailList, MailListAnswer, MailNotify, MailMessage, MailMoved, MailRefresh, SnoozeTimes, TriageAnswer } from "../lib/mail";
 import { applyListChanges, listAsSent } from "../lib/mail";
 import type { ChatMailProposal, MailProposal, MailProposalEdit } from "../lib/mailProposal";
-import type { ChatTorrent, TorrentProposalView } from "@everythingapp/shared";
+import type { CaptureLocation, ChatTorrent, TorrentProposalView } from "@everythingapp/shared";
 
 /** The torrent server as Settings, Machines sets it (CONTRACT.md, Tech: torrents). */
 export interface TorrentServer { machine: string; address: string; user: string; password_file?: string; password_item?: string }
@@ -1516,8 +1516,9 @@ export class HubClient {
    * `id` is the capture's own id: sent again after a lost reply, the hub answers with the capture it already has.
    * `signal` ends the wait early (Save keeps the capture on the device instead).
    */
-  capture(text: string, source: string, auto: boolean, id?: string, signal?: AbortSignal) {
-    return this.req<{ capture: Entity; suggested_kind: string; created?: Entity[] }>("POST", "/capture", { text, source, auto, ...(id ? { id } : {}) }, signal);
+  /** `where`: the place picked on Capture and the spot found for it (Places), as `captureWhere` makes them. */
+  capture(text: string, source: string, auto: boolean, id?: string, signal?: AbortSignal, where: { place_id?: string; location?: CaptureLocation } = {}) {
+    return this.req<{ capture: Entity; suggested_kind: string; created?: Entity[] }>("POST", "/capture", { text, source, auto, ...(id ? { id } : {}), ...where }, signal);
   }
 
   /** Ask the hub to load the start every chat shares into the model's cache, so the first reply does not wait for it. */

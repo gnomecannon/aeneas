@@ -1,4 +1,5 @@
 import { appendDiary } from "../diary.js";
+import { captureWhere, postedWhere } from "../places.js";
 import { queueFiling, sortCapture } from "../capture-filer.js";
 import { Hono } from "hono";
 import { CaptureRequest, effectiveAt, GONE_KINDS, Kind, LogType, nowIso, Space } from "@everythingapp/shared";
@@ -118,7 +119,9 @@ export function entityRoutes() {
     // says the same.
     const heard = body.heard_on_watch?.trim();
     const second = heard && heard.toLowerCase() !== body.text.trim().toLowerCase() ? { heard_on_watch: heard } : {};
-    const capture = hub.store.create("capture", { text: body.text, source: body.source, ...(body.attachments ? { attachments: body.attachments } : {}), ...second, processed: false, suggested_kind: "none" }, "personal", body.id);
+    // Where it was made (Places): the place picked and the spot, only while Places is on and never on a work capture.
+    const where = postedWhere(hub, body);
+    const capture = hub.store.create("capture", { text: body.text, source: body.source, ...(body.attachments ? { attachments: body.attachments } : {}), ...second, ...where, processed: false, suggested_kind: "none" }, "personal", body.id);
     if (!body.auto) return c.json({ capture, suggested_kind: "none" }, 201);
     const sorted = sortCapture(hub, capture);
     return c.json({ capture: sorted.capture, suggested_kind: sorted.suggested, ...(sorted.created.length ? { created: sorted.created } : {}) }, 201);
@@ -130,7 +133,7 @@ export function entityRoutes() {
     const hub = c.get("hub");
     const capture = hub.store.get(c.req.param("id"));
     if (!capture || capture.kind !== "capture") throw new StoreError(404, "capture not found");
-    if (!capture.fields.diary_id) hub.store.patch(capture.id, { diary_id: appendDiary(hub.store, String(capture.fields.text ?? ""), new Date(capture.created_at)).id });
+    if (!capture.fields.diary_id) hub.store.patch(capture.id, { diary_id: appendDiary(hub.store, `${String(capture.fields.text ?? "")}${captureWhere(capture)}`, new Date(capture.created_at)).id });
     hub.store.patch(capture.id, { filing: "pending", filing_attempts: 0, processed: true, sorted_by: "auto" });
     await queueFiling(hub, capture.id);
     return c.json(hub.store.get(capture.id));

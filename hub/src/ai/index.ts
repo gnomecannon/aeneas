@@ -1058,7 +1058,7 @@ export class Gateway {
         if (mode !== "classify") {
           // Cancel tapped while this reply still streamed: the action says so, and the chat must too.
           const pendingStatus = pending ? (this.hosts.get(pending.id)?.status ?? "pending") : undefined;
-          const answer: StoredMessage = { role: "assistant", content: reply, at: nowIso(), ...(replyImages.length ? { images: [...replyImages] } : {}), ...(actions.length ? { actions } : {}), ...(pending ? { approval: { action_id: pending.id, host: pending.host, command: pending.command, status: pendingStatus } } : {}), ...(proposal ? { mail_proposal: { id: proposal } } : {}), ...(instantCard ? { instant_action: { id: instantCard } } : {}), ...(torrentCards.length ? { torrent_proposals: torrentCards.map((id) => ({ id })) } : {}) };
+          const answer: StoredMessage = { role: "assistant", content: reply, at: nowIso(), ...(replyImages.length ? { images: [...replyImages] } : {}), ...(actions.length ? { actions } : {}), ...(pending ? { approval: { action_id: pending.id, host: pending.host, command: pending.command, status: pendingStatus } } : {}), ...(proposal ? { mail_proposal: { id: proposal } } : {}), ...(instantCard ? { instant_action: { id: instantCard } } : {}), ...(torrentCards.length ? { torrent_proposals: this.torrents!.chatCards(torrentCards) } : {}) };
           this.sessions.save(req.session_id, mode, [...kept(history), answer], req.messages?.length ? {} : { startedAt });
         }
         // Module 5: a reply with three or more numbered steps is offered as a procedure (rules only, never a second model call).
@@ -1076,7 +1076,7 @@ export class Gateway {
           ...(replyImages.length ? { reply_images: [...replyImages] } : {}),
           ...(proposal ? { mail_proposal: { id: proposal } } : {}),
           ...(instantCard ? { instant_action: { id: instantCard } } : {}),
-          ...(torrentCards.length ? { torrent_proposals: torrentCards.map((id) => ({ id })) } : {}),
+          ...(torrentCards.length ? { torrent_proposals: this.torrents!.chatCards(torrentCards) } : {}),
         };
       } catch (e) {
         lastErr = e as Error;
@@ -1089,7 +1089,7 @@ export class Gateway {
           const named = wrote.flatMap((a) => (a.items ?? []).map((i) => String(i.title ?? "")).filter(Boolean));
           let reply = `Done before the model stopped answering: ${(named.length ? named : wrote.map((a) => a.tool)).join(", ")}. The rest of the reply did not come; ask again for anything missing.`;
           // An instant action it wrote keeps its card, and says it is not saved to run.
-          const card = { ...(instantCard ? { instant_action: { id: instantCard } } : {}), ...(torrentCards.length ? { torrent_proposals: torrentCards.map((id) => ({ id })) } : {}) };
+          const card = { ...(instantCard ? { instant_action: { id: instantCard } } : {}), ...(torrentCards.length ? { torrent_proposals: this.torrents!.chatCards(torrentCards) } : {}) };
           if (instantCard && !instantApproved(this.store.get(instantCard)?.fields ?? {})) reply += `\n\n${INSTANT_NOT_APPROVED}`;
           if (torrentCards.length) reply += `\n\n${TORRENT_TEXTS.replyNote}`;
           if (mode !== "classify") this.sessions.save(req.session_id, mode, [...kept(history), { role: "assistant", content: reply, at: nowIso(), actions, ...card }]);

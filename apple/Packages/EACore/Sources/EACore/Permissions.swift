@@ -36,7 +36,7 @@ public enum DevicePermission: String, CaseIterable, Sendable, Identifiable {
         case .contacts: return "Keeps People and your contacts the same."
         case .health: return "Reads and writes the Health types you allow, such as weight and sleep."
         case .photos: return "Adds pictures you make to your photo library. It does not read your photos."
-        case .location: return "Fills in your state's meals tax in the bill splitter. Only an approximate position, sent to your own hub and nowhere else."
+        case .location: return "With Places, adds where you are to the one capture you turn the location switch under Capture's Location on for. With Calculators, fills in your state's meals tax in the bill splitter from an approximate position. Either way it goes to your own hub and nowhere else."
         case .music: return "Reads your Apple Music library, playlists and play counts, so the assistant knows what you like. Nothing in Apple Music is played or changed."
         }
     }
@@ -121,6 +121,7 @@ public enum PermissionPlan {
         AppModule.images.rawValue: [.photos],
         AppModule.health.rawValue: [.health],
         AppModule.appleMusic.rawValue: [.music],
+        AppModule.places.rawValue: [.location],
     ]
 
     /// The module's own list from the hub, else the fallback. Names this app does not know are left out.
