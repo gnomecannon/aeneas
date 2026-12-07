@@ -553,8 +553,11 @@ struct AssistantView: View {
                 #if os(macOS)
                 optionsMenu
                 #endif
+                // A swipe up or down on the box, its mic and its send button pulls the message bar's options too (iPhone, iPad).
                 TextField("Message", text: $input, axis: .vertical).textFieldStyle(.roundedBorder).font(.title3).lineLimit(1...6)
                     .focused($inputFocused)
+                    .accessibilityIdentifier("assistant.message")
+                    .chatBarPull(.box)
                 // Voice off (Settings, Modules): no microphone button.
                 if model.isOn(.voice) {
                     Button { tapMic() } label: {
@@ -566,15 +569,20 @@ struct AssistantView: View {
                     // with the way to the system's settings above the box.
                     .disabled(busy)
                     .accessibilityLabel(dictation.listening ? "Stop listening" : "Talk")
+                    .chatBarPull(.control)
                 }
                 if busy || store.current?.working != nil {
                     ProgressView().frame(width: 34, height: 34).accessibilityLabel("Working on your message")
+                        .contentShape(Rectangle())
+                        .chatBarPull(.control)
                 } else {
                     Button { send() } label: { Image(systemName: "arrow.up.circle.fill").font(.system(size: 34)) }
                         .buttonStyle(.borderless)
                         .accessibilityLabel("Send")
                         .disabled((input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && images.isEmpty) || engine.client == nil)
                         .keyboardShortcut(.return, modifiers: .command)
+                        // After .disabled, so a swipe from a send button that is off still pulls the bar.
+                        .chatBarPull(.control)
                 }
             }
     }
@@ -941,6 +949,53 @@ struct ChatListSheet: View {
     }
 }
 
+/// What the message bar on the iPhone and iPad (LiquidChatBar) lends the controls inside it, so a swipe that starts on
+/// them pulls the bar too. Nil elsewhere, and on the Mac, where `chatBarPull` changes nothing.
+struct ChatBarPull {
+    /// For the message box: alongside its own touches, pulling only for a swipe (ChatBarPress).
+    var box: AnyGesture<DragGesture.Value>
+    /// For a button in the bar: a drag goes before its tap, as on the options' rows.
+    var control: AnyGesture<DragGesture.Value>
+    /// The box's height as it grows, to know when it is at its full height and may scroll.
+    var boxHeight: (CGFloat) -> Void
+}
+
+enum ChatBarPart { case box, control }
+
+private struct ChatBarPullKey: EnvironmentKey { static let defaultValue: ChatBarPull? = nil }
+
+extension EnvironmentValues {
+    var chatBarPull: ChatBarPull? {
+        get { self[ChatBarPullKey.self] }
+        set { self[ChatBarPullKey.self] = newValue }
+    }
+}
+
+extension View {
+    /// Inside the message bar on the iPhone and iPad, a swipe up or down that starts here opens or folds the chat options.
+    func chatBarPull(_ part: ChatBarPart) -> some View { modifier(ChatBarPullModifier(part: part)) }
+}
+
+private struct ChatBarPullModifier: ViewModifier {
+    var part: ChatBarPart
+    @Environment(\.chatBarPull) private var pull
+
+    func body(content: Content) -> some View {
+        if let pull {
+            switch part {
+            case .box:
+                content
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { pull.boxHeight($0) }
+                    .simultaneousGesture(pull.box)
+            case .control:
+                content.highPriorityGesture(pull.control)
+            }
+        } else {
+            content
+        }
+    }
+}
+
 private struct ChatTurnWidthKey: EnvironmentKey { static let defaultValue: CGFloat? = nil }
 
 extension EnvironmentValues {
@@ -1179,8 +1234,11 @@ struct ReplyMarkdown: View {
 /// a choice or the grabber. The grabber is a button that opens and folds it too, in the accent color while Think harder
 /// is on. With Reduce Motion the panel does not stretch: the options fade in and out.
 ///
-/// The drag is only on the bar's own surface, the grabber and the options, never on the message box: its taps,
-/// selection and cursor drags stay its own. The bar sits below the conversation's scroll view, so the two never meet.
+/// The pull starts anywhere inside the bar's edge (since 2026-12-07, the owner's choice): its surface, the grabber, the
+/// options, the mic and send buttons, and the message box. The box keeps what is its own (ChatBarPress): a tap types, a
+/// press held before it moves places the cursor or selects text, a sideways drag moves along the text, and while the box
+/// is at its full six lines a drag scrolls the message. The bar sits below the conversation's scroll view, and above
+/// the bottom bar, so neither meets it.
 struct LiquidChatBar<Input: View, Options: View>: View {
     @Binding var open: Bool
     /// Think harder is on: the grabber is lit.
@@ -1196,6 +1254,8 @@ struct LiquidChatBar<Input: View, Options: View>: View {
     /// With Reduce Motion: whether the panel is drawn open, and how far the options have faded in (as PhoneBar).
     @State private var calmOpen = false
     @State private var calmShown: CGFloat = 0
+    /// The press on the message box being followed, to tell a swipe from the box's own touches.
+    @State private var press = ChatBarPress()
 
     /// The band at the top of the bar the grabber sits in.
     static var strip: CGFloat { 12 }
@@ -1241,6 +1301,11 @@ struct LiquidChatBar<Input: View, Options: View>: View {
                 .accessibilityHidden(!open)
                 .highPriorityGesture(drag(full: full))
             input
+                .environment(\.chatBarPull, ChatBarPull(
+                    box: boxDrag(full: full),
+                    control: drag(full: full),
+                    // The message box's font is title3 (AssistantView.inputRow): a line of it is one step of its growth.
+                    boxHeight: { [press] in press.sized($0, line: UIFont.preferredFont(forTextStyle: .title3).lineHeight) }))
                 .padding(.horizontal, 12)
                 .padding(.bottom, 8)
                 .accessibilityElement(children: .contain)
@@ -1294,20 +1359,68 @@ struct LiquidChatBar<Input: View, Options: View>: View {
         .accessibilityHint("Think harder, pictures and New chat")
     }
 
-    private func drag(full: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 10, coordinateSpace: .global)
+    private func drag(full: CGFloat) -> AnyGesture<DragGesture.Value> {
+        AnyGesture(DragGesture(minimumDistance: 10, coordinateSpace: .global)
             .updating($pull) { value, pull, _ in pull = -value.translation.height }
-            .onEnded { value in
-                // Where the panel would come to rest: past half way it stays open; a flick carries on (PhoneBar).
-                let rest = (open ? full : 0) - value.predictedEndTranslation.height
-                set(open: rest > full / 2)
-            }
+            .onEnded { value in settle(value, full: full) })
+    }
+
+    /// The pull on the message box: alongside the box's own touches, from the moment the finger is down so a press held
+    /// first can be told from a swipe, and moving the panel only once ChatBarPress says the press is a swipe.
+    private func boxDrag(full: CGFloat) -> AnyGesture<DragGesture.Value> {
+        AnyGesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
+            .updating($pull) { [press] value, pull, _ in pull = press.see(value) == true ? -value.translation.height : 0 }
+            .onEnded { [press] value in
+                defer { press.end() }
+                if press.pulls == true { settle(value, full: full) }
+            })
+    }
+
+    /// Where the panel would come to rest: past half way it stays open; a flick carries on (PhoneBar).
+    private func settle(_ value: DragGesture.Value, full: CGFloat) {
+        let rest = (open ? full : 0) - value.predictedEndTranslation.height
+        set(open: rest > full / 2)
     }
 
     /// Opens or folds the panel with the bar's spring; with Reduce Motion at once, and the options fade.
     private func set(open now: Bool) {
         withAnimation(reduceMotion ? nil : PhoneBar.liquid) { open = now }
     }
+}
+
+/// One press on the message box, followed so a swipe there pulls the bar and the rest stays the box's own. A press
+/// pulls once it has moved 10 points, if it moved mostly up or down, started moving within 0.3 s of touching down, and
+/// the box is not at its full six lines. A press held still first places the cursor or selects text, as everywhere on
+/// iOS; a sideways one moves along the text; a box at its full height may have more text than it shows, so drags on it
+/// scroll the message. A class, so following a press redraws nothing.
+final class ChatBarPress {
+    /// How long a press may stay still and still be a swipe.
+    static let hold: TimeInterval = 0.3
+    /// Where and when the press being followed came down; a new start is a new press (one that was cancelled never ended).
+    private var start: CGPoint?
+    private var down = Date.distantPast
+    /// nil until the press has moved 10 points, then whether it pulls the bar.
+    private(set) var pulls: Bool?
+    /// The box's lowest height seen (one line), and whether it is now at its full six lines.
+    private var oneLine = CGFloat.infinity
+    private(set) var boxFull = false
+
+    func sized(_ height: CGFloat, line: CGFloat) {
+        oneLine = min(oneLine, height)
+        boxFull = height >= oneLine + 5 * line - 2
+    }
+
+    /// Follows the press to this point and says whether it pulls (nil while it has not yet moved 10 points).
+    func see(_ v: DragGesture.Value) -> Bool? {
+        if v.startLocation != start { start = v.startLocation; down = v.time; pulls = nil }
+        let dx = v.translation.width, dy = v.translation.height
+        if pulls == nil, dx * dx + dy * dy >= 100 {
+            pulls = abs(dy) > abs(dx) && v.time.timeIntervalSince(down) < Self.hold && !boxFull
+        }
+        return pulls
+    }
+
+    func end() { start = nil; pulls = nil }
 }
 
 /// The message bar's glass. Dark mode: Liquid Glass from iOS 26, as the bottom bar (not `interactive()`, which drew a
