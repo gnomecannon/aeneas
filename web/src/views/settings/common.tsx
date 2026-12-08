@@ -25,6 +25,7 @@ export const SETTINGS_TITLES: Record<string, string> = {
   "/settings/helpers": "People who help you",
   "/settings/reference": "Reference",
   "/settings/places": "Places",
+  "/settings/words": "Word of the day",
 };
 
 /** The page one level up from a Settings sub-page, or null outside them. */

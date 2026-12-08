@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
 import { DEFAULT_TODAY, todayCards } from "@everythingapp/shared";
-import { todayColumns } from "../lib/todayBoard";
+import { todayColumns, todayDrawn } from "../lib/todayBoard";
 
 const src = fs.readFileSync(path.join(__dirname, "Today.tsx"), "utf8");
 
@@ -19,7 +19,7 @@ describe("Today says each thing once", () => {
     expect(src).toContain("<Timeline ");
     expect(src).toContain("onSchedule={(start, hours) => setSlot({ start, hours })} onUnschedule={unschedule}");
     // On a phone the cards are one column and, by default, the Schedule comes right after Needs you.
-    expect(todayColumns(390, todayCards(DEFAULT_TODAY))).toEqual([["tech", "needs", "schedule", "todo", "sofar", "coming"]]);
+    expect(todayColumns(390, todayDrawn(todayCards(DEFAULT_TODAY), { tech: true, word: false }))).toEqual([["tech", "needs", "schedule", "todo", "sofar", "coming"]]);
   });
   it("says Tech once, as one folded line above Needs you: no Tech pill at the top and no Tech rows in Needs you", () => {
     // Folded whenever Today opens: plain screen state, never saved.
@@ -33,7 +33,7 @@ describe("Today says each thing once", () => {
     // stay as they were (lib/todayBoard.ts todaySlots).
     expect(src).toContain("tech: light && (");
     expect(src.indexOf("<TechCard ")).toBeLessThan(src.indexOf("needs: ("));
-    expect(todayColumns(1688, todayCards(DEFAULT_TODAY))[0]).toEqual(["tech", "needs"]);
+    expect(todayColumns(1688, todayDrawn(todayCards(DEFAULT_TODAY), { tech: true, word: true }))[0]).toEqual(["tech", "needs"]);
     expect(src).not.toMatch(/needsYou\(\{[^}]*looks/);
     expect(src).not.toContain('case "tech"');
   });
@@ -43,5 +43,23 @@ describe("Today says each thing once", () => {
     expect(src).toContain('aria-label="Today so far"');
     const shell = fs.readFileSync(path.join(__dirname, "../components/Shell.tsx"), "utf8");
     expect(shell).toContain('{ path: "/capture", label: "Capture" },');
+  });
+});
+
+describe("Today's Word of the day", () => {
+  const card = fs.readFileSync(path.join(__dirname, "../components/WordCard.tsx"), "utf8");
+  it("is drawn and listed only while module words is on", () => {
+    expect(src).toContain('const wordsOn = on("words");');
+    expect(src).toContain("word: wordsOn && <WordCard date={today} />,");
+    expect(src).toContain("todayDrawn(todayCards(setting), { tech: !!light, word: wordsOn })");
+    const editor = fs.readFileSync(path.join(__dirname, "settings/TodayParts.tsx"), "utf8");
+    expect(editor).toContain('words={on("words")}');
+  });
+  it("never asks the model on its own: only the Choose today's word button does", () => {
+    // One call to POST /words/today, inside the button's handler; showing the card only reads (GET /words/today).
+    expect(card.match(/chooseWordToday\(/g)).toHaveLength(1);
+    expect(card).toMatch(/const choose = async \(\) => \{[\s\S]*?c\.chooseWordToday\(\)/);
+    expect(card).toContain("onClick={onChoose}");
+    expect(card).toContain("c.wordToday()");
   });
 });

@@ -65,6 +65,16 @@ public final class SyncEngine: ObservableObject {
         changingKinds = nil
     }
     private var lastSnapshotKey = ""
+    /// Whether the hub's work space is on, as Today last heard (`GET /space/work`); nil until then. The Today widget's To
+    /// do offers Work by it, as Today's card does (`todayWorkSetUp`).
+    public var workSpaceOn: Bool? {
+        didSet { if workSpaceOn != oldValue { updateSnapshot() } }
+    }
+    /// The machines and the hub's own backup lines from the last Tech board (`GET /ops`) this app loaded; nil until
+    /// one is. The Today widget's Tech part goes by them, else by what is synced (`Tech.localThings`), as Today does.
+    public var techBoard: TechBoardCopy? {
+        didSet { if techBoard != oldValue { updateSnapshot() } }
+    }
     @Published public internal(set) var status: Status = .unconfigured
     @Published public internal(set) var lastError: String?
     @Published public private(set) var outboxCount: Int = 0
@@ -1434,7 +1444,7 @@ public final class SyncEngine: ObservableObject {
     }
 
     /// The kinds the widgets' snapshot and the planned notifications read (`updateSnapshot`, `replanNotifications`).
-    static let afterChangeKinds: [Kind] = [.task, .event, .capture, .log, .plan_rule, .reminder, .watch]
+    static let afterChangeKinds: [Kind] = [.task, .event, .capture, .log, .plan_rule, .reminder, .watch, .word]
     private var afterChangeMark: (rounds: [Int], every: Int, at: Date)?
 
     /// After a sync: `afterChange` when items it reads changed, or a minute nearly passed since it last ran (what is
@@ -1570,11 +1580,15 @@ public final class SyncEngine: ObservableObject {
         let act = currentActivity
         config.currentActivity = act?.name
         config.currentActivityStart = act?.start
+        // Today's events, To do and word, for the Today and Word of the day widgets.
+        let today = todayWidgetSnapshot()
+        config.todaySnapshot = today
         config.snapshotUpdated = Date()
         // Widgets show only these values; reloading them on every change (each synced game, say) wasted the main thread.
         // The plan stays the same while the day's items do: the widgets count the minutes themselves.
         let parts: [String?] = [started?.id, started?.str("title"), up?.title, up?.at.map { "\($0)" }, act?.name, "\(unprocessedCaptures.count)"]
-        let key = parts.map { $0 ?? "" }.joined(separator: "|") + "|" + (plan.data.map { String(decoding: $0, as: UTF8.self) } ?? "")
+        let todayKey = (try? JSONCoding.data(today)).map { String(decoding: $0, as: UTF8.self) } ?? ""
+        let key = parts.map { $0 ?? "" }.joined(separator: "|") + "|" + (plan.data.map { String(decoding: $0, as: UTF8.self) } ?? "") + "|" + todayKey
         if key != lastSnapshotKey {
             lastSnapshotKey = key
             #if canImport(WidgetKit)

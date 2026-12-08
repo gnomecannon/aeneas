@@ -87,7 +87,8 @@ public final class SampleTransport: HubTransport, @unchecked Sendable {
         let key = Self.key(method: method, path: p, query: query, recordedDay: ISO.localDay(now))
         if let e = recording.entries[key] {
             let days = Self.days(from: recording.day, to: now) ?? 0
-            return (e.status, Data(Self.present(e.body, days: days, around: recording.day, now: now, to: Self.heldMoment(now: now, held: heldAt)).utf8))
+            let body = method == "GET" ? Self.withWord(e.body, path: p, query: query, day: recording.day) : e.body
+            return (e.status, Data(Self.present(body, days: days, around: recording.day, now: now, to: Self.heldMoment(now: now, held: heldAt)).utf8))
         }
         // Changes after the recorded pages: nothing new (the sample does not change on its own).
         if method == "GET", p == "sync/changes", let since = query["since"], since != "0" {
@@ -138,6 +139,12 @@ public final class SampleTransport: HubTransport, @unchecked Sendable {
             guard let m = table.answer(latitude: place.lat, longitude: place.lon) else { return (404, Self.errorBody("not in a US state")) }
             let out: [String: Any] = ["state": m.state, "name": m.name, "pct": m.pct, "note": m.note]
             return (200, (try? JSONSerialization.data(withJSONObject: out)) ?? Data("{}".utf8))
+        case ("GET", "entities/\(Self.wordId)/related"):
+            // The sample word, made after the recording: nothing is linked to it.
+            return (200, Data(#"{"items":[]}"#.utf8))
+        case ("GET", "words/settings"):
+            let out = ["kinds": Words.defaultKinds, "default": Words.defaultKinds]
+            return (200, (try? JSONSerialization.data(withJSONObject: out)) ?? Data("{}".utf8))
         case ("DELETE", _) where path.hasPrefix("ai/sessions"):
             lock.withLock { if path == "ai/sessions" { chats = [:] } else { chats[String(path.dropFirst("ai/sessions/".count))] = nil } }
             return (200, Data("{}".utf8))
@@ -146,6 +153,42 @@ public final class SampleTransport: HubTransport, @unchecked Sendable {
         default:
             return (503, Self.errorBody(Self.needsOwnHub))
         }
+    }
+
+    // MARK: Word of the day
+
+    /// The sample's word of the day (module `words`), which the recording is older than: the word itself arrives with
+    /// the first page of changes, dated the recording's day, so it moves to the viewer's today like everything else.
+    static let wordId = "0f9e8d7c-6b5a-4321-8fed-00000000e001"
+    static func sampleWord(day: String) -> [String: Any] {
+        ["id": wordId, "kind": "word", "space": "personal", "created_at": "\(day)T06:00:00.000Z", "updated_at": "\(day)T06:00:00.000Z",
+         "deleted_at": NSNull(), "field_ts": [String: Any](),
+         "fields": ["date": day, "word": "petrichor", "part_of_speech": "noun", "pronunciation": "PET-ri-kor",
+                    "definition": "The pleasant, earthy smell that rises when rain falls on dry ground.",
+                    "example": "After the storm, Jamie opened the window to let in the petrichor.",
+                    "origin": "Coined in 1964 from Greek petra, stone, and ichor, the fluid said to flow in the veins of the gods.",
+                    "category": Words.defaultKinds]]
+    }
+
+    /// A recorded answer with Word of the day in it: the module listed and on in `GET /modules`, and the sample word in
+    /// the first page of `GET /sync/changes`. Any other answer is returned as it is.
+    static func withWord(_ body: String, path: String, query: [String: String], day: String) -> String {
+        let isModules = path == "modules", isFirstPage = path == "sync/changes" && query["since"] == "0"
+        guard isModules || isFirstPage, var obj = (try? JSONSerialization.jsonObject(with: Data(body.utf8))) as? [String: Any] else { return body }
+        if isModules {
+            var list = obj["modules"] as? [[String: Any]] ?? []
+            guard !list.contains(where: { $0["id"] as? String == AppModule.words.rawValue }) else { return body }
+            list.append(["id": AppModule.words.rawValue, "title": Words.Texts.title, "group": "Notes", "on": true,
+                         "summary": "A new vocabulary word on Today each day, with its meaning, how to say it and an example, from the kinds of words you choose."])
+            obj["modules"] = list
+        } else {
+            var changes = obj["changes"] as? [[String: Any]] ?? []
+            guard !changes.contains(where: { ($0["entity"] as? [String: Any])?["id"] as? String == wordId }) else { return body }
+            changes.append(["seq": obj["seq"] ?? 0, "entity": sampleWord(day: day)])
+            obj["changes"] = changes
+        }
+        guard let d = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys, .withoutEscapingSlashes]) else { return body }
+        return String(decoding: d, as: UTF8.self)
     }
 
     private static func errorBody(_ message: String) -> Data {

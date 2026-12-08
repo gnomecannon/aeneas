@@ -14,6 +14,7 @@ import { unreachableLine } from "../lib/lastSynced";
 import { timeline, parseLocalDate, daySpan, overlaps, spanOf, fmtDue, wholeDay, type PlannerToday, type TimelineItem } from "../lib/planner";
 import { fmtTime, relative } from "../lib/time";
 import { StartedCard } from "../components/StartedCard";
+import { WordCard } from "../components/WordCard";
 import { useModules } from "../lib/modules";
 import { Timeline } from "../components/Timeline";
 import { TaskPicker } from "../components/TaskPicker";
@@ -21,7 +22,7 @@ import { createEntity, updateEntity } from "../sync/edits";
 import { SOURCE, ackReminder, completeTask, snoozeFor } from "../sync/actions";
 import { DIARY_DAY_START, diaryToday, regularMeds } from "../lib/today";
 import {
-  freeLine, needsYou, nowLine, nowWords, openTasks, rememberTodoScope, rememberedTodoScope, soFar, todayColumns, todayNumbers, todoClear, tomorrowLines,
+  freeLine, needsYou, nowLine, nowWords, openTasks, rememberTodoScope, rememberedTodoScope, soFar, todayColumns, todayDrawn, todayNumbers, todoClear, tomorrowLines,
   type Need, type TodaySection,
 } from "../lib/todayBoard";
 import { useWorkOn } from "../lib/workSpace";
@@ -73,9 +74,9 @@ function useWidth<T extends HTMLElement>(): [RefObject<T>, number] {
 /**
  * The day as a status board, in the order its owner asked every report to take: at the top the Next line (the task
  * you started, else what is on now and how long it has left); then Tech's light as one folded line and what needs you (actions only, numbered, each with its
- * button), the schedule (what is left), things to do, today so far (what is done and was said), and what is coming
- * that needs nothing from you. One column on a phone, up to five across a wide window (lib/todayBoard.ts). That is the
- * default: Theme, Today (`today` in the feel setting, one for every device) hides parts and puts the cards in another
+ * button), the schedule (what is left), things to do, today so far (what is done and was said), what is coming
+ * that needs nothing from you, and the Word of the day while its module is on. One column on a phone, up to five
+ * across a wide window (lib/todayBoard.ts). That is the default: Theme, Today (`today` in the feel setting, one for every device) hides parts and puts the cards in another
  * order, which fills the columns; Edit Today at the bottom opens it.
  *
  * The day is drawn once, as the Schedule card's list: a strip of it across the top said the same again
@@ -117,6 +118,7 @@ export function Today() {
   const light = (techOn && ops.data) || (sensorsOn && sens.data) ? techLight(looks, ops.data?.things ?? [], ops.data?.monitors ?? [], sens.data ?? []) : null;
   const watched = watchedLine(ops.data?.things ?? [], ops.data?.monitors ?? [], sens.data ?? []);
   const [techOpen, setTechOpen] = useState(false);
+  const wordsOn = on("words");
 
   const [slot, setSlot] = useState<{ start: string; hours: number } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -399,11 +401,14 @@ export function Today() {
         {tomorrow.lines.length === 0 && dates.length === 0 && <p className="muted small" style={{ margin: 0 }}>Nothing coming up in the next two weeks.</p>}
       </section>
     ),
+    // Word of the day: only while module `words` is on (components/WordCard.tsx).
+    word: wordsOn && <WordCard date={today} />,
   };
 
   const [wrap, width] = useWidth<HTMLDivElement>();
-  // The cards the setting shows, in its order; Tech only while it has something to show.
-  const cards = todayCards(setting).filter((c) => c !== "tech" || !!light);
+  // The cards the setting shows, in its order; Tech only while it has something to show, Word of the day only while
+  // its module is on.
+  const cards = todayDrawn(todayCards(setting), { tech: !!light, word: wordsOn });
   const columns = todayColumns(width, cards);
   const dateWords = now.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
 

@@ -533,6 +533,12 @@ public enum TodayBoard {
 
     // MARK: columns
 
+    /// The cards Today draws of those the setting shows: Tech only while it has something to show, Word of the day only
+    /// while module `words` is on. The web's `todayDrawn`.
+    public static func drawn(_ cards: [TodayPart], tech: Bool, word: Bool) -> [TodayPart] {
+        cards.filter { ($0 != .tech || tech) && ($0 != .word || word) }
+    }
+
     /// The cards grouped into the slots the columns are filled with, in their order: each card has a slot of its own,
     /// but Tech, one short line, sits at the top of the card after it (Needs you, by default), or at the bottom of the
     /// card before it when no card follows; alone, it has its own.

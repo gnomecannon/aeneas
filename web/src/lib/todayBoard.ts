@@ -331,6 +331,14 @@ function localMidnight(iso: string): number {
 export type TodaySection = TodayCard;
 
 /**
+ * The cards Today draws, from the setting's (`todayCards`): Tech only while it has something to show, and Word of the
+ * day only while module `words` is on, whatever the setting says.
+ */
+export function todayDrawn(cards: readonly TodaySection[], shows: { tech: boolean; word: boolean }): TodaySection[] {
+  return cards.filter((c) => (c !== "tech" || shows.tech) && (c !== "word" || shows.word));
+}
+
+/**
  * The cards grouped into the slots the columns are filled with, in their order: each card has a slot of its own, but
  * Tech, one short line, sits at the top of the card after it (Needs you, by default), or at the bottom of the card
  * before it when no card follows; alone, it has its own.

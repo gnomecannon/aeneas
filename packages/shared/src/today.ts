@@ -10,8 +10,9 @@ import { readListChoices } from "./taskLists.js";
  * Every part of Today, by id, in the order Today has by default. `now` is the line at the top (what is on now or next,
  * and the free time): it is drawn above the cards whenever it is shown, so its place in `order` changes nothing. Tech
  * is drawn only while it has something to show (its modules on and something watched), whatever the setting says.
+ * `word` (since 2026-12-08) is Word of the day: drawn, and listed in the editor, only while module `words` is on.
  */
-export const TODAY_PARTS = ["now", "tech", "needs", "schedule", "todo", "sofar", "coming"] as const;
+export const TODAY_PARTS = ["now", "tech", "needs", "schedule", "todo", "sofar", "coming", "word"] as const;
 export type TodayPart = (typeof TODAY_PARTS)[number];
 /** The parts drawn as cards: every part but the line at the top. */
 export type TodayCard = Exclude<TodayPart, "now">;

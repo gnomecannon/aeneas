@@ -8,6 +8,7 @@ import { SCALE_NAMES, SYNTH_NAMES, THEME_NAMES } from "../../feel/theory";
 import { NavRow, Segmented, SubPage } from "./common";
 import { barSummary } from "./BottomBar";
 import { todaySummary } from "./TodayParts";
+import { useModules } from "../../lib/modules";
 
 /** One line for each part of the theme, shared by the Settings and Theme menus. */
 export function themeSummaries(f: FeelView): { colors: string; taps: string; sounds: string } {
@@ -24,6 +25,7 @@ export function themeSummaries(f: FeelView): { colors: string; taps: string; sou
 export function ThemeHome() {
   const f = useFeel();
   const s = themeSummaries(f);
+  const { on } = useModules();
   return (
     <SubPage path="/settings/theme">
       <nav className="list" aria-label="Theme">
@@ -32,7 +34,7 @@ export function ThemeHome() {
         <NavRow href="/settings/theme/sounds" title="Note sounds" summary={s.sounds} />
         <NavRow href="/settings/theme/calendars" title="Calendar colors" summary={calendarsSummary(f)} />
         <NavRow href="/settings/theme/bar" title="Bottom bar" summary={barSummary(f.bar)} />
-        <NavRow href="/settings/theme/today" title="Today" summary={todaySummary(f.today)} />
+        <NavRow href="/settings/theme/today" title="Today" summary={todaySummary(f.today, on("words"))} />
       </nav>
     </SubPage>
   );

@@ -9,7 +9,7 @@ import {
 } from "../src/index.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const usual = ["now", "tech", "needs", "schedule", "todo", "sofar", "coming"];
+const usual = ["now", "tech", "needs", "schedule", "todo", "sofar", "coming", "word"];
 
 test("today: the default is Today as it was, every part shown in its usual order", () => {
   assert.deepEqual([...TODAY_PARTS], usual);
@@ -24,7 +24,7 @@ test("today: the default is Today as it was, every part shown in its usual order
   const copy = defaultToday();
   copy.order.pop();
   copy.hidden.push("tech");
-  assert.equal(DEFAULT_TODAY.order.length, 7);
+  assert.equal(DEFAULT_TODAY.order.length, 8);
   assert.deepEqual(DEFAULT_TODAY.hidden, []);
 });
 
@@ -59,14 +59,16 @@ test("today: a value that breaks a rule is not a setting, and the default stands
 
 test("today: the order chosen, with unknown ids skipped and missing parts in their default places", () => {
   // Every part named: that order.
-  const all = ["now", "coming", "todo", "schedule", "needs", "tech", "sofar"];
+  const all = ["now", "coming", "todo", "schedule", "needs", "tech", "sofar", "word"];
   assert.deepEqual(todayOrder({ order: all, hidden: [] }), all);
   // Ids this build does not know are skipped.
-  assert.deepEqual(todayOrder({ order: ["weather", "now", "coming", "x-1", "todo", "schedule", "needs", "tech", "sofar"], hidden: [] }), all);
+  assert.deepEqual(todayOrder({ order: ["weather", "now", "coming", "x-1", "todo", "schedule", "needs", "tech", "sofar", "word"], hidden: [] }), all);
   // A part left out follows the part before it in the default order: Tech after the line at the top, Needs you after
-  // Tech, To do after the Schedule, Today so far after To do.
-  assert.deepEqual(todayOrder({ order: ["coming", "schedule"], hidden: [] }), ["now", "tech", "needs", "coming", "schedule", "todo", "sofar"]);
-  assert.deepEqual(todayOrder({ order: ["sofar", "needs"], hidden: [] }), ["now", "tech", "sofar", "coming", "needs", "schedule", "todo"]);
+  // Tech, To do after the Schedule, Today so far after To do, Word of the day after Coming up.
+  assert.deepEqual(todayOrder({ order: ["coming", "schedule"], hidden: [] }), ["now", "tech", "needs", "coming", "word", "schedule", "todo", "sofar"]);
+  assert.deepEqual(todayOrder({ order: ["sofar", "needs"], hidden: [] }), ["now", "tech", "sofar", "coming", "word", "needs", "schedule", "todo"]);
+  // A setting saved before Word of the day (2026-12-08) names every other part: the word goes right after Coming up.
+  assert.deepEqual(todayOrder({ order: ["now", "coming", "todo", "schedule", "needs", "tech", "sofar"], hidden: [] }), ["now", "coming", "word", "todo", "schedule", "needs", "tech", "sofar"]);
   // Named alone, a part has no other part to follow: every other part takes its default place around it.
   assert.deepEqual(todayOrder({ order: ["coming"], hidden: [] }), usual);
   assert.deepEqual(todayOrder({ order: [], hidden: [] }), usual);
@@ -77,9 +79,9 @@ test("today: the order chosen, with unknown ids skipped and missing parts in the
 
 test("today: hidden parts are not drawn, the rest keep their order", () => {
   const s: TodaySetting = { order: ["now", "coming", "todo", "schedule", "needs", "tech", "sofar"], hidden: ["sofar", "needs", "weather"] };
-  assert.deepEqual(todayShown(s), ["now", "coming", "todo", "schedule", "tech"]);
-  assert.deepEqual(todayCards(s), ["coming", "todo", "schedule", "tech"]);
-  assert.deepEqual(todayCardOrder(s), ["coming", "todo", "schedule", "needs", "tech", "sofar"], "the editor lists the hidden ones too");
+  assert.deepEqual(todayShown(s), ["now", "coming", "word", "todo", "schedule", "tech"]);
+  assert.deepEqual(todayCards(s), ["coming", "word", "todo", "schedule", "tech"]);
+  assert.deepEqual(todayCardOrder(s), ["coming", "word", "todo", "schedule", "needs", "tech", "sofar"], "the editor lists the hidden ones too");
   assert.equal(todayShowsTop(s), true);
   const top: TodaySetting = { order: [], hidden: ["now"] };
   assert.equal(todayShowsTop(top), false);
@@ -97,13 +99,13 @@ test("today: hidden parts are not drawn, the rest keep their order", () => {
 test("today: the editor moves a card, shows and hides a part, and keeps ids it does not know", () => {
   let s = defaultToday();
   s = todayMove(s, "coming", 0);
-  assert.deepEqual(s.order, ["now", "coming", "tech", "needs", "schedule", "todo", "sofar"]);
+  assert.deepEqual(s.order, ["now", "coming", "tech", "needs", "schedule", "todo", "sofar", "word"]);
   s = todayMove(s, "tech", 99);
-  assert.deepEqual(todayCardOrder(s), ["coming", "needs", "schedule", "todo", "sofar", "tech"]);
+  assert.deepEqual(todayCardOrder(s), ["coming", "needs", "schedule", "todo", "sofar", "word", "tech"]);
   s = todayMove(s, "needs", -3);
-  assert.deepEqual(todayCardOrder(s), ["needs", "coming", "schedule", "todo", "sofar", "tech"]);
+  assert.deepEqual(todayCardOrder(s), ["needs", "coming", "schedule", "todo", "sofar", "word", "tech"]);
   s = todayMove(s, "schedule", 1);
-  assert.deepEqual(todayCardOrder(s), ["needs", "schedule", "coming", "todo", "sofar", "tech"]);
+  assert.deepEqual(todayCardOrder(s), ["needs", "schedule", "coming", "todo", "sofar", "word", "tech"]);
   s = todayWithShown(s, "sofar", false);
   s = todayWithShown(s, "now", false);
   assert.deepEqual(s.hidden, ["sofar", "now"]);
@@ -114,9 +116,9 @@ test("today: the editor moves a card, shows and hides a part, and keeps ids it d
   // A part a newer app added stays after the part it followed (and moves with it), and stays hidden.
   const newer: TodaySetting = { order: ["now", "weather", "tech", "needs", "schedule", "todo", "sofar", "coming", "x-1"], hidden: ["weather"] };
   const moved = todayMove(newer, "coming", 0);
-  assert.deepEqual(moved.order, ["now", "weather", "coming", "x-1", "tech", "needs", "schedule", "todo", "sofar"]);
+  assert.deepEqual(moved.order, ["now", "weather", "coming", "x-1", "tech", "needs", "schedule", "todo", "sofar", "word"]);
   assert.deepEqual(moved.hidden, ["weather"]);
-  assert.deepEqual(todayWithOrder({ order: ["first-one"], hidden: [] }, ["todo"]).order, ["first-one", "now", "tech", "needs", "schedule", "todo", "sofar", "coming"]);
+  assert.deepEqual(todayWithOrder({ order: ["first-one"], hidden: [] }, ["todo"]).order, ["first-one", "now", "tech", "needs", "schedule", "todo", "sofar", "coming", "word"]);
   // However many it holds, an edit stays within the limit.
   const crowded: TodaySetting = { order: Array.from({ length: TODAY_MAX_IDS }, (_, i) => `p${i}`), hidden: [] };
   assert.ok(readToday(todayMove(crowded, "coming", 0)));

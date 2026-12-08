@@ -119,7 +119,7 @@ public struct MachineSection: Equatable, Identifiable, Sendable {
 
 /// How something is doing, as a color word: red with what is wrong, yellow when only small things need a look, green
 /// when fine, grey before anything is known.
-public enum TechTone: String, Sendable {
+public enum TechTone: String, Codable, Sendable {
     case ok, warn, danger, muted
 }
 

@@ -314,6 +314,8 @@ struct AssistantView: View {
             // -EAAssistantPanel: the chat options open over the message box, for screenshots.
             if UserDefaults.standard.bool(forKey: "EAAssistantPanel") { optionsOpen = true }
             #endif
+            // Asked for by the Ask widget or control: ready to type before the chats load.
+            takeAsk()
             // The hub reads the shared start of every chat into the model's cache while the owner types.
             if let c = engine.client { Task { try? await c.warmAssistant() } }
             // Read only; the mic button asks on its first tap.
@@ -329,6 +331,8 @@ struct AssistantView: View {
             if store.current == nil { store.newChat() }
             takePrefill()
         }
+        // The Ask widget or control (`everythingapp://ask`): the message box ready to type.
+        .onChange(of: model.askRequested) { _, _ in takeAsk() }
         // A chat asked for from elsewhere (a capture's thread, Siri) waits while a reply streams, as New chat and Chats
         // do: opening it then put the reply's end into the chat on screen, over the one asked for.
         .onChange(of: model.openChatId) { _, _ in openRequestedChat() }
@@ -382,6 +386,17 @@ struct AssistantView: View {
         model.assistantPrefill = nil
         startChat()
         input = text
+    }
+
+    /// `everythingapp://ask`: the cursor in the message box, so typing can start at once. A moment after the screen
+    /// shows: focus set while it is still being laid out is dropped.
+    private func takeAsk() {
+        guard model.askRequested else { return }
+        model.askRequested = false
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            inputFocused = true
+        }
     }
 
     private var header: some View {

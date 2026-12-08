@@ -55,7 +55,7 @@ struct PrivacySettingsView: View {
                         WidgetCenter.shared.reloadAllTimelines()
                     }
             } footer: {
-                Text("Off: widgets and the Live Activity hide what you are working on while the phone is locked, on the lock screen and in StandBy. On: they show it.")
+                Text("Off: widgets and the Live Activity hide what you are working on while the phone is locked, on the lock screen and in StandBy. On: they show it. The Today widget has its own choice for each part: hold it and choose Edit Widget.")
             }
             #endif
             #if os(macOS)

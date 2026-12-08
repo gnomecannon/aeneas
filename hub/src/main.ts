@@ -33,6 +33,7 @@ import { startRetentionJob } from "./retention.js";
 import { startHostSensorLoop } from "./hostsensors.js";
 import { startIdentifyLoop } from "./identify.js";
 import { startQuizJob } from "./quiz.js";
+import { startWordJob } from "./words.js";
 import { startCheckPruneJob, startMonitorLoop } from "./monitors.js";
 import { installTailscaleLookup } from "./tsdns.js";
 import { addOwnTailnet } from "./ai/hosts.js";
@@ -263,6 +264,7 @@ async function main(): Promise<void> {
   const stopHostSensors = startHostSensorLoop(hub);
   const stopIdentify = startIdentifyLoop(hub);
   const stopQuiz = startQuizJob(hub);
+  const stopWords = startWordJob(hub);
   const stopMonitors = startMonitorLoop(hub);
   const stopCheckPrune = startCheckPruneJob(hub);
   const stopDiskWatch = startDiskWatch(hub);
@@ -312,6 +314,7 @@ async function main(): Promise<void> {
     stopHostSensors();
     stopIdentify();
     stopQuiz();
+    stopWords();
     stopMonitors();
     stopCheckPrune();
     stopDiskWatch();

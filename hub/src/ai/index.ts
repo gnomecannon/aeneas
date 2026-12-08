@@ -563,7 +563,25 @@ export class Gateway {
     return this.store.list({ kind: "fact" }).filter((f) => f.fields.private === true).map((f) => String(f.fields.value ?? "")).filter((v) => v.length >= 4);
   }
 
+  /** Told after each answer a model on the owner's own machines gave (words.ts: the day's word comes while it is awake). */
+  private localAnswered = new Set<(sessionId: string) => void>();
+  onLocalAnswer(fn: (sessionId: string) => void): () => void {
+    this.localAnswered.add(fn);
+    return () => { this.localAnswered.delete(fn); };
+  }
+  /** Whether a backend, by the name it is recorded under, runs on the owner's own machines. */
+  private isLocalBackend(name: string): boolean {
+    if (name === "anthropic") return false;
+    if (name === "openai") return !this.backends.openai?.cloud;
+    return true;
+  }
+
   private record(row: { session_id?: string; task_type?: string; backend: string; model: string; redactions: number; usage?: Usage; ms: number; ok: boolean; error?: string }): void {
+    if (row.ok && this.localAnswered.size && this.isLocalBackend(row.backend)) {
+      for (const fn of this.localAnswered) {
+        try { fn(row.session_id ?? ""); } catch (e) { console.error(`[ai] a listener failed: ${errCode(e)}`); }
+      }
+    }
     this.chatDb.prepare(
       "INSERT INTO ai_calls (at, session_id, task_type, backend, model, redactions, prompt_tokens, completion_tokens, ms, ok, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     ).run(nowIso(), row.session_id ?? null, row.task_type ?? null, row.backend, row.model, row.redactions, row.usage?.prompt_tokens ?? null, row.usage?.completion_tokens ?? null, row.ms, row.ok ? 1 : 0, row.error ?? null);

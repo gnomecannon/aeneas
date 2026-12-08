@@ -497,7 +497,7 @@ const SETTLED = /\b(work(s|ed|ing)( now| again)?|fixed|solved|did (it|the trick)
 const midnight = (v: unknown) => /T00:00(:00(\.0+)?)?(Z|[+-]\d\d:?\d\d)?$/.test(String(v ?? ""));
 
 const READ_KINDS = ["task", "note", "project", "watch", "checklist", "journal", "snippet", "runbook", "inventory", "procedure",
-  "music_idea", "game", "film", "food_option", "pet_event", "log", "event", "monitor", "incident", "fact", "plan_rule", "rule", "capture", "instant_action", "place"] as const;
+  "music_idea", "game", "film", "food_option", "pet_event", "log", "event", "monitor", "incident", "fact", "plan_rule", "rule", "capture", "instant_action", "place", "word"] as const;
 
 export const TOOLS: ToolDef[] = [
   // ---------- read ----------

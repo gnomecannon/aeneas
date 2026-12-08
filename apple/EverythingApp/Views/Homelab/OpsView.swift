@@ -37,6 +37,8 @@ final class OpsBoardFeed: ObservableObject {
             board = b
             loadedAt = Date()
             note = nil
+            // The Today widget's Tech part goes by the hub's machines and its own backup, as Today's card does.
+            engine.techBoard = TechBoardCopy(things: b.things, hubBackup: b.hub_backup)
             // Each check's own fields (when it ran, a backup's job lines) and an open incident's latest error and
             // failed count are written on the hub without a sync change, so the board's copies are the fresh ones.
             // All of them in one go: one at a time, each monitor was a write and a redraw of every screen.

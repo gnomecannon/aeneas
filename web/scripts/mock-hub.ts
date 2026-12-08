@@ -79,6 +79,8 @@ import { MODULES } from "../../hub/src/modules";
 const mockModuleOn = new Map<string, boolean>();
 // Places is off for a new hub; on here, so Capture's place chip, Settings, Places and a capture's Where can be shown.
 mockModuleOn.set("places", true);
+// Word of the day too: on here, so Today's card and Settings, Word of the day can be shown.
+mockModuleOn.set("words", true);
 const mockMachines: { name: string; ssh?: string; os?: string; local?: boolean }[] = [
   { name: "server", local: true, os: "linux" },
   { name: "desktop", ssh: "alex@desktop", os: "windows" },
@@ -140,6 +142,25 @@ function touchDevice(id: string | null) {
 
 const now = () => new Date().toISOString();
 const iso = (d: Date) => d.toISOString();
+
+/**
+ * Word of the day (hub/src/words.ts): the kinds of words in memory, and one fixed sample word, made only when Choose
+ * today's word asks for it (POST /words/today), after a short wait as the model takes. With EA_MOCK_WORD_PROBLEM set,
+ * that ask answers with a problem instead, to show the sentence and the button again.
+ */
+const MOCK_WORD_DEFAULT = "any good vocabulary word";
+let mockWordKinds = MOCK_WORD_DEFAULT;
+function mockKindList(text: string): string[] {
+  const list = [...new Set(text.split(/[,;\n]/).map((k) => k.replace(/\s+/g, " ").trim()).filter(Boolean))];
+  return list.length ? list : [MOCK_WORD_DEFAULT];
+}
+function mockWordToday(): Entity | null {
+  const date = localDate(new Date());
+  const kinds = new Set(mockKindList(mockWordKinds).map((k) => k.toLowerCase()));
+  return [...entities.values()]
+    .filter((e) => e.kind === "word" && !e.deleted_at && e.fields.date === date && kinds.has(String(e.fields.category ?? "").toLowerCase()))
+    .sort((a, b) => (a.created_at < b.created_at ? 1 : -1))[0] ?? null;
+}
 const hoursAgo = (h: number) => iso(new Date(Date.now() - h * 3600_000));
 const hoursAhead = (h: number) => iso(new Date(Date.now() + h * 3600_000));
 
@@ -1560,6 +1581,33 @@ const server = http.createServer(async (req, res) => {
     if (path === "/modules" && req.method === "PUT") {
       for (const [id, v] of Object.entries(await readBody(req))) if (typeof v === "boolean") mockModuleOn.set(id, v);
       return json(res, 200, { modules: mockModules() });
+    }
+    if (path.startsWith("/words/") && !(mockModuleOn.get("words") ?? false)) return json(res, 404, { error: "Word of the day is off. Turn it on in Settings, Modules.", module: "words" });
+    if (path === "/words/today" && req.method === "GET") return json(res, 200, { word: mockWordToday() });
+    if (path === "/words/today" && req.method === "POST") {
+      const had = mockWordToday();
+      if (had) return json(res, 200, { word: had });
+      await new Promise((r) => setTimeout(r, 1500));
+      if (process.env.EA_MOCK_WORD_PROBLEM) return json(res, 200, { word: null, problem: "The model on your hub did not answer. Try again in a few minutes." });
+      const kinds = mockKindList(mockWordKinds);
+      const category = kinds[Math.floor(Date.now() / 86_400_000) % kinds.length];
+      const word = create("word", {
+        date: localDate(new Date()), word: "petrichor", part_of_speech: "noun", pronunciation: "PET-ri-kor",
+        definition: "The pleasant, earthy smell that comes with the first rain after a dry spell.",
+        example: "Jamie opened the window to let in the petrichor after the storm.",
+        origin: "From Greek petra, stone, and ichor, the fluid in the veins of the gods.", category,
+      });
+      return json(res, 200, { word });
+    }
+    if (path === "/words/settings" && req.method === "GET") return json(res, 200, { kinds: mockWordKinds, default: MOCK_WORD_DEFAULT });
+    if (path === "/words/settings" && req.method === "PUT") {
+      const b = await readBody(req);
+      if (typeof b.kinds !== "string") return json(res, 400, { error: "Say which kinds of words you want, or leave it empty for any good vocabulary word." });
+      const kinds = b.kinds.split("\n").map((l: string) => l.replace(/\s+/g, " ").trim()).filter(Boolean).join(", ");
+      if (kinds.length > 300) return json(res, 400, { error: "That is too long: keep the kinds of words to 300 characters." });
+      if (mockKindList(kinds).length > 12) return json(res, 400, { error: "That is more than 12 kinds of words. Leave some out." });
+      mockWordKinds = kinds || MOCK_WORD_DEFAULT;
+      return json(res, 200, { kinds: mockWordKinds, default: MOCK_WORD_DEFAULT });
     }
     if (path === "/prefs/feel" && req.method === "PUT") {
       const err = setFeel(await readBody(req));

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import {
-  NO_LIST, TODAY_CARDS, TODAY_PARTS, TODAY_TOP, defaultToday, isDefaultToday, listChosen, todayCardOrder, todayMove, todayTodoLists,
+  NO_LIST, TODAY_CARDS, TODAY_PARTS, TODAY_TOP, defaultToday, isDefaultToday, listChosen, todayCardOrder, todayTodoLists,
   todayTodoWork, todayWithOrder, todayWithShown, todayWithTodoLists, todayWithTodoWork, workSetUp, type TodayCard, type TodayPart, type TodaySetting, type TodoScope,
 } from "@everythingapp/shared";
 import { updateFeel, useFeel } from "../../feel/store";
@@ -9,6 +9,7 @@ import { LIST_CHOOSER_TEXT, ListBoxes } from "../../components/ListChooser";
 import { SubPage } from "./common";
 import { useEntities } from "../../sync/hooks";
 import { useWorkOn } from "../../lib/workSpace";
+import { useModules } from "../../lib/modules";
 
 /**
  * What Theme, Today says, and Today's own lines about it: the same words as the Apple apps' (EACore `TodayText`;
@@ -55,12 +56,36 @@ export const TODAY_PART_TEXT: Record<TodayPart, { name: string; holds: string }>
   todo: { name: "To do", holds: "The task you are doing or the next one, then your other open tasks." },
   sofar: { name: "Today so far", holds: "Today's numbers, the diary's lines, finished tasks and logs." },
   coming: { name: "Coming up", holds: "Tomorrow's plans, and birthdays and other dates in the next two weeks." },
+  word: { name: "Word of the day", holds: "A new word each day, with its meaning, from the kinds of words you chose." },
 };
 
-/** The line under Today in Theme: "Usual order, all shown", "Your order, 2 hidden". */
-export function todaySummary(s: TodaySetting): string {
-  const hidden = TODAY_PARTS.filter((p) => s.hidden.includes(p)).length;
-  const order = todayCardOrder(s).join() === TODAY_CARDS.join() ? TODAY_TEXT.usual : TODAY_TEXT.yours;
+/** Whether the editor lists a part: Word of the day only while module `words` is on. */
+export function todayListed(part: TodayPart, words: boolean): boolean {
+  return part !== "word" || words;
+}
+
+/**
+ * The whole order of the cards from the order of those listed: a card not listed (Word of the day while its module is
+ * off) keeps its place, right after the card it followed, so moving the others never moves it.
+ */
+export function withUnlisted(all: readonly TodayCard[], listed: readonly TodayCard[]): TodayCard[] {
+  const out = [...listed];
+  all.forEach((c, i) => {
+    if (out.includes(c)) return;
+    const before = i === 0 ? -1 : out.indexOf(all[i - 1]);
+    out.splice(before + 1, 0, c);
+  });
+  return out;
+}
+
+/**
+ * The line under Today in Theme: "Usual order, all shown", "Your order, 2 hidden". Word of the day counts only while
+ * its module is on, as the editor lists it.
+ */
+export function todaySummary(s: TodaySetting, words = true): string {
+  const hidden = TODAY_PARTS.filter((p) => todayListed(p, words) && s.hidden.includes(p)).length;
+  const listed = (c: TodayCard) => todayListed(c, words);
+  const order = todayCardOrder(s).filter(listed).join() === TODAY_CARDS.filter(listed).join() ? TODAY_TEXT.usual : TODAY_TEXT.yours;
   return `${order}, ${hidden ? `${hidden} hidden` : TODAY_TEXT.allShown}`;
 }
 
@@ -87,19 +112,28 @@ export function TodayPartsPage() {
   const workOn = useWorkOn();
   const workTasks = useEntities("task", (e) => e.space === "work");
   const work = useMemo(() => workSetUp(workOn, workTasks.length > 0, lists.some((l) => l.space === "work")), [workOn, workTasks, lists]);
-  return <TodayParts saved={useFeel().today} edit={(next) => updateFeel({ today: next })} lists={lists} work={work} />;
+  const { on } = useModules();
+  return <TodayParts saved={useFeel().today} edit={(next) => updateFeel({ today: next })} lists={lists} work={work} words={on("words")} />;
 }
 
 /**
  * The page itself, for the setting `saved`; `edit` keeps a change. `lists` are the Reminders lists the hub knows;
  * `work`, whether work is set up (`workSetUp`), offers Work tasks on Today, which is also offered while it is off so it
- * can be turned on again.
+ * can be turned on again. `words`, whether module `words` is on, lists Word of the day.
  */
-export function TodayParts({ saved, edit, lists = [], work = false }: { saved: TodaySetting; edit: (next: TodaySetting) => void; lists?: readonly KeptList[]; work?: boolean }) {
+export function TodayParts({ saved, edit, lists = [], work = false, words = false }: { saved: TodaySetting; edit: (next: TodaySetting) => void; lists?: readonly KeptList[]; work?: boolean; words?: boolean }) {
   /** The card being dragged and the order it would leave, drawn while the drag lasts. */
   const [drag, setDrag] = useState<{ card: TodayCard; order: TodayCard[] } | null>(null);
   const rows = useRef(new Map<TodayCard, HTMLLIElement>());
-  const cards = drag?.order ?? todayCardOrder(saved);
+  /** The cards listed, in their order; a card not listed keeps its place when the others move (`withUnlisted`). */
+  const listed = todayCardOrder(saved).filter((c) => todayListed(c, words));
+  const cards = drag?.order ?? listed;
+  /** Move a listed card to a place among the listed cards. */
+  const moveTo = (card: TodayCard, to: number) => {
+    const order = listed.filter((c) => c !== card);
+    order.splice(to, 0, card);
+    edit(todayWithOrder(saved, withUnlisted(todayCardOrder(saved), order)));
+  };
 
   const shown = (p: TodayPart) => !saved.hidden.includes(p);
 
@@ -125,7 +159,9 @@ export function TodayParts({ saved, edit, lists = [], work = false }: { saved: T
     };
     const up = () => {
       const { drag: d, saved: s, edit: keep } = latest.current;
-      if (d && d.order.join() !== todayCardOrder(s).join()) keep(todayWithOrder(s, d.order));
+      const all = todayCardOrder(s);
+      const next = d ? withUnlisted(all, d.order) : all;
+      if (next.join() !== all.join()) keep(todayWithOrder(s, next));
       setDrag(null);
     };
     window.addEventListener("pointermove", move);
@@ -140,7 +176,7 @@ export function TodayParts({ saved, edit, lists = [], work = false }: { saved: T
   const down = (card: TodayCard) => (e: PointerEvent<HTMLElement>) => {
     if (e.button !== 0) return;
     e.preventDefault();
-    setDrag({ card, order: todayCardOrder(saved) });
+    setDrag({ card, order: listed });
   };
 
   const row = (p: TodayPart, i: number) => {
@@ -174,10 +210,10 @@ export function TodayParts({ saved, edit, lists = [], work = false }: { saved: T
         </label>
         {card && (
           <span className="moves">
-            <button type="button" className="ghost small" aria-label={`${TODAY_TEXT.moveUp}: ${name}`} title={TODAY_TEXT.moveUp} disabled={i === 0} onClick={() => edit(todayMove(saved, card, i - 1))}>
+            <button type="button" className="ghost small" aria-label={`${TODAY_TEXT.moveUp}: ${name}`} title={TODAY_TEXT.moveUp} disabled={i === 0} onClick={() => moveTo(card, i - 1)}>
               <span aria-hidden="true">&#9650;</span>
             </button>
-            <button type="button" className="ghost small" aria-label={`${TODAY_TEXT.moveDown}: ${name}`} title={TODAY_TEXT.moveDown} disabled={i === cards.length - 1} onClick={() => edit(todayMove(saved, card, i + 1))}>
+            <button type="button" className="ghost small" aria-label={`${TODAY_TEXT.moveDown}: ${name}`} title={TODAY_TEXT.moveDown} disabled={i === cards.length - 1} onClick={() => moveTo(card, i + 1)}>
               <span aria-hidden="true">&#9660;</span>
             </button>
           </span>

@@ -7,7 +7,7 @@ import { AREAS } from "../components/Shell";
 import { GONE_KINDS, LIBRARY_AREAS } from "@everythingapp/shared";
 
 // The hub's module ids (hub/src/modules.ts). A screen naming any other id would never be hidden.
-const HUB_IDS = ["places", "renewals", "dashboard", "homelab", "projects", "music", "wiki", "images", "quiz", "health", "pet", "food", "sensors", "games", "films", "apple_music", "calc", "mail_inbox", "web", "reference"];
+const HUB_IDS = ["places", "renewals", "dashboard", "homelab", "projects", "music", "wiki", "images", "quiz", "health", "pet", "food", "sensors", "games", "films", "apple_music", "calc", "mail_inbox", "web", "reference", "words"];
 const CORE = ["/inbox", "/tasks", "/week", "/notes", "/memory", "/people", "/lists"];
 
 describe("modules", () => {
@@ -39,6 +39,11 @@ describe("modules", () => {
     expect(isOn(null, "places")).toBe(false);
     expect(isOn([{ id: "places", title: "Places", summary: "", group: "On your devices", on: true }], "places")).toBe(true);
     expect(moduleOfScreen("/settings/places")).toBe("places");
+    // Word of the day too: a hub from before it has no /words, so Today draws no card for it there.
+    expect(isOn([], "words")).toBe(false);
+    expect(isOn(null, "words")).toBe(false);
+    expect(isOn([{ id: "words", title: "Word of the day", summary: "", group: "Notes", on: true }], "words")).toBe(true);
+    expect(moduleOfScreen("/settings/words")).toBe("words");
   });
 
   it("has the Library areas of every client, each module's screens in the area the hub names (CONTRACT.md, Modules)", () => {

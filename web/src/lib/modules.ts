@@ -58,9 +58,10 @@ export function doneWithFirstSteps(id: string): void {
  * Modules that count as on only once the hub lists them as on: Music (since 2026-11-25) is off for a new hub, and a hub
  * from before it has no such module to switch on and keeps no Apple Music taste, so its screen would only say to turn
  * on something that is not there. Places (since 2026-12-07) is the same: off for a new hub, and a hub from before it
- * keeps no place, so Capture shows no place chip until the hub says Places is on.
+ * keeps no place, so Capture shows no place chip until the hub says Places is on. Word of the day (since 2026-12-08)
+ * too: a hub from before it has no `/words` to ask, so Today draws no card for it until the hub says it is on.
  */
-const LISTED_ONLY = new Set(["apple_music", "places"]);
+const LISTED_ONLY = new Set(["apple_music", "places", "words"]);
 
 /** Whether a module is on in a list (an id the list does not have is on, but for LISTED_ONLY). */
 export function isOn(list: ModuleInfo[] | null, id: string | undefined): boolean {
@@ -103,6 +104,7 @@ export const SCREEN_MODULE: Record<string, string> = {
   "/reference": "reference",
   "/mail": "mail_inbox",
   "/settings/places": "places",
+  "/settings/words": "words",
 };
 
 /** The module a hash path belongs to: the longest screen path it is, or is under. */

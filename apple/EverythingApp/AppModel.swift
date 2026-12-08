@@ -220,6 +220,8 @@ final class AppModel: ObservableObject {
     @Published var activityCheckin: ActivityCheckin?
     @Published var capturePrefill: String = ""
     @Published var captureRequested = false
+    /// `everythingapp://ask` (the Ask widget and control): the Assistant opens with its message box ready to type.
+    @Published var askRequested = false
     @Published var pendingSnoozeReminderId: String?
     @Published var started = false
     /// When the app started: a screen it opened on by itself, rather than one the person chose, can tell (Capture
@@ -823,6 +825,8 @@ final class AppModel: ObservableObject {
         }
         // Reminder alerts switched off take this device's planned alerts off; on, they come back.
         if before.isOn(.notifications) != list.isOn(.notifications) { Task { await engine.replanNotifications() } }
+        // Word of the day switched on or off: the widgets show its word, or say how to turn it on.
+        if before.isOn(.words) != list.isOn(.words) { engine.updateSnapshot() }
         // Music switched on where Apple Music is already allowed: read now if the profile is old or missing.
         if !before.isOnListed(.appleMusic), list.isOnListed(.appleMusic) { Task { await MusicTasteReader.shared.readIfDue(engine: engine) } }
     }
@@ -909,6 +913,10 @@ final class AppModel: ObservableObject {
             capturePrefill = text
             captureRequested = true
             section = .capture
+        case "ask":
+            // The Ask widget, Lock Screen button and control: the Assistant, its message box ready to type.
+            askRequested = true
+            section = .assistant
         case "setup":
             // everythingapp://setup?hub=<hub url>&code=<one-time code>&name=<device name>[&fp=<certificate SHA-256>]
             // [&hid=<hub id>], or an older link with &token= (traded for this device's own key at once).
@@ -941,6 +949,9 @@ final class AppModel: ObservableObject {
             // placed before then, opens Today.
             section = .today
             section = .today
+        case "widgets":
+            // The Today widget's weather note: Settings, Widgets, where location for weather is allowed.
+            openSettings(.widgets)
         case "week":
             section = .week
         case "renewals":

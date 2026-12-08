@@ -459,6 +459,8 @@ struct SearchView: View {
         case .device: return .settings
         // Saved places are in Settings, Places.
         case .place: return .settings
+        // Word of the day is a card on Today.
+        case .word: return .today
         }
     }
 }

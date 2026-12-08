@@ -13,6 +13,9 @@ public enum Kind: String, Codable, CaseIterable, Sendable {
     case instant_action
     /// A place the owner saved by name, to say where a capture was made (since 2026-12-07, Places; Places.swift).
     case place
+    /// Word of the day: one vocabulary word for a day, made by the hub's local model (since 2026-12-08, module `words`;
+    /// Words.swift). Written only by the hub; the apps show it and never edit it.
+    case word
 }
 
 extension Kind {

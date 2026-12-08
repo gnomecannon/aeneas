@@ -26,6 +26,7 @@ import { plannerRoutes } from "./routes/planner.js";
 import { memoryRoutes } from "./routes/memory.js";
 import { homeRoutes } from "./routes/home.js";
 import { creativeRoutes } from "./routes/creative.js";
+import { wordRoutes } from "./routes/words.js";
 import { opsRoutes } from "./routes/ops.js";
 import { adminRoutes } from "./routes/admin.js";
 import { importRoutes } from "./routes/imports.js";
@@ -491,6 +492,7 @@ ${p.contact ? `<h2>Contact</h2>\n<p>${esc(p.contact)}</p>` : ""}
   app.route("/", dashboardRoutes());
   app.route("/", wikiRoutes());
   app.route("/", creativeRoutes());
+  app.route("/", wordRoutes());
   app.route("/", opsRoutes());
   app.route("/", adminRoutes());
   app.route("/", backupRoutes());

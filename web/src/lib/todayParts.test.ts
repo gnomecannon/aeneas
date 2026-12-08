@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_TODAY, TODAY_PARTS } from "@everythingapp/shared";
-import { TODAY_PART_TEXT, TODAY_TEXT, todaySummary, todoListsSummary } from "../views/settings/TodayParts";
+import { TODAY_PART_TEXT, TODAY_TEXT, todaySummary, todoListsSummary, withUnlisted } from "../views/settings/TodayParts";
 import { choosableLists } from "../components/ListChooser";
 import { cleanPatch, viewFrom } from "../feel/prefs";
 
@@ -16,14 +16,27 @@ describe("Theme, Today", () => {
       expect(swift, p).toContain(`case .${p}: return "${TODAY_PART_TEXT[p].holds}"`);
     }
     // The parts, in the same order.
-    expect(/case now, tech, needs, schedule, todo, sofar, coming\n/.test(swift)).toBe(true);
-    expect([...TODAY_PARTS].join(", ")).toBe("now, tech, needs, schedule, todo, sofar, coming");
+    expect(/case now, tech, needs, schedule, todo, sofar, coming, word\n/.test(swift)).toBe(true);
+    expect([...TODAY_PARTS].join(", ")).toBe("now, tech, needs, schedule, todo, sofar, coming, word");
   });
 
   it("sums the setting up in one line", () => {
     expect(todaySummary(DEFAULT_TODAY)).toBe("Usual order, all shown");
     expect(todaySummary({ order: ["coming", "tech"], hidden: ["sofar", "needs", "weather"] })).toBe("Your order, 2 hidden");
     expect(todaySummary({ order: [], hidden: ["now"] })).toBe("Usual order, 1 hidden");
+    // Word of the day counts only while its module is on, as the editor lists it only then.
+    expect(todaySummary({ order: [], hidden: ["word"] }, false)).toBe("Usual order, all shown");
+    expect(todaySummary({ order: [], hidden: ["word"] }, true)).toBe("Usual order, 1 hidden");
+    expect(todaySummary({ order: ["now", "word", "tech"], hidden: [] }, false)).toBe("Usual order, all shown");
+    expect(todaySummary({ order: ["now", "word", "tech"], hidden: [] }, true)).toBe("Your order, all shown");
+  });
+
+  it("keeps a card that is not listed after the card it followed when the others move", () => {
+    const all = ["tech", "needs", "schedule", "todo", "sofar", "coming", "word"] as const;
+    expect(withUnlisted(all, ["needs", "tech", "schedule", "todo", "sofar", "coming"])).toEqual(["needs", "tech", "schedule", "todo", "sofar", "coming", "word"]);
+    expect(withUnlisted(["tech", "word", "needs"], ["needs", "tech"])).toEqual(["needs", "tech", "word"]);
+    expect(withUnlisted(["word", "tech", "needs"], ["needs", "tech"])).toEqual(["word", "needs", "tech"]);
+    expect(withUnlisted(all, [...all])).toEqual([...all]);
   });
 
   it("is read from the hub's answer and a cached copy, the default when absent or broken", () => {
@@ -41,13 +54,18 @@ describe("Theme, Today page", () => {
     const { createElement } = await import("react");
     const { renderToStaticMarkup } = await import("react-dom/server");
     const { TodayParts } = await import("../views/settings/TodayParts");
-    const page = (saved: typeof DEFAULT_TODAY) => renderToStaticMarkup(createElement(TodayParts, { saved, edit: () => {} }));
+    const page = (saved: typeof DEFAULT_TODAY, words = true) => renderToStaticMarkup(createElement(TodayParts, { saved, edit: () => {}, words }));
     const html = page(DEFAULT_TODAY);
     for (const p of TODAY_PARTS) expect(html).toContain(TODAY_PART_TEXT[p].name);
     expect(html.match(/type="checkbox"/g)).toHaveLength(TODAY_PARTS.length);
     expect(html.match(/class="grip"/g)).toHaveLength(TODAY_PARTS.length - 1);
     expect(html).toContain(`aria-label="${TODAY_TEXT.moveUp}: Tech" title="${TODAY_TEXT.moveUp}" disabled=""`);
-    expect(html).toContain(`aria-label="${TODAY_TEXT.moveDown}: Coming up" title="${TODAY_TEXT.moveDown}" disabled=""`);
+    expect(html).toContain(`aria-label="${TODAY_TEXT.moveDown}: Word of the day" title="${TODAY_TEXT.moveDown}" disabled=""`);
+    // While module words is off, Word of the day is not listed, and Coming up is the last card.
+    const off = page(DEFAULT_TODAY, false);
+    expect(off).not.toContain(TODAY_PART_TEXT.word.name);
+    expect(off.match(/type="checkbox"/g)).toHaveLength(TODAY_PARTS.length - 1);
+    expect(off).toContain(`aria-label="${TODAY_TEXT.moveDown}: Coming up" title="${TODAY_TEXT.moveDown}" disabled=""`);
     // Nothing changed yet: Reset has nothing to put back.
     expect(html).toMatch(/<button type="button" disabled="">Reset<\/button>/);
     // A custom order with two parts hidden: the cards in that order, the hidden ones still listed with their switch off.

@@ -158,6 +158,8 @@ public struct HTTPTransport: HubTransport {
         // An instant action's run: the hub holds the answer up to 15 s while it runs, and a run's page up to 20 s
         // (`wait=20`) until it ends.
         if path.hasPrefix("instant-actions/") && (path.hasSuffix("/run") || path.contains("/runs/")) { return 30 }
+        // Choose today's word waits for the hub's local model, which may have to load first, up to 3 tries.
+        if path == "words/today" { return 300 }
         // ai/chat: a turn with Think harder on may be silent for minutes while the model reasons (the hub allows a
         // thinking call 8 minutes), as long as the stream's 10.
         return path == "ai/chat" ? 600 : path == "agent/jobs" ? 60 : path == "machines/setup" ? 90 : nil

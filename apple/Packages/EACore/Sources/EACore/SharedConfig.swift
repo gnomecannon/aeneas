@@ -212,7 +212,7 @@ public final class SharedConfig: @unchecked Sendable {
     // Snapshot for widgets and complications. The `now.*` keys hold the task you started (since 2026-11-25; the Now
     // task before), which the widget's Done finishes.
     public var nowTaskId: String? { get { defaults.string(forKey: "now.id") } set { set("now.id", newValue) } }
-    /// Done taps on the widget that the hub has not taken: one it cannot reach itself (a Direct link hub: widgets
+    /// Done taps on the widgets that the hub has not taken: one it cannot reach itself (a Direct link hub: widgets
     /// carry no iroh), one out of reach at the time, or a send cut short. One "<task id>|<time>" line each, oldest
     /// first. The app's next sync makes each a queued edit, sent with the rest until the hub takes it.
     public var pendingWidgetDones: [WidgetDone] {
@@ -252,6 +252,19 @@ public final class SharedConfig: @unchecked Sendable {
         get { defaults.object(forKey: "snapshot.updated") as? Date }
         set { defaults.set(newValue, forKey: "snapshot.updated") }
     }
+    /// What the Today and Word of the day widgets draw (TodayWidget.swift): today's events, To do and today's word.
+    public var todaySnapshot: TodayWidgetSnapshot? {
+        get { defaults.data(forKey: "today.snapshot").flatMap { try? JSONCoding.decode(TodayWidgetSnapshot.self, from: $0) } }
+        set { if let v = newValue, let d = try? JSONCoding.data(v) { defaults.set(d, forKey: "today.snapshot") } else { defaults.removeObject(forKey: "today.snapshot") } }
+    }
+    /// The last Apple Weather reading a Today widget made, shared by every Today widget (WidgetWeather).
+    public var widgetWeather: WidgetWeather? {
+        get { defaults.data(forKey: "widget.weather").flatMap { try? JSONCoding.decode(WidgetWeather.self, from: $0) } }
+        set { if let v = newValue, let d = try? JSONCoding.data(v) { defaults.set(d, forKey: "widget.weather") } else { defaults.removeObject(forKey: "widget.weather") } }
+    }
+    /// The owner's kinds of words as the hub last said (`GET` or `PUT /words/settings`), so today's word is the one from
+    /// them; nil until read.
+    public var wordKinds: String? { get { defaults.string(forKey: "words.kinds") } set { set("words.kinds", newValue) } }
 
     /// Database location inside the app group container when available.
     public var storeURL: URL {
@@ -276,8 +289,9 @@ public final class SharedConfig: @unchecked Sendable {
     }
 }
 
-/// A Done tap on the widget: the task you started, when it was tapped (the edit's stamp), and the task's repeat, reminder
-/// time and deadline as the snapshot had them (`SharedConfig.nowTaskTiming`).
+/// A Done tap on a widget: the task (the task you started on the Now and next widget, any task of To do on the Today
+/// widget), when it was tapped (the edit's stamp), and the task's repeat, reminder time and deadline as the snapshot had
+/// them (`SharedConfig.nowTaskTiming`, or the Today snapshot's `TodayWidgetSnapshot.Task.timing`).
 public struct WidgetDone: Equatable, Sendable {
     public var taskId: String
     public var at: String

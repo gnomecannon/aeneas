@@ -211,7 +211,7 @@ test("today: the default, a change kept beside the rest of the setting, and what
   const t = makeHub();
   try {
     const put = (json: unknown) => t.api("/prefs/feel", { method: "PUT", json });
-    const usual = { order: ["now", "tech", "needs", "schedule", "todo", "sofar", "coming"], hidden: [] };
+    const usual = { order: ["now", "tech", "needs", "schedule", "todo", "sofar", "coming", "word"], hidden: [] };
     const first = await (await t.api("/prefs/feel")).json() as Record<string, any>;
     assert.deepEqual(first.today, usual, "a hub that was never told has Today as it always was");
 
@@ -256,7 +256,7 @@ test("today: the default, a change kept beside the rest of the setting, and what
 test("today: a file from before it, or with a Today that breaks a rule, reads with the default and keeps the rest", () => {
   const t = makeHub();
   try {
-    const usual = { order: ["now", "tech", "needs", "schedule", "todo", "sofar", "coming"], hidden: [] };
+    const usual = { order: ["now", "tech", "needs", "schedule", "todo", "sofar", "coming", "word"], hidden: [] };
     const file = path.join(t.dir, "feel-today.json");
     const store = new FeelStore(file);
     store.set({ key: "A", synth: "bell", bar: { count: 4, first: ["today", "library"], second: [] } });
@@ -272,7 +272,7 @@ test("today: a file from before it, or with a Today that breaks a rule, reads wi
     }
     // The default handed out is a copy: changing it changes no other answer.
     store.get().today.order.pop();
-    assert.equal(store.get().today.order.length, 7);
+    assert.equal(store.get().today.order.length, 8);
   } finally { t.cleanup(); }
 });
 
@@ -281,7 +281,7 @@ test("today: which Reminders lists fill the To do card, kept when an older app s
   try {
     const put = (json: unknown) => t.api("/prefs/feel", { method: "PUT", json });
     const read = async (r: Promise<Response>) => ((await (await r).json()) as Record<string, any>).today;
-    const usual = { order: ["now", "tech", "needs", "schedule", "todo", "sofar", "coming"], hidden: [] };
+    const usual = { order: ["now", "tech", "needs", "schedule", "todo", "sofar", "coming", "word"], hidden: [] };
     assert.equal("todo_lists" in (await read(t.api("/prefs/feel"))), false, "every list until one is chosen");
 
     // Only the list To-Do and the tasks in no list.
@@ -312,7 +312,7 @@ test("today: Work tasks on Today is on until switched off, and kept when an olde
   try {
     const put = (json: unknown) => t.api("/prefs/feel", { method: "PUT", json });
     const read = async (r: Promise<Response>) => ((await (await r).json()) as Record<string, any>).today;
-    const usual = { order: ["now", "tech", "needs", "schedule", "todo", "sofar", "coming"], hidden: [] };
+    const usual = { order: ["now", "tech", "needs", "schedule", "todo", "sofar", "coming", "word"], hidden: [] };
     assert.equal("todo_work" in (await read(t.api("/prefs/feel"))), false, "on until switched off");
 
     assert.deepEqual(await read(put({ today: { ...usual, todo_work: false } })), { ...usual, todo_work: false });

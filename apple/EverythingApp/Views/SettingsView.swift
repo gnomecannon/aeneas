@@ -140,6 +140,11 @@ struct SettingsView: View {
                 SettingsRow(title: "Places", symbol: "mappin.and.ellipse", summary: PlacesSettingsView.summary(engine))
             }
         }
+        if model.isOn(.words) {
+            SettingsAreaLink(card: card) { WordSettingsView() } label: {
+                SettingsRow(title: Words.Texts.title, symbol: "character.book.closed", summary: WordSettingsView.summary)
+            }
+        }
         if model.isOn(.images) {
             SettingsAreaLink(card: card) { ImageSettingsView() } label: {
                 SettingsRow(title: "Images", symbol: "photo.on.rectangle", summary: ImageSettingsView.summary)
@@ -228,7 +233,7 @@ struct SettingsView: View {
 /// Accounts (`-EAAccount <address>` then opens that account's page), `addAccount` its Add account, `calendar` From this
 /// iPhone, Calendars, `appleHealth` From this iPhone, Apple Health (Settings, Accounts on the Mac, which has none).
 enum SettingsPage: String, Hashable, Identifiable {
-    case theme, connection, connections, accounts, addAccount, notifications, calendar, health, appleHealth, about, appColors, tapEffects, noteSounds, calendarColors, bottomBar, today, todoLists, modules, reference, helpers, permissions, places
+    case theme, connection, connections, accounts, addAccount, notifications, calendar, health, appleHealth, about, appColors, tapEffects, noteSounds, calendarColors, bottomBar, today, todoLists, modules, reference, helpers, permissions, places, words, widgets
     var id: String { rawValue }
 
     /// A page named by a launch argument, once per launch.
@@ -267,6 +272,8 @@ enum SettingsPage: String, Hashable, Identifiable {
         case .helpers: HelpersSettingsView()
         case .permissions: ReviewPermissionsView()
         case .places: PlacesSettingsView()
+        case .words: WordSettingsView()
+        case .widgets: WidgetSettingsView()
         }
     }
 }

@@ -21,7 +21,7 @@ settings:
     CODE_SIGN_IDENTITY: "Apple Development"
     SWIFT_VERSION: "5.0"
     SWIFT_STRICT_CONCURRENCY: minimal
-    MARKETING_VERSION: "1.0.34"
+    MARKETING_VERSION: "1.0.35"
     CURRENT_PROJECT_VERSION: "1"
     VERSIONING_SYSTEM: apple-generic
     # The Mac app is for Apple silicon: iroh's Mac library (Direct link) comes for arm64 only.
@@ -79,6 +79,8 @@ targets:
       - path: EverythingApp
         excludes: ["*.entitlements", "Info.plist"]
       - path: Shared
+      # The widgets' views, drawn by the Debug widget gallery.
+      - path: EverythingAppWidgets/TodayWidgetViews.swift
     dependencies:
       - package: EACore
       - package: EALink
@@ -112,8 +114,8 @@ targets:
         NSSpeechRecognitionUsageDescription: Dictation turns your speech into text in the capture box and the assistant, only from when you tap the mic until you tap it again. This device does it itself when it can; when it cannot, Apple's speech service does, and the app tells you before the first time. Nothing reaches your hub until you tap Save or Send.
         NSPhotoLibraryAddUsageDescription: When you turn on Save created images to Photos, images you create in Aeneas are added to your camera roll.
         NSPhotoLibraryUsageDescription: When you turn on full photo library access, the Image Gallery shows your photos so you can use one as a reference for a new image. The assistant can also look at your newest photos when you ask it to. A photo leaves the phone only when you use it, add it or ask about it.
-        NSLocationWhenInUseUsageDescription: With Places on, the location switch under Location on Capture adds where you are to the one capture you turn it on for. With Calculators on, the bill splitter can fill in your state's meals tax from an approximate position. Either way it goes to your own hub and nowhere else.
-        NSLocationUsageDescription: With Places on, the location switch under Location on Capture adds where you are to the one capture you turn it on for. With Calculators on, the bill splitter can fill in your state's meals tax from an approximate position. Either way it goes to your own hub and nowhere else.
+        NSLocationWhenInUseUsageDescription: With Places on, the location switch under Location on Capture adds where you are to the one capture you turn it on for, and with Calculators on, the bill splitter can fill in your state's meals tax from an approximate position; both go to your own hub and nowhere else. With weather on a Today widget, the widget asks Apple Weather for the weather at your approximate spot, rounded to about a kilometer.
+        NSLocationUsageDescription: With Places on, the location switch under Location on Capture adds where you are to the one capture you turn it on for, and with Calculators on, the bill splitter can fill in your state's meals tax from an approximate position; both go to your own hub and nowhere else. With weather on a Today widget, the widget asks Apple Weather for the weather at your approximate spot, rounded to about a kilometer.
         NSContactsUsageDescription: With Sync Apple Contacts on, People and Apple Contacts are kept the same both ways, so the assistant can look people up and save details you give it, such as an address.
         NSMicrophoneUsageDescription: The microphone is used while you dictate or record a hum, from pressing the button until you stop it.
         NSLocalNetworkUsageDescription: Aeneas reaches your hub over your home network, so your devices keep syncing with it while the internet is down, and finds it again when your router gives it a new address. Your data stays on your own network when they share one. Aeneas also looks for the devices in your home when you ask, so the person who helps you knows what is there. Nothing leaves your home network.
@@ -177,6 +179,8 @@ targets:
         EAAppGroup: group.$(EA_BUNDLE_PREFIX).everythingapp
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
+        # The Today widget's weather needs an approximate spot (WidgetWeatherReader); the app asks for it.
+        NSWidgetWantsLocation: true
         # The Done button marks the Now task done on the hub: the same hub addresses as the app.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
@@ -194,6 +198,10 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(EA_BUNDLE_PREFIX).everythingapp.widgets
         APPLICATION_EXTENSION_API_ONLY: YES
+        # Apple Weather (WeatherKit) for the Today widget on the iPhone and iPad only: the Mac's widget has no weather,
+        # so its Developer ID copy needs no WeatherKit capability.
+        "CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]": EverythingAppWidgets/EverythingAppWidgets-iOS.entitlements
+        "CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]": EverythingAppWidgets/EverythingAppWidgets-iOS.entitlements
         "LD_RUNPATH_SEARCH_PATHS[sdk=iphone*]": "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"
         "LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]": "$(inherited) @executable_path/../Frameworks @executable_path/../../../../Frameworks"
         SDKROOT: auto

@@ -13,7 +13,7 @@ export const Kind = z.enum([
   "inventory", "procedure", "music_idea", "quiz",
   "monitor", "incident",
   "checklist", "application", "game", "film", "image", "person",
-  "music_profile", "invitation", "instant_action", "place",
+  "music_profile", "invitation", "instant_action", "place", "word",
 ]);
 export type Kind = z.infer<typeof Kind>;
 
@@ -541,6 +541,18 @@ export const QuizFields = z.object({
   completed_at: iso.optional(),
 });
 
+/** Word of the day (module `words`): one vocabulary word for a day, picked by the hub's local model. Written only by the hub. */
+export const WordFields = z.object({
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  word: z.string().min(1).max(60),
+  part_of_speech: z.string().max(30).optional(),
+  pronunciation: z.string().max(80).optional(),
+  definition: z.string().min(1).max(400),
+  example: z.string().max(300).optional(),
+  origin: z.string().max(300).optional(),
+  category: z.string().max(60),
+});
+
 export const MonitorFields = z.object({
   name: z.string(),
   host: z.string().optional(),
@@ -742,6 +754,7 @@ export const FieldsByKind = {
   invitation: InvitationFields,
   instant_action: InstantActionFields,
   place: PlaceFields,
+  word: WordFields,
 } as const;
 
 // ---------- envelope ----------

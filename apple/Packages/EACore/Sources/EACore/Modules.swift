@@ -193,10 +193,13 @@ public enum AppModule: String, CaseIterable, Sendable {
     /// new hub, and a hub from before it keeps no place, so it counts as on only while the hub lists it as on
     /// (`isOn` below), never while the switches are not known.
     case places
+    /// Word of the day: a card on Today, two widgets and Settings, Word of the day (since 2026-12-08; Words.swift). Off
+    /// on a new hub, and a hub from before it has no word to give, so it counts as on only while the hub lists it as on.
+    case words
 
     /// Modules that are off on a new hub and that an older hub does not have: `isOn` counts them as on only while the
     /// hub lists them as on, so nothing shows for a hub that would drop what it sends.
-    public static let onlyWhenListed: Set<AppModule> = [.places]
+    public static let onlyWhenListed: Set<AppModule> = [.places, .words]
 
     /// The module an entity kind belongs to, nil for the core. Mirrors the hub's `kinds` in modules.ts.
     public static func of(kind: Kind) -> AppModule? {
@@ -214,6 +217,7 @@ public enum AppModule: String, CaseIterable, Sendable {
         case .film: return .films
         case .music_profile: return .appleMusic
         case .place: return .places
+        case .word: return .words
         default: return nil
         }
     }

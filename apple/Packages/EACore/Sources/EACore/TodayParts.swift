@@ -3,14 +3,18 @@ import Foundation
 /// A part of Today, by its id in the setting, in the order Today has by default. `now` is the line at the top (what is
 /// on now or next, and the free time): it is drawn above the cards whenever it is shown, so its place in the order
 /// changes nothing. Tech is drawn only while it has something to show (Machines on and something watched), whatever
-/// the setting says. The same parts as `TODAY_PARTS` in packages/shared/src/today.ts.
+/// the setting says. `word` (since 2026-12-08) is Word of the day: drawn, and listed in the editor, only while module
+/// `words` is on. The same parts as `TODAY_PARTS` in packages/shared/src/today.ts.
 public enum TodayPart: String, CaseIterable, Codable, Sendable, Identifiable, Hashable {
-    case now, tech, needs, schedule, todo, sofar, coming
+    case now, tech, needs, schedule, todo, sofar, coming, word
 
     public var id: String { rawValue }
 
     /// The line at the top.
     public static let top = TodayPart.now
+
+    /// Whether Theme, Today lists a part: Word of the day only while module `words` is on. The web's `todayListed`.
+    public func isListed(words: Bool) -> Bool { self != .word || words }
     /// The cards in their default order: every part but the line at the top.
     public static let cards: [TodayPart] = allCases.filter { $0 != top }
 }
@@ -161,11 +165,21 @@ public struct TodaySetting: Codable, Equatable, Sendable {
 
     /// The cards moved as a list's `onMove` moves its rows.
     public func moving(fromOffsets source: IndexSet, toOffset destination: Int) -> TodaySetting {
-        var cards = cardOrder
+        moving(fromOffsets: source, toOffset: destination, listed: cardOrder)
+    }
+
+    /// The cards moved as a list's `onMove` moves its rows, in a list that shows only `listed` (the editor leaves out
+    /// Word of the day while its module is off). A card not listed keeps its place right after the card it followed.
+    public func moving(fromOffsets source: IndexSet, toOffset destination: Int, listed: [TodayPart]) -> TodaySetting {
+        let all = cardOrder
+        var cards = all.filter(listed.contains)
         let moved = source.sorted().filter(cards.indices.contains).map { cards[$0] }
         let before = source.filter { $0 < destination }.count
         cards.removeAll { moved.contains($0) }
         cards.insert(contentsOf: moved, at: max(0, min(destination - before, cards.count)))
+        for (i, c) in all.enumerated() where !cards.contains(c) {
+            cards.insert(c, at: i == 0 ? 0 : (cards.firstIndex(of: all[i - 1]) ?? -1) + 1)
+        }
         return withOrder(cards)
     }
 
@@ -309,6 +323,7 @@ public enum TodayText {
         case .todo: return "To do"
         case .sofar: return "Today so far"
         case .coming: return "Coming up"
+        case .word: return "Word of the day"
         }
     }
 
@@ -322,12 +337,15 @@ public enum TodayText {
         case .todo: return "The task you are doing or the next one, then your other open tasks."
         case .sofar: return "Today's numbers, the diary's lines, finished tasks and logs."
         case .coming: return "Tomorrow's plans, and birthdays and other dates in the next two weeks."
+        case .word: return "A new word each day, with its meaning, from the kinds of words you chose."
         }
     }
 
-    /// The line under Today in Theme: "Usual order, all shown", "Your order, 2 hidden".
-    public static func summary(_ s: TodaySetting) -> String {
-        let n = TodayPart.allCases.filter { s.hidden.contains($0.rawValue) }.count
-        return (s.cardOrder == TodayPart.cards ? usual : yours) + ", " + (n > 0 ? "\(n) hidden" : allShown)
+    /// The line under Today in Theme: "Usual order, all shown", "Your order, 2 hidden". Word of the day counts only
+    /// while its module is on (`words`), as the editor lists it. The web's `todaySummary`.
+    public static func summary(_ s: TodaySetting, words: Bool = true) -> String {
+        let n = TodayPart.allCases.filter { $0.isListed(words: words) && s.hidden.contains($0.rawValue) }.count
+        let usualOrder = s.cardOrder.filter { $0.isListed(words: words) } == TodayPart.cards.filter { $0.isListed(words: words) }
+        return (usualOrder ? usual : yours) + ", " + (n > 0 ? "\(n) hidden" : allShown)
     }
 }

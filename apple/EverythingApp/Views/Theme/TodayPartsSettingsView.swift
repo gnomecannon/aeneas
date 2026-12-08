@@ -9,6 +9,7 @@ import EACore
 /// (EACore `TodayText`). Saved to the feel setting at once, so every device follows.
 struct TodayPartsSettingsView: View {
     @EnvironmentObject var engine: SyncEngine
+    @EnvironmentObject var model: AppModel
     @ObservedObject private var feel = FeelController.shared
     @State private var asksReset = false
     /// Lists in To do is open. A button, not a link: a link in a list that is always in edit mode does not open.
@@ -47,12 +48,18 @@ struct TodayPartsSettingsView: View {
             }
             .themedRow()
             SwiftUI.Section {
-                ForEach(Array(setting.cardOrder.enumerated()), id: \.element) { i, p in
+                // Word of the day only while its module is on; a card not listed keeps its place as the others move.
+                let listed = setting.cardOrder.filter { $0.isListed(words: model.isOn(.words)) }
+                ForEach(Array(listed.enumerated()), id: \.element) { i, p in
                     row(p)
-                        .accessibilityAction(named: TodayText.moveUp) { if i > 0 { feel.setToday(setting.moving(p, to: i - 1)) } }
-                        .accessibilityAction(named: TodayText.moveDown) { feel.setToday(setting.moving(p, to: i + 1)) }
+                        .accessibilityAction(named: TodayText.moveUp) {
+                            if i > 0 { feel.setToday(setting.moving(fromOffsets: IndexSet(integer: i), toOffset: i - 1, listed: listed)) }
+                        }
+                        .accessibilityAction(named: TodayText.moveDown) {
+                            if i < listed.count - 1 { feel.setToday(setting.moving(fromOffsets: IndexSet(integer: i), toOffset: i + 2, listed: listed)) }
+                        }
                 }
-                .onMove { from, to in feel.setToday(setting.moving(fromOffsets: from, toOffset: to)) }
+                .onMove { from, to in feel.setToday(setting.moving(fromOffsets: from, toOffset: to, listed: listed)) }
             } header: {
                 Text(TodayText.cards)
             } footer: {

@@ -25,12 +25,14 @@ extension SharedConfig {
 
     var privacyDefaults: UserDefaults { defaults }
 
-    /// The widget and complication snapshot (the Next line, next up, the running activity) and the widget's Done taps
-    /// waiting to send: emptied when this device is removed, keys no build writes any more too.
+    /// The widget and complication snapshot (the Next line, next up, the running activity, Today's events, To do and
+    /// word) and the widget's Done taps waiting to send: emptied when this device is removed, keys no build writes any
+    /// more too.
     public func clearSnapshot() {
         let d = privacyDefaults
         for k in ["now.id", "now.title", "now.status", "now.timing", "now.blockEnd", "now.donePending", "nextUp.title", "nextUp.at", "nextBlock.title", "nextBlock.start", "nextLine.plan",
-                  "activity.name", "activity.start", "captures.unprocessed", "snapshot.updated", "modules.cache", "alerts.cache", "feel.cache", "feel.pending"] {
+                  "activity.name", "activity.start", "captures.unprocessed", "snapshot.updated", "modules.cache", "alerts.cache", "feel.cache", "feel.pending",
+                  "today.snapshot", "words.kinds"] {
             d.removeObject(forKey: k)
         }
     }

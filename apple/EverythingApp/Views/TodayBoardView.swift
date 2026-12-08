@@ -41,8 +41,9 @@ struct TodayBoardView: View {
 
     private var setting: TodaySetting { feel.settings.shownToday }
 
-    /// The cards the setting shows, in its order; Tech only while it has something to show.
-    private var cards: [TodayPart] { setting.cards.filter { $0 != .tech || showsTech } }
+    /// The cards the setting shows, in its order; Tech only while it has something to show, Word of the day only while
+    /// its module is on.
+    private var cards: [TodayPart] { TodayBoard.drawn(setting.cards, tech: showsTech, word: model.isOn(.words)) }
 
     /// How wide one column of cards is at the width the screen has now.
     private var columnWidth: CGFloat {
@@ -84,6 +85,8 @@ struct TodayBoardView: View {
         .task(id: engine.client == nil) {
             guard let c = engine.client, let w = try? await withDeadline(15, { try await c.workSpace() }) else { return }
             workOn = w.enabled
+            // The Today widget's To do offers Work by the same answer.
+            engine.workSpaceOn = w.enabled
         }
         // Tech's board once a minute while the screen can be seen; a window put away stops asking the hub.
         .task(id: scenePhase.refreshes) {
@@ -148,6 +151,7 @@ struct TodayBoardView: View {
         case .todo: todoCard().id("todo")
         case .sofar: soFarCard(now: now).id("sofar")
         case .coming: comingCard(now: now).id("coming")
+        case .word: WordOfDayLiveCard(now: now).id("word")
         }
     }
 
@@ -188,10 +192,8 @@ struct TodayBoardView: View {
 
     /// The box every card is drawn in.
     private func box<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 10) { content() }
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .topLeading)
-            .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
+        let drawn = content()
+        return TodayCardBox { drawn }
     }
 
     /// A small heading inside a card.
@@ -488,17 +490,14 @@ struct TodayBoardView: View {
     private func todoCard() -> some View {
         // The tasks of the lists chosen for To do (Theme, Today, Lists in To do), or of every list. Then All, Personal
         // or Work on top: offered while work is set up (Tasks' rule) and Work tasks on Today is on, else Personal.
-        let match = setting.todoMatch(engine.sources?.lists ?? [])
         let offered = setting.todoScopesShown(workSetUp: todayWorkSetUp(engine, workOn: workOn))
         let scope = TodoScope.current(remembered: scopeRaw, offered: offered)
-        func inCard(_ t: Entity) -> Bool { scope.contains(t.space) && (match?.contains(t) ?? true) }
-        let tasks = engine.list(.task)
-        let open = TodayBoard.openTasks(match == nil && scope == .all ? tasks : tasks.filter(inCard))
         // The task you started, among To do's lists and in the space chosen, with its buttons; never the first task in
-        // To do.
-        let current = match == nil && scope == .all ? engine.startedTask : engine.startedTask(where: inCard)
-        let rest = open.filter { $0.id != current?.id }
-        let picker = Picker(TodayText.todoShow, selection: Binding(get: { scope }, set: { scopeRaw = $0.rawValue })) {
+        // To do. The Today widget lists the same tasks (EACore `todoCard`).
+        let tasks = engine.todoCard(setting: setting, lists: engine.sources?.lists ?? [], scope: scope)
+        let open = tasks.open, current = tasks.current, rest = tasks.rest
+        // The Today widget's To do follows the choice.
+        let picker = Picker(TodayText.todoShow, selection: Binding(get: { scope }, set: { scopeRaw = $0.rawValue; engine.updateSnapshot() })) {
             ForEach(TodoScope.allCases) { Text($0.label).tag($0) }
         }
         .pickerStyle(.segmented)
@@ -650,10 +649,5 @@ struct TodayBoardView: View {
 /// Whether work is set up, by the rule Tasks offers Work by (`TodoScope.workSetUp`): the hub's work space switch once it
 /// has answered, else whether any work task or Reminders list is here. Today's To do and Theme, Today go by it.
 @MainActor func todayWorkSetUp(_ engine: SyncEngine, workOn: Bool?) -> Bool {
-    if let workOn { return workOn }
-    return TodoScope.workSetUp(
-        workOn: nil,
-        anyWorkTask: engine.kept("tasks.anyWork", kinds: [.task]) { engine.tasks.contains { $0.space == .work } },
-        anyWorkList: RemindersSync.shared.lists.contains(where: \.isWork)
-    )
+    engine.todayWorkSetUp(workOn: workOn)
 }

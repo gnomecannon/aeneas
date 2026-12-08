@@ -119,6 +119,8 @@ final class FeelController: ObservableObject {
         var pending = config.feelPending
         pending.merge(patch) { _, new in new }
         config.feelPending = pending
+        // Today's setting decides what the Today widget's To do lists.
+        if patch["today"] != nil { engine?.updateSnapshot() }
         sendTask?.cancel()
         sendTask = Task { [weak self] in
             if debounce { try? await Task.sleep(nanoseconds: 450_000_000) }
@@ -175,8 +177,10 @@ final class FeelController: ObservableObject {
     }
 
     private func adopt(_ f: FeelSettings) {
+        let todayChanged = f.today != settings.today
         if f != settings { settings = f }
         config.feel = f
+        if todayChanged { engine?.updateSnapshot() }
         images.sync(f.images, client: engine?.client)
     }
 

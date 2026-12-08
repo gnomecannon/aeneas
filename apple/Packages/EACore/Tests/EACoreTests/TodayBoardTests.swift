@@ -343,7 +343,7 @@ final class TodayBoardTests: XCTestCase {
     }
 
     func testColumnsAreOneOnAPhoneAndUpToFiveAcrossAWideWindow() {
-        let usual = TodaySetting.standard.cards
+        let usual = TodayBoard.drawn(TodaySetting.standard.cards, tech: true, word: false)
         let noTech = usual.filter { $0 != .tech }
         for (width, count) in [(390.0, 1), (679.0, 1), (680.0, 2), (1039.0, 2), (1040.0, 3), (1499.0, 3), (1500.0, 4), (2099.0, 4), (2100.0, 5), (3000.0, 5)] {
             XCTAssertEqual(TodayBoard.columnCount(width: width), count, "at \(width)")
@@ -359,7 +359,7 @@ final class TodayBoardTests: XCTestCase {
 
     /// The same cases as todayColumns in web/src/lib/todayBoard.test.ts.
     func testTheDefaultIsDrawnAsTodayAlwaysWasWithTechAtTheTopOfNeedsYou() {
-        let usual = TodaySetting.standard.cards
+        let usual = TodayBoard.drawn(TodaySetting.standard.cards, tech: true, word: false)
         XCTAssertEqual(TodayBoard.columns(width: 358, cards: usual), [[.tech, .needs, .schedule, .todo, .sofar, .coming]])
         XCTAssertEqual(TodayBoard.columns(width: 792, cards: usual), [[.tech, .needs, .todo, .coming], [.schedule, .sofar]])
         XCTAssertEqual(TodayBoard.columns(width: 1048, cards: usual), [[.tech, .needs, .todo], [.schedule], [.sofar, .coming]])
@@ -368,7 +368,7 @@ final class TodayBoardTests: XCTestCase {
     }
 
     func testColumnsAreFilledInACustomOrder() {
-        let cards = TodaySetting(order: ["now", "coming", "todo", "schedule", "needs", "tech", "sofar"], hidden: []).cards
+        let cards = TodayBoard.drawn(TodaySetting(order: ["now", "coming", "todo", "schedule", "needs", "tech", "sofar"], hidden: []).cards, tech: true, word: false)
         XCTAssertEqual(cards, [.coming, .todo, .schedule, .needs, .tech, .sofar])
         XCTAssertEqual(TodayBoard.columns(width: 358, cards: cards), [[.coming, .todo, .schedule, .needs, .tech, .sofar]])
         XCTAssertEqual(TodayBoard.columns(width: 792, cards: cards), [[.coming, .schedule, .tech, .sofar], [.todo, .needs]])
@@ -379,7 +379,7 @@ final class TodayBoardTests: XCTestCase {
 
     func testHiddenCardsAreLeftOutAndEachSlotHasAColumnWhileThereIsRoom() {
         // Two hidden, and Tech last: it sits under the Schedule, so three slots.
-        let cards = TodaySetting(order: ["now", "coming", "todo", "schedule", "needs", "tech", "sofar"], hidden: ["sofar", "needs"]).cards
+        let cards = TodayBoard.drawn(TodaySetting(order: ["now", "coming", "todo", "schedule", "needs", "tech", "sofar"], hidden: ["sofar", "needs"]).cards, tech: true, word: false)
         XCTAssertEqual(cards, [.coming, .todo, .schedule, .tech])
         XCTAssertEqual(TodayBoard.columns(width: 358, cards: cards), [[.coming, .todo, .schedule, .tech]])
         XCTAssertEqual(TodayBoard.columns(width: 792, cards: cards), [[.coming, .schedule, .tech], [.todo]])
@@ -391,6 +391,26 @@ final class TodayBoardTests: XCTestCase {
         XCTAssertEqual(TodayBoard.columns(width: 358, cards: []), [])
         // The line at the top is never a card.
         XCTAssertEqual(TodayBoard.columns(width: 358, cards: [.now, .needs]), [[.needs]])
+    }
+
+    /// The same cases as todayDrawn in web/src/lib/todayBoard.test.ts.
+    func testWordOfTheDayIsDrawnOnlyWhileItsModuleIsOnLastByDefault() {
+        let all = TodaySetting.standard.cards
+        XCTAssertEqual(all, [.tech, .needs, .schedule, .todo, .sofar, .coming, .word])
+        XCTAssertFalse(TodayBoard.drawn(all, tech: true, word: false).contains(.word))
+        XCTAssertEqual(TodayBoard.drawn(all, tech: false, word: false), [.needs, .schedule, .todo, .sofar, .coming])
+        XCTAssertEqual(TodayBoard.drawn(all, tech: false, word: true), [.needs, .schedule, .todo, .sofar, .coming, .word])
+        // Hidden in the setting, it is not drawn even while the module is on.
+        XCTAssertFalse(TodayBoard.drawn(TodaySetting(order: [], hidden: ["word"]).cards, tech: true, word: true).contains(.word))
+        // A setting saved before it names every other part: it goes right after Coming up.
+        XCTAssertEqual(TodaySetting(order: ["now", "coming", "todo", "schedule", "needs", "tech", "sofar"], hidden: []).cards,
+                       [.coming, .word, .todo, .schedule, .needs, .tech, .sofar])
+        let on = TodayBoard.drawn(all, tech: true, word: true)
+        XCTAssertEqual(TodayBoard.columns(width: 358, cards: on), [[.tech, .needs, .schedule, .todo, .sofar, .coming, .word]])
+        XCTAssertEqual(TodayBoard.columns(width: 792, cards: on), [[.tech, .needs, .todo, .coming], [.schedule, .sofar, .word]])
+        XCTAssertEqual(TodayBoard.columns(width: 1048, cards: on), [[.tech, .needs, .todo], [.schedule], [.sofar, .coming, .word]])
+        XCTAssertEqual(TodayBoard.columns(width: 1688, cards: on), [[.tech, .needs], [.schedule], [.todo], [.sofar, .coming, .word]])
+        XCTAssertEqual(TodayBoard.columns(width: 2328, cards: on), [[.tech, .needs], [.schedule], [.todo], [.sofar], [.coming, .word]])
     }
 
     func testTechSitsWithTheCardAfterItElseTheOneBeforeElseAlone() {

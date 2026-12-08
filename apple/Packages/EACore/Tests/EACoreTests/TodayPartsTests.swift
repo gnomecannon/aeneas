@@ -4,7 +4,7 @@ import XCTest
 /// Today's setting (TodayParts.swift), the same cases as packages/shared/test/today.test.ts so the Apple apps, the web
 /// client and the hub agree on what a setting is, what is drawn and what an edit does.
 final class TodayPartsTests: XCTestCase {
-    private let usual = ["now", "tech", "needs", "schedule", "todo", "sofar", "coming"]
+    private let usual = ["now", "tech", "needs", "schedule", "todo", "sofar", "coming", "word"]
     private func setting(_ order: [String], _ hidden: [String] = []) -> TodaySetting { TodaySetting(order: order, hidden: hidden) }
     private func decode(_ json: String) -> TodaySetting? { try? JSONCoding.decode(TodaySetting.self, from: json) }
 
@@ -64,11 +64,15 @@ final class TodayPartsTests: XCTestCase {
     }
 
     func testTheOrderSkipsUnknownIdsAndPutsMissingPartsInTheirDefaultPlaces() {
-        let all = ["now", "coming", "todo", "schedule", "needs", "tech", "sofar"]
+        let all = ["now", "coming", "todo", "schedule", "needs", "tech", "sofar", "word"]
         XCTAssertEqual(setting(all).parts.map(\.rawValue), all)
-        XCTAssertEqual(setting(["weather", "now", "coming", "x-1", "todo", "schedule", "needs", "tech", "sofar"]).parts.map(\.rawValue), all)
-        XCTAssertEqual(setting(["coming", "schedule"]).parts.map(\.rawValue), ["now", "tech", "needs", "coming", "schedule", "todo", "sofar"])
-        XCTAssertEqual(setting(["sofar", "needs"]).parts.map(\.rawValue), ["now", "tech", "sofar", "coming", "needs", "schedule", "todo"])
+        XCTAssertEqual(setting(["weather", "now", "coming", "x-1", "todo", "schedule", "needs", "tech", "sofar", "word"]).parts.map(\.rawValue), all)
+        // A part left out follows the part before it in the default order: Word of the day after Coming up.
+        XCTAssertEqual(setting(["coming", "schedule"]).parts.map(\.rawValue), ["now", "tech", "needs", "coming", "word", "schedule", "todo", "sofar"])
+        XCTAssertEqual(setting(["sofar", "needs"]).parts.map(\.rawValue), ["now", "tech", "sofar", "coming", "word", "needs", "schedule", "todo"])
+        // A setting saved before Word of the day (2026-12-08) names every other part: the word goes right after Coming up.
+        XCTAssertEqual(setting(["now", "coming", "todo", "schedule", "needs", "tech", "sofar"]).parts.map(\.rawValue),
+                       ["now", "coming", "word", "todo", "schedule", "needs", "tech", "sofar"])
         // Named alone, a part has no other part to follow: every other part takes its default place around it.
         XCTAssertEqual(setting(["coming"]).parts.map(\.rawValue), usual)
         XCTAssertEqual(setting([]).parts.map(\.rawValue), usual)
@@ -79,9 +83,9 @@ final class TodayPartsTests: XCTestCase {
 
     func testHiddenPartsAreNotDrawnAndTheRestKeepTheirOrder() {
         let s = setting(["now", "coming", "todo", "schedule", "needs", "tech", "sofar"], ["sofar", "needs", "weather"])
-        XCTAssertEqual(s.shown.map(\.rawValue), ["now", "coming", "todo", "schedule", "tech"])
-        XCTAssertEqual(s.cards.map(\.rawValue), ["coming", "todo", "schedule", "tech"])
-        XCTAssertEqual(s.cardOrder.map(\.rawValue), ["coming", "todo", "schedule", "needs", "tech", "sofar"], "the editor lists the hidden ones too")
+        XCTAssertEqual(s.shown.map(\.rawValue), ["now", "coming", "word", "todo", "schedule", "tech"])
+        XCTAssertEqual(s.cards.map(\.rawValue), ["coming", "word", "todo", "schedule", "tech"])
+        XCTAssertEqual(s.cardOrder.map(\.rawValue), ["coming", "word", "todo", "schedule", "needs", "tech", "sofar"], "the editor lists the hidden ones too")
         XCTAssertTrue(s.showsTop)
         let top = setting([], ["now"])
         XCTAssertFalse(top.showsTop)
@@ -98,17 +102,17 @@ final class TodayPartsTests: XCTestCase {
     func testTheEditorMovesShowsAndHidesAndKeepsIdsItDoesNotKnow() {
         var s = TodaySetting.standard
         s = s.moving(.coming, to: 0)
-        XCTAssertEqual(s.order, ["now", "coming", "tech", "needs", "schedule", "todo", "sofar"])
+        XCTAssertEqual(s.order, ["now", "coming", "tech", "needs", "schedule", "todo", "sofar", "word"])
         s = s.moving(.tech, to: 99)
-        XCTAssertEqual(s.cardOrder, [.coming, .needs, .schedule, .todo, .sofar, .tech])
+        XCTAssertEqual(s.cardOrder, [.coming, .needs, .schedule, .todo, .sofar, .word, .tech])
         s = s.moving(.needs, to: -3)
-        XCTAssertEqual(s.cardOrder, [.needs, .coming, .schedule, .todo, .sofar, .tech])
+        XCTAssertEqual(s.cardOrder, [.needs, .coming, .schedule, .todo, .sofar, .word, .tech])
         s = s.moving(.schedule, to: 1)
-        XCTAssertEqual(s.cardOrder, [.needs, .schedule, .coming, .todo, .sofar, .tech])
+        XCTAssertEqual(s.cardOrder, [.needs, .schedule, .coming, .todo, .sofar, .word, .tech])
         // As a list's onMove moves rows: the row at 0 dropped before the row at 3, and the last row dropped at the top.
-        XCTAssertEqual(s.moving(fromOffsets: IndexSet(integer: 0), toOffset: 3).cardOrder, [.schedule, .coming, .needs, .todo, .sofar, .tech])
-        XCTAssertEqual(s.moving(fromOffsets: IndexSet(integer: 5), toOffset: 0).cardOrder, [.tech, .needs, .schedule, .coming, .todo, .sofar])
-        XCTAssertEqual(s.moving(fromOffsets: IndexSet(integer: 2), toOffset: 6).cardOrder, [.needs, .schedule, .todo, .sofar, .tech, .coming])
+        XCTAssertEqual(s.moving(fromOffsets: IndexSet(integer: 0), toOffset: 3).cardOrder, [.schedule, .coming, .needs, .todo, .sofar, .word, .tech])
+        XCTAssertEqual(s.moving(fromOffsets: IndexSet(integer: 6), toOffset: 0).cardOrder, [.tech, .needs, .schedule, .coming, .todo, .sofar, .word])
+        XCTAssertEqual(s.moving(fromOffsets: IndexSet(integer: 2), toOffset: 7).cardOrder, [.needs, .schedule, .todo, .sofar, .word, .tech, .coming])
         s = s.showing(.sofar, false)
         s = s.showing(.now, false)
         XCTAssertEqual(s.hidden, ["sofar", "now"])
@@ -119,19 +123,47 @@ final class TodayPartsTests: XCTestCase {
         // A part a newer app added stays after the part it followed (and moves with it), and stays hidden.
         let newer = setting(["now", "weather", "tech", "needs", "schedule", "todo", "sofar", "coming", "x-1"], ["weather"])
         let moved = newer.moving(.coming, to: 0)
-        XCTAssertEqual(moved.order, ["now", "weather", "coming", "x-1", "tech", "needs", "schedule", "todo", "sofar"])
+        XCTAssertEqual(moved.order, ["now", "weather", "coming", "x-1", "tech", "needs", "schedule", "todo", "sofar", "word"])
         XCTAssertEqual(moved.hidden, ["weather"])
-        XCTAssertEqual(setting(["first-one"]).withOrder([.todo]).order, ["first-one", "now", "tech", "needs", "schedule", "todo", "sofar", "coming"])
+        XCTAssertEqual(setting(["first-one"]).withOrder([.todo]).order, ["first-one", "now", "tech", "needs", "schedule", "todo", "sofar", "coming", "word"])
         // However many it holds, an edit stays within the limit.
         let crowded = setting((0..<TodaySetting.maxIds).map { "p\($0)" })
         XCTAssertTrue(crowded.moving(.coming, to: 0).isValid)
         XCTAssertTrue(crowded.withOrder(TodayPart.cards.reversed()).isValid)
     }
 
+    /// The editor leaves out Word of the day while its module is off: a drag among the cards it lists moves only those,
+    /// and the word keeps its place right after the card it followed.
+    func testTheEditorMovesAmongTheCardsItLists() {
+        let s = TodaySetting.standard
+        let listed = s.cardOrder.filter { $0 != .word }
+        XCTAssertEqual(listed, [.tech, .needs, .schedule, .todo, .sofar, .coming])
+        // Coming up, the last row shown, dropped at the top: the word goes with it, right after the card it followed.
+        XCTAssertEqual(s.moving(fromOffsets: IndexSet(integer: 5), toOffset: 0, listed: listed).cardOrder,
+                       [.coming, .word, .tech, .needs, .schedule, .todo, .sofar])
+        // Today so far dropped at the top: the word stays after Coming up, the card it followed.
+        XCTAssertEqual(s.moving(fromOffsets: IndexSet(integer: 4), toOffset: 0, listed: listed).cardOrder,
+                       [.sofar, .tech, .needs, .schedule, .todo, .coming, .word])
+        // With every card listed it is the plain move.
+        XCTAssertEqual(s.moving(fromOffsets: IndexSet(integer: 0), toOffset: 3, listed: s.cardOrder), s.moving(fromOffsets: IndexSet(integer: 0), toOffset: 3))
+        // A word placed first stays first.
+        let first = s.moving(.word, to: 0)
+        XCTAssertEqual(first.moving(fromOffsets: IndexSet(integer: 1), toOffset: 0, listed: listed).cardOrder,
+                       [.word, .needs, .tech, .schedule, .todo, .sofar, .coming])
+    }
+
     func testTheSummaryInTheme() {
         XCTAssertEqual(TodayText.summary(.standard), "Usual order, all shown")
         XCTAssertEqual(TodayText.summary(setting(["coming", "tech"], ["sofar", "needs", "weather"])), "Your order, 2 hidden")
         XCTAssertEqual(TodayText.summary(setting([], ["now"])), "Usual order, 1 hidden")
+        // Word of the day counts only while its module is on, as the editor lists it only then.
+        XCTAssertEqual(TodayText.summary(setting([], ["word"]), words: false), "Usual order, all shown")
+        XCTAssertEqual(TodayText.summary(setting([], ["word"]), words: true), "Usual order, 1 hidden")
+        XCTAssertEqual(TodayText.summary(setting(["now", "word", "tech"]), words: false), "Usual order, all shown")
+        XCTAssertEqual(TodayText.summary(setting(["now", "word", "tech"]), words: true), "Your order, all shown")
+        XCTAssertTrue(TodayPart.word.isListed(words: true))
+        XCTAssertFalse(TodayPart.word.isListed(words: false))
+        XCTAssertTrue(TodayPart.coming.isListed(words: false))
         for p in TodayPart.allCases {
             XCTAssertFalse(TodayText.name(p).isEmpty)
             XCTAssertTrue(TodayText.holds(p).hasSuffix("."))

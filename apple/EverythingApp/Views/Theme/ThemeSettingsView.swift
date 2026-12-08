@@ -2,8 +2,9 @@ import SwiftUI
 import EACore
 
 /// Settings, then Theme: the app's colors, the shapes a tap throws, the note it plays, the calendars' colors, the
-/// phone's bottom bar, and what Today shows.
+/// phone's bottom bar, what Today shows, and the widgets.
 struct ThemeSettingsView: View {
+    @EnvironmentObject var model: AppModel
     @ObservedObject private var feel = FeelController.shared
     @State private var debugPage: SettingsPage?
 
@@ -29,7 +30,10 @@ struct ThemeSettingsView: View {
             SettingsRow(title: "Bottom bar", symbol: "dock.rectangle", summary: BarText.summary(s.shownBar))
         }
         SettingsAreaLink(card: card) { TodayPartsSettingsView() } label: {
-            SettingsRow(title: "Today", symbol: "sun.max", summary: TodayText.summary(s.shownToday))
+            SettingsRow(title: "Today", symbol: "sun.max", summary: TodayText.summary(s.shownToday, words: model.isOn(.words)))
+        }
+        SettingsAreaLink(card: card) { WidgetSettingsView() } label: {
+            SettingsRow(title: "Widgets", symbol: "square.grid.2x2", summary: WidgetSettingsView.summary)
         }
     }
 

@@ -52,6 +52,12 @@ Today is the day as a status board, the same on every device. From the top, as i
   lines, finished tasks and logs in the order they happened. To capture something, use Capture, which is on every
   screen.
 - **Coming up** shows tomorrow's plans, and birthdays and other dates in the next two weeks.
+- **Word of the day** (with the Word of the day module on, in Settings, Modules) shows one vocabulary word a day:
+  how to say it, what it means, a sentence that uses it and where it comes from. The hub's own model picks it, never a
+  cloud model, from the kinds of words you set in Settings, Word of the day (any good vocabulary word until you change
+  it; several kinds, separated by commas, take turns, one a day). The model only works when you ask the app for
+  something, so the day's word comes right after your first chat or capture of the day, or when you press Choose
+  today's word on the card.
 
 The cards are in one column on a phone and in up to five across a wide window. On iPhone, iPad and Mac, swiping left
 or right shows another day's plan.
@@ -85,6 +91,26 @@ opens Today. The line at the top of Today shows in these places too, with the sa
   nothing else starts one.
 - **The assistant**, asked what to do next, starts from the task you started, else what is on now or next today, and
   offers your To do tasks as suggestions.
+
+### More widgets (iPhone, iPad and Mac)
+
+- **Today** (small, medium, large; extra large on iPad and Mac; and on the iPhone's Lock Screen as a block or a line):
+  the date large with the weather beside it, what is next, Tech (all good, or what needs a look, with a mark for each
+  machine), today's events, your To do tasks with a circle to finish each one, the Word of the day, and Capture and
+  Ask. Hold it and choose **Edit Widget** to set each part to Always, Only when unlocked or Off. Each widget keeps its
+  own choices, so a large one with a medium one under it can fill most of the Home Screen and split the parts. A part
+  set to Only when unlocked shows a count instead of names while the phone is locked (Lock Screen, StandBy, Today
+  View).
+- **Weather** comes from Apple Weather, as in the Weather app. Turn it on in Settings, Theme, **Widgets**, which asks
+  for location: the widget sends Apple an approximate spot rounded to about a kilometer, at most every half hour, and
+  nothing goes to your hub. iPhone and iPad only.
+- **Word of the day** (small and medium on the Home Screen, and on the iPhone's Lock Screen as a line or a block): the
+  word and what it means.
+- **Capture** and **Ask** (round, on the iPhone's Lock Screen): one tap opens each. Ask is also a control for Control
+  Center, the Lock Screen and the Action Button, beside Capture.
+
+Widgets show what the app last synced; opening the app brings them up to date. The other widgets keep titles hidden
+on a locked phone unless you turn on Settings, Privacy on this device, Show titles on the lock screen.
 
 ## Week
 

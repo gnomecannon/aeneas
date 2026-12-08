@@ -1091,6 +1091,25 @@ export class HubClient {
   setAppleReminderAlerts(change: { aeneas?: boolean; apple?: boolean }) {
     return this.req<{ alerts: AlertInfo[]; apple_reminder_alerts?: AppleReminderAlerts }>("PUT", "/modules/alerts", { apple_reminder_alerts: change });
   }
+  /** Word of the day (module `words`): today's word, null while none is made. Reads only: the model is never asked. */
+  wordToday() {
+    return this.req<{ word: Entity | null }>("GET", "/words/today");
+  }
+  /**
+   * Choose today's word: made now when there is none, so it waits for the hub's local model (usually a few seconds).
+   * `problem` is the sentence to show when there is no word.
+   */
+  chooseWordToday() {
+    return this.req<{ word: Entity | null; problem?: string }>("POST", "/words/today");
+  }
+  /** The owner's kinds of words, and the default the hub uses when none are saved. */
+  wordSettings() {
+    return this.req<{ kinds: string; default: string }>("GET", "/words/settings");
+  }
+  /** Save the kinds of words; a rule broken is a 400 with a sentence that says which. */
+  setWordSettings(kinds: string) {
+    return this.req<{ kinds: string; default: string }>("PUT", "/words/settings", { kinds });
+  }
   /** Change the owner's name, the pet's name (empty: no pet), or both. */
   setProfile(name?: string, pet?: string) {
     return this.req<{ name: string; pet: string }>("PUT", "/profile", { ...(name !== undefined ? { name } : {}), ...(pet !== undefined ? { pet } : {}) });

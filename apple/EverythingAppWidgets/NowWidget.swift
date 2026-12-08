@@ -41,30 +41,42 @@ struct NowProvider: TimelineProvider {
     }
 }
 
-/// The widget's Done button: marks the task you started done on the hub straight from the widget (the app picks it up
-/// on its next sync) and clears it from the widget at once. It is only on the widget while a task is started.
+/// A widget's Done: marks a task done on the hub straight from the widget (the app picks it up on its next sync) and
+/// clears it from the widgets at once. With no task named, the task you started (the Now and next widget's Done, only
+/// there while a task is started); the Today widget names each task of its To do.
 struct WidgetDoneIntent: AppIntent {
-    static let title: LocalizedStringResource = "Mark Started Task Done"
+    static let title: LocalizedStringResource = "Mark Task Done"
     static let isDiscoverable = false
+
+    @Parameter(title: "Task") var taskId: String?
+
+    init() {}
+    init(taskId: String) { self.taskId = taskId }
 
     func perform() async throws -> some IntentResult {
         let c = SharedConfig.shared
         // The device's own key, read from the Keychain the app shares with its widgets.
-        guard let id = c.nowTaskId, !c.deviceId.isEmpty else { return .result() }
+        guard let id = taskId ?? c.nowTaskId, !c.deviceId.isEmpty else { return .result() }
         // Widgets cannot reach a Direct link hub themselves (no iroh here); any other hub needs a client.
         let client = HubClient.make(config: c)
         guard client != nil || DirectHub.isDirect(c.hubURL) else { return .result() }
+        let started = id == c.nowTaskId
+        // Its repeat, reminder time and deadline as the snapshot had them, so a repeating task moves to its next time.
+        let timing = started ? (c.nowTaskTiming ?? "") : (c.todaySnapshot?.tasks.first { $0.id == id }?.timing ?? "")
         // Kept until the hub has it: a hub out of reach or a send cut short used to lose the tap, and the task came
         // back not done. The app's next sync sends what is still waiting.
-        let done = WidgetDone(taskId: id, at: ISO.now(), timing: c.nowTaskTiming ?? "")
+        let done = WidgetDone(taskId: id, at: ISO.now(), timing: timing)
         c.addPendingWidgetDone(done)
         if let client, (try? await client.push(deviceId: c.deviceId, patches: [done.patch()])) != nil { c.removePendingWidgetDones([done]) }
-        c.nowTaskId = nil
-        c.nowTaskTitle = nil
-        if var plan = c.nextLinePlan, plan.started?.id == id {
-            plan.started = nil
-            c.nextLinePlan = plan
+        if started {
+            c.nowTaskId = nil
+            c.nowTaskTitle = nil
+            if var plan = c.nextLinePlan, plan.started?.id == id {
+                plan.started = nil
+                c.nextLinePlan = plan
+            }
         }
+        if let snap = c.todaySnapshot { c.todaySnapshot = snap.without(task: id) }
         WidgetCenter.shared.reloadAllTimelines()
         return .result()
     }
@@ -258,22 +270,34 @@ struct EALiveActivity: Widget {
         }
     }
 }
+
+/// Control Center, the Lock Screen and the Action Button: the Assistant with its message box ready to type.
+struct AskControl: ControlWidget {
+    var body: some ControlWidgetConfiguration {
+        StaticControlConfiguration(kind: "com.gnomecannon.everythingapp.ask") {
+            ControlWidgetButton(action: OpenURLIntent(WidgetLinks.ask)) {
+                Label("Ask", systemImage: WidgetLinks.askSymbol)
+            }
+        }
+        .displayName("Ask")
+        .description("Open the Assistant ready to type.")
+    }
+}
 #endif
 
 @main
 struct EverythingAppWidgets: WidgetBundle {
     var body: some Widget {
         NowWidget()
+        TodayWidget()
+        WordWidget()
         #if os(iOS)
+        CaptureCircleWidget()
+        AskCircleWidget()
         CaptureControl()
+        AskControl()
         LogControl()
         EALiveActivity()
         #endif
     }
-}
-
-extension View {
-    /// Titles are the person's own words: redacted while the device is locked (lock screen, StandBy) unless they turned
-    /// on Settings, Privacy on this device, Show titles on the lock screen.
-    func lockScreenPrivate() -> some View { privacySensitive(!SharedConfig.shared.lockScreenTitles) }
 }

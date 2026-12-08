@@ -75,6 +75,8 @@ import EACore
 ///                                and -EAInstantCard
 ///   -EAPlacesSample YES          Places on with Home, Gym and a capture made at the gym with its spot (PlacesDebug);
 ///                                -EAPlacesExact YES opens Capture with Location open and Use Phone Location on
+///   -EAWidgetGallery <page>      the new widgets and the Word of the day card drawn at their real sizes, light and dark,
+///                                with made-up data: today, today-empty, xl, word, lock, card or card-dark (WidgetGallery)
 @MainActor
 enum DebugHooks {
     /// The machine page `-EAMachine` asked for opens once, not again each time the Overview shows.
@@ -99,6 +101,7 @@ enum DebugHooks {
         if let name = d.string(forKey: "EAWatchCaptureFile") { watchCaptureFile(name) }
         if d.bool(forKey: "EAMachinesStart") { model.machinesStart = true }
         if let page = d.string(forKey: "EASourcesPage") { sourcesPage(model, page) }
+        if let page = d.string(forKey: "EAWidgetGallery") { WidgetGallery.show(model, page) }
         // Week's sample calendars (WeekDebug): after the launch's own read of the feel setting, which would put the
         // sample's (none) back.
         if d.bool(forKey: "EAWeekSample") { Task { try? await Task.sleep(for: .seconds(3)); await WeekDebug.seed(model.engine) } }

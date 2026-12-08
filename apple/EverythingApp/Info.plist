@@ -85,9 +85,9 @@
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Aeneas reaches your hub over your home network, so your devices keep syncing with it while the internet is down, and finds it again when your router gives it a new address. Your data stays on your own network when they share one. Aeneas also looks for the devices in your home when you ask, so the person who helps you knows what is there. Nothing leaves your home network.</string>
 	<key>NSLocationUsageDescription</key>
-	<string>With Places on, the location switch under Location on Capture adds where you are to the one capture you turn it on for. With Calculators on, the bill splitter can fill in your state's meals tax from an approximate position. Either way it goes to your own hub and nowhere else.</string>
+	<string>With Places on, the location switch under Location on Capture adds where you are to the one capture you turn it on for, and with Calculators on, the bill splitter can fill in your state's meals tax from an approximate position; both go to your own hub and nowhere else. With weather on a Today widget, the widget asks Apple Weather for the weather at your approximate spot, rounded to about a kilometer.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>With Places on, the location switch under Location on Capture adds where you are to the one capture you turn it on for. With Calculators on, the bill splitter can fill in your state's meals tax from an approximate position. Either way it goes to your own hub and nowhere else.</string>
+	<string>With Places on, the location switch under Location on Capture adds where you are to the one capture you turn it on for, and with Calculators on, the bill splitter can fill in your state's meals tax from an approximate position; both go to your own hub and nowhere else. With weather on a Today widget, the widget asks Apple Weather for the weather at your approximate spot, rounded to about a kilometer.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>The microphone is used while you dictate or record a hum, from pressing the button until you stop it.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
