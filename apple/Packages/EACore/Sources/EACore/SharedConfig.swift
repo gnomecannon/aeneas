@@ -262,6 +262,9 @@ public final class SharedConfig: @unchecked Sendable {
         get { defaults.data(forKey: "widget.weather").flatMap { try? JSONCoding.decode(WidgetWeather.self, from: $0) } }
         set { if let v = newValue, let d = try? JSONCoding.data(v) { defaults.set(d, forKey: "widget.weather") } else { defaults.removeObject(forKey: "widget.weather") } }
     }
+    /// Why the last Today widget weather reading failed ("location: ..." or "weather: ..."), nil once one comes: what
+    /// Widgets in Settings says under the weather switch, so a widget that shows no weather can be told why.
+    public var widgetWeatherTrouble: String? { get { defaults.string(forKey: "widget.weatherTrouble") } set { set("widget.weatherTrouble", newValue) } }
     /// The owner's kinds of words as the hub last said (`GET` or `PUT /words/settings`), so today's word is the one from
     /// them; nil until read.
     public var wordKinds: String? { get { defaults.string(forKey: "words.kinds") } set { set("words.kinds", newValue) } }

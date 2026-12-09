@@ -24,7 +24,10 @@ enum WidgetWeatherReader {
         default: break
         }
         guard manager.isAuthorizedForWidgetUpdates else { return (nil, .locationOff) }
-        guard let spot = await OneShotLocation.find() else { return (shown, shown == nil ? .unavailable : nil) }
+        guard let spot = await OneShotLocation.find() else {
+            c.widgetWeatherTrouble = "location: no spot came within a few seconds"
+            return (shown, shown == nil ? .unavailable : nil)
+        }
 
         let r = WidgetWeather.rounded(lat: spot.coordinate.latitude, lon: spot.coordinate.longitude)
         do {
@@ -42,8 +45,10 @@ enum WidgetWeatherReader {
                                   precipitationChance: today?.precipitationChance, hours: Array(next),
                                   legalURL: legal ?? kept?.legalURL)
             c.widgetWeather = w
+            c.widgetWeatherTrouble = nil
             return (w, nil)
         } catch {
+            c.widgetWeatherTrouble = "weather: \(String(describing: error).prefix(300))"
             return (shown, shown == nil ? .unavailable : nil)
         }
     }

@@ -10,7 +10,7 @@ import { backupWhere, parseBackupTarget } from "./backups.js";
 import { diaryDay } from "./diary.js";
 import { personalize } from "./profile.js";
 import { errCode } from "./logsafe.js";
-import { foldMachineInfo, readMachineInfo, type Category } from "./machineinfo.js";
+import { foldMachineInfo, readMachineInfo, readTroubleLine, type Category } from "./machineinfo.js";
 
 /**
  * Tech (Module 4 and 6, since 2026-11-19): every check and reading belongs to one thing, so the apps show one card
@@ -195,12 +195,30 @@ export function proposeMonitorFix(hub: Hub, id: string, now: Date = new Date()):
   const inc = own ?? joined;
   const error = String(f.last_error ?? inc?.fields.last_error ?? "it fails");
   const where = hostName ? ` on ${hostName}` : "";
+  // What the hub already knows about the check's machine, so the look starts there and not with guesses: a virtual
+  // machine its Proxmox host lists as stopped (a domain controller shut down a year before was looked into as an
+  // outage), why the hub cannot read the machine, and what {{owner}} noted the last times it was down.
+  const info = readMachineInfo(hub);
+  const thing = techThings(hub).find((t) => t.monitors.includes(m.id)) ?? null;
+  const thingInfo = thing ? info[thing.name.toLowerCase()] : undefined;
+  const vmLine = thingInfo?.vm_of && thingInfo.vm_state
+    ? `${thing!.label} is a virtual machine on ${thingInfo.vm_of}, and ${thingInfo.vm_of} lists it as ${thingInfo.vm_state}${thingInfo.vm_state !== "running" ? `: nothing answers while it is not running, so first find out whether it was stopped on purpose${findHost(hosts, thingInfo.vm_of) ? `, with read-only commands on ${thingInfo.vm_of} (qm list, then pvesh get /nodes/$(hostname)/tasks --vmid <id> for who stopped it and when)` : ""}. If it was, the check needs turning off, not a fix` : ""}.`
+    : "";
+  const trouble = machine ? readTroubleLine(info[machine.name.toLowerCase()], machine.name) : "";
+  const pastNotes = hub.store.list({ kind: "incident", limit: 100000 })
+    .filter((i) => i.fields.monitor_id === m.id && i.id !== inc?.id && typeof i.fields.ack_note === "string" && i.fields.ack_note)
+    .sort((a, b) => String(b.fields.opened_at ?? "").localeCompare(String(a.fields.opened_at ?? "")))
+    .slice(0, 2)
+    .map((i) => `${at(i.fields.acknowledged_at ?? i.fields.opened_at)}: ${String(i.fields.ack_note).slice(0, 200)}`);
 
   const lines = [
     `[Check down] ${name}: the ${TYPE_WORDS[type] ?? type} check of ${target}${where} fails${inc?.fields.opened_at ? ` since ${at(inc.fields.opened_at)}` : ""}: ${error}.`,
     joined ? `It is down with ${String(joined.fields.name)}: its machine stopped answering, so start with the machine.` : "",
     Array.isArray(inc?.fields.also_down) && inc!.fields.also_down.length ? `Also down with it: ${(inc!.fields.also_down as string[]).join(", ")}.` : "",
     inc?.fields.ack_note ? `{{owner}} noted: ${String(inc.fields.ack_note).slice(0, 300)}.` : "",
+    pastNotes.length ? `When it was down before, {{owner}} noted: ${pastNotes.join("; ")}.` : "",
+    vmLine,
+    trouble,
     backupPlaces(hub, type, target),
     machine
       ? `Find the cause first: run the read-only commands you need on ${machine.name}${self && self.name !== machine.name ? ` (and on ${self.name}, the hub's machine, to test the way the check goes)` : ""} yourself, in this reply. They run at once without asking, so never ask {{owner}} before one.`

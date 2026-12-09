@@ -262,7 +262,13 @@ export async function hostSensorTick(hub: Hub, run: SshRunner = sshRunner, now: 
     const values = own.concat(guestValues.filter((v) => !known.has(String(v.location))));
     const os = parseHostOs(r.stdout);
     if (os) { try { setMachineOs(hub, h.name, os, now.toISOString()); } catch (e) { console.error(`[hostsensors] a machine's OS was not kept: ${errCode(e)}`); } }
-    if (!values.length) return { host: h.name, values: 0, kept: 0, error: (r.stderr.trim().split("\n").at(-1) ?? `exit ${r.code}`).slice(0, 200) };
+    const before = readMachineInfo(hub)[h.name.toLowerCase()];
+    if (!values.length) {
+      const error = (r.stderr.trim().split("\n").at(-1) || `exit ${r.code}`).slice(0, 200);
+      try { updateMachineInfo(hub, h.name, { read_error: error, read_error_since: before?.read_error_since ?? now.toISOString() }); } catch (e) { console.error(`[hostsensors] a read error was not kept: ${errCode(e)}`); }
+      return { host: h.name, values: 0, kept: 0, error };
+    }
+    if (before?.read_error) { try { updateMachineInfo(hub, h.name, { read_error: null, read_error_since: null }); } catch { /* kept next time */ } }
     const kept = storeHostValues(hub, h.name, values, now);
     markMissing(hub, h.name, values, now);
     return { host: h.name, values: values.length, kept };

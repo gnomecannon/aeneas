@@ -19,10 +19,10 @@ import type { Store } from "../store.js";
 import { cloudScrubber } from "./backends.js";
 import { listOf, matchList, sameOpenTask, taskLists, wordsOf } from "./lists.js";
 import { ensureRunbook, factKey, hostFacts, upsertSection } from "../memory.js";
-import { readMachineInfoFile } from "../machineinfo.js";
+import { readMachineInfoFile, readTroubleLine } from "../machineinfo.js";
 import { detectDestructive } from "../preflight.js";
 import { openLedger } from "./ledger.js";
-import { AFFIRMATION, isReadOnly, windowsReadBlocker, type HostActions } from "./hosts.js";
+import { AFFIRMATION, isReadOnly, unixReadBlocker, windowsReadBlocker, type HostActions } from "./hosts.js";
 import { trimMiddle } from "./history.js";
 import { NO_TOR, fetchPage, webPrivate, webSearch } from "./web.js";
 import { cleanTag } from "../note-linker.js";
@@ -74,6 +74,17 @@ export function approvalOf(a: { id: string; host: string; command: string; purpo
 export interface TurnState { startedAt: string; proposed: Set<string>; ran: string[]; returned?: Set<string> }
 
 /** How to write a Windows read so it runs at once, for a read handed back (windowsReadBlocker). */
+/**
+ * What a read cut off at the time limit tells the model. Asked about a full disk, it sent one `du` over a whole home
+ * folder after another, each cut off at 60 s with nothing back (studio, 2026-11-25), and never got a size.
+ */
+export function readCutOff(limitS: number): string {
+  return `Cut off after ${limitS} s, so anything it would have found is unknown: say so, never guess it. Do not send it or one as wide again. ` +
+    "Look at less at a time (one folder level: du -x -d 1 on one folder, or Get-ChildItem on one folder without -Recurse; a folder known to be big next), " +
+    "or, when only the whole scan answers it, send it once with lookup: true: it then waits for approval and may run up to 10 minutes.";
+}
+
+const UNIX_READ_PLAINLY = "Nothing ran, so there is no output from it: say nothing about what it would show. Write it again in the plain form above and run it now. If it really needs {{owner}}'s approval, send exactly the same command again and it waits for them.";
 const READ_PLAINLY = "Write it again as cmdlets joined by pipes and run it now, for example: Get-ScheduledTask -TaskName 'Name' | Get-ScheduledTaskInfo | Format-List; Get-ScheduledTask -TaskName 'Name' | Select-Object -ExpandProperty Actions | Format-List; Get-Content \"$env:LOCALAPPDATA\\Folder\\file.log\" -Tail 80; Get-Item \"C:\\path\" -Force | Select-Object FullName, LinkType, Target | Format-List. Use paths like \"$env:LOCALAPPDATA\\...\" in double quotes instead of Join-Path, separate reads with ; or new lines instead of ( ), and no variables. If it really needs {{owner}}'s approval, send exactly the same command again and it waits for them.";
 
 const fallbackTurns = new WeakMap<object, TurnState>();
@@ -1633,6 +1644,7 @@ export const TOOLS: ToolDef[] = [
         ...(info[h.name]?.category ? { kind: info[h.name].category } : {}),
         ...(info[h.name]?.facts?.length ? { seen: info[h.name].facts } : {}),
         ...(purposes.get(h.name) ? { purpose: purposes.get(h.name) } : {}),
+        ...(info[h.name]?.read_error ? { cannot_read: readTroubleLine(info[h.name], h.name) } : {}),
       })) };
     },
   },
@@ -1701,16 +1713,20 @@ export const TOOLS: ToolDef[] = [
       }
       if (isReadOnly(command, host.os)) {
         const r = await ctx.hosts.runRead(ctx.sessionId, host, command, purpose);
-        return { host: host.name, exit_code: r.exit_code, timed_out: r.timed_out || undefined, output: r.output || "(no output)", ...(unwrapped ? { note: "Ran as the PowerShell inside powershell -Command: Windows hosts run commands in PowerShell already, so leave that out." } : {}) };
+        return {
+          host: host.name, exit_code: r.exit_code, timed_out: r.timed_out || undefined, output: r.output || "(no output)",
+          ...(unwrapped ? { note: "Ran as the PowerShell inside powershell -Command: Windows hosts run commands in PowerShell already, so leave that out." } : {}),
+          ...(r.timed_out ? { instruction: readCutOff(ctx.hosts.readTimeoutS()) } : {}),
+        };
       }
       const turn = turnOf(ctx);
       // A Windows read the hub cannot confirm only reads goes back once, with the reason and plain forms that run at
       // once, instead of waiting: a held read ended the reply before anything was looked at (an evaluation on
       // 2026-11-25 held the first read in every run). Sent again unchanged, it waits for approval as before.
-      const blocker = host.os === "windows" ? windowsReadBlocker(command) : null;
+      const blocker = host.os === "windows" ? windowsReadBlocker(command) : unixReadBlocker(command, host.os);
       if (blocker && !turn.returned?.has(command)) {
         (turn.returned ??= new Set()).add(command);
-        return { status: "not_run", host: host.name, reason: `Not run and not held: the hub runs a read at once only when it can tell it only reads, and ${blocker}.`, instruction: READ_PLAINLY };
+        return { status: "not_run", host: host.name, reason: `Not run and not held: the hub runs a read at once only when it can tell it only reads, and ${blocker}.`, instruction: host.os === "windows" ? READ_PLAINLY : UNIX_READ_PLAINLY };
       }
       // One approval runs one change: a new one proposed in the same reply would have its card come with the result,
       // and an "ok" to that result would approve it unseen. It is proposed in a later reply.

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { makeHub, type TestHub, fileMode } from "./helpers.js";
-import { cli, forgetItemNames, quoteFor } from "../src/secrets.js";
+import { cli, forgetItemNames, lpassLogin, quoteFor } from "../src/secrets.js";
 import { isReadOnly } from "../src/ai/hosts.js";
 
 /** A fake lpass and op: records each call and answers like the real CLIs. */
@@ -234,4 +234,18 @@ test("password manager: two items with one name need the folder, an excluded fol
     const no = t.hub.ai.hosts.propose("s1", core, "echo {{secret:Media/Netflix}}", "", null);
     await assert.rejects(t.hub.ai.hosts.approve(no.id), /not one of the items chosen/);
   } finally { f.restore(); t.cleanup(); }
+});
+
+test("on a Linux hub under systemd, lpass login starts its agent outside the hub's service, so a hub restart keeps the sign-in", () => {
+  const core = { name: "core", aliases: [], target: "", os: "linux" as const, local: true, via: "" };
+  const underSystemd = { INVOCATION_ID: "abc", XDG_RUNTIME_DIR: "/run/user/1000" };
+  const cmd = lpassLogin(core, "robin@example.com", underSystemd);
+  assert.match(cmd, /then .*systemd-run --user --scope --quiet --collect lpass login --trust 'robin@example\.com'; else .* lpass login --trust 'robin@example\.com'; fi$/);
+  assert.match(cmd, /LPASS_AGENT_TIMEOUT=0 systemd-run/, "the agent keeps no timeout inside the scope too");
+  // Without systemd, on another machine, or on a Mac: the plain login, as before.
+  for (const [host, env] of [[core, {}], [{ ...core, local: false }, underSystemd], [{ ...core, os: "macos" as const }, underSystemd]] as const) {
+    const plain = lpassLogin(host, "robin@example.com", env);
+    assert.doesNotMatch(plain, /systemd-run/);
+    assert.match(plain, /LPASS_AGENT_TIMEOUT=0 lpass login --trust 'robin@example\.com'$/);
+  }
 });

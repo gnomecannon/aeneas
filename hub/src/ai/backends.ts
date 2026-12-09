@@ -311,6 +311,21 @@ function ollamaLike(name: BackendName, baseUrl: string, model: string, timeoutMs
       } finally { done(); }
     },
     async streamTools(messages, tools, onToken, opts = {}) {
+      // A tool call the model wrote malformed is refused by Ollama's parser ("XML syntax error ... closed by
+      // </function>"). The same request usually comes out right the next time, so it is asked once more before the
+      // reply gives up: a disk alert's look stopped after six commands so (2026-11-28). Only while nothing was shown.
+      for (let attempt = 1; ; attempt++) {
+        let shownAny = false;
+        try {
+          return await streamToolsOnce(messages, tools, (t) => { shownAny = true; onToken(t); }, opts);
+        } catch (e) {
+          if (attempt >= 2 || shownAny || opts.signal?.aborted || !MALFORMED_TOOL_CALL.test(String((e as Error)?.message ?? e))) throw e;
+          console.warn("[ai] the model wrote a malformed tool call; asking once more");
+        }
+      }
+    },
+  };
+  async function streamToolsOnce(messages: AiMessage[], tools: unknown[], onToken: (t: string) => void, opts: { signal?: AbortSignal } = {}): Promise<ChatResult> {
       const { signal, done } = withTimeout(limit(), opts.signal);
       try {
         const res = await post({ model, messages, tools, stream: true, ...options }, signal);
@@ -335,9 +350,11 @@ function ollamaLike(name: BackendName, baseUrl: string, model: string, timeoutMs
         }
         return { text: shown.text(), usage, tool_calls };
       } finally { done(); }
-    },
-  };
+  }
 }
+
+/** What Ollama says when the model's tool call could not be parsed (its XML or JSON tool-call formats). */
+export const MALFORMED_TOOL_CALL = /XML syntax error|error parsing tool call|failed to parse (?:tool|JSON)|unexpected end of JSON input|invalid character .* looking for/i;
 
 async function* ndjson(body: ReadableStream<Uint8Array>): AsyncGenerator<string> {
   const reader = body.getReader();

@@ -10,6 +10,9 @@ import type { Hub } from "./hub.js";
  * - `vm_of`, `vm_state`: a virtual machine or container on a Proxmox host the hub signs in to, as that host lists it.
  * - `category`, `model`, `confidence`, `facts`, `services`: what kind of device it is (identify.ts), weighed from facts.
  * - `reported_by`, `reported_at`: a computer its own Aeneas app reports (hostsensors.ts, reportComputer).
+ * - `read_error`, `read_error_since`: why the hub's last reading of a machine it signs in to got nothing (ssh's own last
+ *   line), and since when it has failed; null again once a reading comes. Readings that stop otherwise only go stale,
+ *   and nobody could tell a machine that was away from one that refused the hub's key (a NAS, 2026-11-26).
  */
 
 export const CATEGORIES = ["computer", "network", "printer", "camera", "other"] as const;
@@ -32,6 +35,8 @@ export interface MachineInfo {
   /** The device whose Aeneas app reports this computer itself (PUT /devices/me/computer), and when it last did. */
   reported_by?: string;
   reported_at?: string;
+  read_error?: string | null;
+  read_error_since?: string | null;
 }
 
 const file = (hub: Hub) => path.join(hub.cfg.dataDir, "machines-info.json");
@@ -88,4 +93,23 @@ export function foldMachineInfo(hub: Hub, from: string, to: string): boolean {
 export function setMachineOs(hub: Hub, name: string, os: string, at: string): void {
   if (readMachineInfo(hub)[key(name)]?.os === os) return;
   updateMachineInfo(hub, name, { os, os_at: at });
+}
+
+/** A machine refused the hub's SSH key (its authorized keys lost or changed), as ssh says it. */
+export const KEY_REFUSED = /permission denied \((?:publickey|[^)]*publickey)|too many authentication failures|no supported authentication methods/i;
+
+/**
+ * For the assistant: why the hub cannot read `host` now, with what fixes it when that is a refused key. Empty while
+ * the hub reads it.
+ */
+export function readTroubleLine(info: MachineInfo | undefined, host: string): string {
+  if (!info?.read_error) return "";
+  const since = info.read_error_since ? ` since ${new Date(info.read_error_since).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}` : "";
+  const said = `"${info.read_error.slice(0, 160)}"`;
+  if (KEY_REFUSED.test(info.read_error)) {
+    return `The hub has not been able to sign in to ${host}${since}: it refuses the hub's SSH key (${said}). Commands on ${host} fail the same way, so do not send any. ` +
+      `This is the fix: add_machine with ${host}'s address and user (list_hosts) and the password manager item for that account (list_secrets); after {{owner}} approves, the hub signs in once with that password and puts its key back. ` +
+      "If no item holds it, {{owner}} opens Tech, Add machine and types the password there once. A NAS (QNAP, Synology) can refuse a key that is still in place, when the link to its home folders goes missing; a password sign in brings it back, and add_machine does one.";
+  }
+  return `The hub has not been able to read ${host}${since}: ${said}.`;
 }

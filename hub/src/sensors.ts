@@ -1,4 +1,5 @@
 import type { Entity } from "@everythingapp/shared";
+import { readMachineInfo, readTroubleLine } from "./machineinfo.js";
 import { withPriority } from "./ai/backends.js";
 import type { Hub } from "./hub.js";
 import { StoreError } from "./store.js";
@@ -200,10 +201,12 @@ export function proposeSensorFix(hub: Hub, name: string, now: Date = new Date())
   const what = state === "stale" ? `has sent no reading for over ${Number(s.fields.stale_minutes ?? 180)} minutes (last: ${value})` : `is ${state}: ${value}${bounds ? ` (it alerts ${bounds})` : ""}`;
   const prompt = [
     `[Sensor alert] ${name}${host ? ` on ${host}` : ""} ${what}.${recent.length ? ` Readings in the last day, newest last: ${recent.join(", ")}.` : ""}`,
+    // Why the hub got no reading, when it knows: a refused key needs add_machine, not commands that fail the same way.
+    host ? readTroubleLine(readMachineInfo(hub)[host.toLowerCase()], host) : "",
     `Find the cause first: run the read-only commands you need${host ? ` on ${host}` : ""} yourself, in this reply. They run at once without asking, so never ask {{owner}} before one.`,
     "Then propose one fix with run_command: in two or three sentences say what you found and what the fix changes. It waits for {{owner}} to approve it; they approve with one gesture, or reply with something else instead. Never run anything that changes the host before {{owner}} approves it.",
     "If no command can fix it (hardware, a setting somewhere else, or it is fine as it is and the bounds are wrong), say what to do instead and propose no command.",
-  ].join(" ");
+  ].filter(Boolean).join(" ");
   hub.ai.sessions.save(sid, "troubleshoot", []);
   hub.ai.sessions.rename(sid, `Alert: ${name} ${state}`);
   void withPriority("filing", () => hub.ai.chat({ session_id: sid, task_type: "troubleshoot", messages: [{ role: "user", content: personalize(prompt, hub.profile.get().name, hub.profile.get().pet) }], store_as: `${name}${host ? ` on ${host}` : ""} ${what}. Find the cause and propose a fix for me to approve.` }))

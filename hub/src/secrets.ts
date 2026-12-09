@@ -56,7 +56,21 @@ const NAMES: Record<Provider, string> = { lastpass: "LastPass", "1password": "1P
 export const SECRET_REF = /\{\{\s*secret:([^{}]+?)\s*\}\}/g;
 const TIMEOUT_S = 30;
 const PATHS = 'PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"';
-const LPASS = `${PATHS} LPASS_DISABLE_PINENTRY=1 LPASS_AGENT_TIMEOUT=0 lpass`;
+const LPASS_ENV = `${PATHS} LPASS_DISABLE_PINENTRY=1 LPASS_AGENT_TIMEOUT=0`;
+const LPASS = `${LPASS_ENV} lpass`;
+
+/**
+ * `lpass login` for a host. The sign-in lasts as long as the agent it starts. On a Linux hub run by systemd, an agent
+ * started from the hub sits in the hub's service and is stopped with it at every update or restart, so the owner
+ * had to sign in again after each one. There the login starts in a scope of its own, and the agent outlives the
+ * hub's restarts (a reboot still ends it). Without a user systemd it runs as before.
+ */
+export function lpassLogin(host: Host, email: string, env: NodeJS.ProcessEnv = process.env): string {
+  const login = `lpass login --trust ${quoteFor(host.os, email)}`;
+  if (!(host.local && host.os === "linux" && env.INVOCATION_ID && env.XDG_RUNTIME_DIR)) return `${LPASS_ENV} ${login}`;
+  const scope = "systemd-run --user --scope --quiet --collect";
+  return `if command -v systemd-run >/dev/null 2>&1 && ${scope} true </dev/null >/dev/null 2>&1; then ${LPASS_ENV} ${scope} ${login}; else ${LPASS_ENV} ${login}; fi`;
+}
 const BW = `${PATHS} bw`;
 
 export const INSTALL_HINT: Record<Provider, Record<string, string>> = {
@@ -209,7 +223,7 @@ export async function signInPasswordManager(hub: Hub, body: { email?: string; pa
     const email = (body.email ?? "").trim();
     if (!/^[^\s@]+@[^\s@]+$/.test(email) || !body.password) throw new StoreError(422, "email and master password are needed");
     const input = `${body.password}\n${body.code?.trim() ? `${body.code.trim()}\n` : ""}`;
-    const r = await cli.run(host, `${LPASS} login --trust ${quoteFor(host.os, email)}`, input, {}, 60);
+    const r = await cli.run(host, lpassLogin(host, email), input, {}, 60);
     if (r.code !== 0) throw new StoreError(422, /multifactor|two.?factor|out-of-band|code/i.test(r.out) ? "LastPass wants the code from your authenticator: add it and sign in again" : "LastPass did not accept that email and master password");
     hub.connections.update((x) => { if (x.password_manager) x.password_manager.account = email; });
   } else {

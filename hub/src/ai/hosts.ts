@@ -1240,6 +1240,25 @@ export function windowsReadBlocker(command: string): string | null {
   return "the hub could not tell that it only reads";
 }
 
+/**
+ * Why a Linux or Mac read waits for approval, when a plainer form would run at once, or null. Asked why a Mac backup
+ * stopped, the assistant sent `launchctl print gui/$(id -u)/<job>` and it was held: twice it then described the output
+ * it never had (studio, 2026-12-02). Returned once with the plain form instead of held, as on Windows.
+ */
+export function unixReadBlocker(command: string, hostOs: HostOs): string | null {
+  const c = command.trim();
+  if (!c || hostOs === "windows" || isReadOnly(c, hostOs) || detectDestructive(c) || touchesSecrets(c)) return null;
+  if (/(^|[;&|]\s*)launchctl\s+print\b/.test(c)) {
+    return "`launchctl print` shows each job's environment, which can hold keys, so it waits for approval; `launchctl list <label>` shows the job's PID and LastExitStatus at once, and `cat` of its .plist in ~/Library/LaunchAgents or /Library/LaunchDaemons shows its schedule";
+  }
+  const inners = [...c.matchAll(/\$\(([^()`]*)\)|`([^`]*)`/g)].map((m) => (m[1] ?? m[2] ?? "").trim());
+  if (inners.length && inners.every((x) => x && isReadOnly(x, hostOs))) {
+    const plain = c.replace(/\$\(([^()`]*)\)|`([^`]*)`/g, "0");
+    if (isReadOnly(plain, hostOs)) return `it uses $( ) or a backtick, which never runs at once: run \`${inners[0]}\` on its own first and write its answer into the command`;
+  }
+  return null;
+}
+
 export function isReadOnly(command: string, hostOs: HostOs): boolean {
   const c = command.trim();
   if (!c || c.length > 2000) return false;
@@ -1590,14 +1609,22 @@ export class HostActions {
     this.db.prepare("UPDATE ai_actions SET status = ? WHERE id = ?").run(status, id);
   }
 
+  /** How long a read may run before it is cut off. */
+  readTimeoutS(): number { return this.cfg.commandTimeoutS; }
+
   /** Run a read-only command now. Changes must go through propose + approve. */
   async runRead(sessionId: string, host: Host, command: string, purpose: string): Promise<RunResult & { action_id: string }> {
     const id = crypto.randomUUID();
     this.insert({ id, session_id: sessionId, host: host.name, command, purpose, rollback: null, kind: "read", status: "running", created_at: nowIso() });
+    const t0 = Date.now();
     const raw = await this.runner(host, command, this.cfg.commandTimeoutS, { purpose, kind: "check" });
     // Also here for runners other than ssh (a helper's agent): the model reads PowerShell errors as text.
     const r = { ...raw, output: redactValues(plainClixml(raw.output), this.hiddenValues()) };
-    this.db.prepare("UPDATE ai_actions SET status = ?, ran_at = ?, exit_code = ?, output = ? WHERE id = ?").run(r.exit_code === 0 ? "done" : "failed", nowIso(), r.exit_code, r.output.slice(0, 20_000), id);
+    // How long it took and whether it was cut off are kept, as for changes: reads cut off at the time limit were
+    // recorded as plain failures, and nothing showed the assistant had sent the same slow scan again and again.
+    const ms = typeof raw.ms === "number" && Number.isFinite(raw.ms) ? raw.ms : Date.now() - t0;
+    this.db.prepare("UPDATE ai_actions SET status = ?, ran_at = ?, exit_code = ?, output = ?, ms = ?, timed_out = ? WHERE id = ?")
+      .run(r.timed_out ? "interrupted" : r.exit_code === 0 ? "done" : "failed", nowIso(), r.exit_code, r.output.slice(0, 20_000), Math.max(0, Math.round(ms)), r.timed_out ? 1 : 0, id);
     return { ...r, action_id: id };
   }
 
