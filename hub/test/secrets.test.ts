@@ -47,7 +47,8 @@ test("password manager: link LastPass, sign in without keeping the password, and
     st = (await ok.json()) as typeof st;
     assert.equal(st.signed_in, true);
     const login = f.calls.find((c) => /lpass login/.test(c.command) && c.input === "hunter22\n123456\n")!;
-    assert.match(login.command, /lpass login --trust 'robin@example\.com'$/);
+    // On a Linux machine under systemd (a CI runner too) the login is wrapped in a scope of its own; see the test below.
+    assert.match(login.command, /lpass login --trust 'robin@example\.com'(; fi)?$/);
     assert.ok(!login.command.includes("hunter22"), "the password goes in on standard input, never the command line");
     assert.ok(!fs.readFileSync(path.join(t.hub.cfg.dataDir, "connections.json"), "utf8").includes("hunter22"), "the master password is not kept");
     const items = (await (await t.api("/connections/password-manager/items?q=r")).json()) as { items: string[] };
