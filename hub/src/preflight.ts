@@ -160,7 +160,8 @@ export const DESTRUCTIVE: DestructiveRule[] = [
     pattern: /\bRemove-Item\b[^\n]*\s-r[a-z]*\b|\b(?:rd|rmdir|del|erase)\s+(?:\/[a-z]+\s+)*\/s\b/i,
     backup: "Back up: copy the folder first (`Copy-Item <path> <backup> -Recurse`), or make a restore point or a snapshot.",
     // 2026-11-24: a recursive delete was offered for a node_modules that was a junction to another project's packages.
-    verify: "Verify: `Get-Item <path> -Force | Select-Object LinkType, Target` first; a junction or symlink is removed on its own with `cmd /c rmdir <path>` (no /s), and a recursive delete can reach the folder it points to. Then `Get-ChildItem <path> -Recurse | Measure-Object` and the full path; a wildcard or an empty variable reaches more than meant.",
+    // 2026-12-09: links deeper inside were "ruled out" from a listing of every file name, cut to fit, which cannot show one.
+    verify: "Verify: `Get-Item <path> -Force | Select-Object LinkType, Target` first; a junction or symlink is removed on its own with `cmd /c rmdir <path>` (no /s), and a recursive delete can reach the folder it points to. Links deeper inside: `Get-ChildItem <path> -Recurse -Force -Attributes ReparsePoint | Select-Object FullName, LinkType, Target` lists them (a file listing does not show them), and `cmd /c rmdir /s /q <path>` removes the folder without entering any. Then the full path; a wildcard or an empty variable reaches more than meant.",
     rollback: "Rollback: restore from the copy. Items removed this way skip the Recycle Bin.",
   },
   {
@@ -207,9 +208,17 @@ export function detectDestructive(text: string): DestructiveMatch | null {
     if (m && (!best || m.index < best.index)) best = { rule, index: m.index };
   }
   if (!best) return null;
-  const line = text.slice(0, best.index).split(/\r?\n/).length - 1;
+  const before = text.slice(0, best.index);
+  const line = before.split(/\r?\n/).length - 1;
   const raw = text.split(/\r?\n/)[line] ?? "";
-  const command = raw.replace(/`/g, "").replace(/^\s*(?:\$|#|>|\d+[.)]|[-*])\s+/, "").trim();
+  // Inside an inline code span, the command is that span: a sentence that names one in backticks was shown as the
+  // command whole ("Pre-flight for `Why it's needed: ...`", 2026-12-09).
+  const col = best.index - (before.lastIndexOf("\n") + 1);
+  const ticks = [...raw.matchAll(/`/g)].map((m) => m.index!);
+  const opened = ticks.filter((i) => i < col);
+  const closing = ticks.find((i) => i > col);
+  const span = !/^\s*```/.test(raw) && opened.length % 2 === 1 && closing !== undefined ? raw.slice(opened[opened.length - 1] + 1, closing) : null;
+  const command = (span ?? raw.replace(/`/g, "").replace(/^\s*(?:\$|#|>|\d+[.)]|[-*])\s+/, "")).trim();
   return { rule: best.rule, index: best.index, line, command };
 }
 

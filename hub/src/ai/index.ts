@@ -171,7 +171,11 @@ const RUN_DIGEST_CHARS = 5000;
  * A reply that asks for a yes or says something waits for one. When nothing is held, asking in words gives the owner
  * nothing to approve: on 2026-11-24 six such asks (for reads, which run at once) each cost a typed "Approve".
  */
-export const ASKS_APPROVAL = /\b(?:approve(?: it| this| that| the (?:read|command|step|check|search))?\s*\?|(?:waiting|wait) (?:for|on) (?:your )?(?:approval|yes|go-ahead|ok)|want me to (?:run|try|go ahead|check|read|look)|shall i (?:run|proceed|go ahead|try)|(?:ok|okay) to (?:run|proceed)\s*\?|should i (?:run|proceed|go ahead))/i;
+/** Added to a reply that asks for an approval when no command waits for one. */
+export const NOTHING_WAITING = "Nothing waits for your approval yet: say go and I'll propose it, with a card to approve.";
+// The imperative and "when you approve" forms are from 2026-12-09, when three replies asked for a delete nothing held:
+// "Approve #1 and I'll run it.", "It runs when you approve it in the app" and "Approve it in the app and it runs."
+export const ASKS_APPROVAL = /\b(?:approve(?: it| this| that| the (?:read|command|step|check|search))?\s*\?|approve (?:it|this|that|#?\d+)\b|(?:when|once|after) you approve\b|slide (?:up )?to (?:approve|run)\b|(?<!\bnot |\bnothing (?:is )?)(?:waiting|wait) (?:for|on) (?:your )?(?:approval|yes|go-ahead|ok)|want me to (?:run|try|go ahead|check|read|look)|shall i (?:run|proceed|go ahead|try)|(?:ok|okay) to (?:run|proceed)\s*\?|should i (?:run|proceed|go ahead))/i;
 /**
  * A reply that says commands ran in it. On 2026-11-24 two replies began "Ran on <machine> as <user>" with no command run,
  * one with a made-up file listing.
@@ -385,7 +389,12 @@ export class Gateway {
         }
         if (!askChecked && aboutMachines && !held && ctx.hosts && !ctx.hosts.pendingFor(ctx.sessionId) && ASKS_APPROVAL.test(r.text)) {
           askChecked = true;
-          messages.push({ role: "assistant", content: r.text }, { role: "user", content: "[Check from Aeneas, not typed by {{owner}}, who sees neither this nor your answer above] Your answer asks {{owner}} to approve something, but nothing waits for approval, so they have nothing to approve. A command that only reads runs at once: run it now with run_command and say what it shows. A change must be proposed with run_command, which holds it for their approval. A choice between options is asked plainly, as a question. Write your answer again from scratch. Do not mention this check." });
+          // After a change ran in this reply the next one cannot be proposed (one approval runs one change), so being
+          // told to propose it only got the same refusal and another "approve it in the app" (2026-12-09).
+          const changeRan = (ctx.turn?.ran.length ?? 0) > 0;
+          messages.push({ role: "assistant", content: r.text }, { role: "user", content: changeRan
+            ? "[Check from Aeneas, not typed by {{owner}}, who sees neither this nor your answer above] Your answer asks {{owner}} to approve something, but nothing waits for approval, so they have nothing to approve. A change already ran in this reply, so the next one cannot be proposed until they answer. Write your answer again from scratch: what the commands that ran showed, then the next command written out, and say plainly that nothing waits for their approval yet and that you will propose it when they say go. Do not mention this check."
+            : "[Check from Aeneas, not typed by {{owner}}, who sees neither this nor your answer above] Your answer asks {{owner}} to approve something, but nothing waits for approval, so they have nothing to approve. A command that only reads runs at once: run it now with run_command and say what it shows. A change must be proposed with run_command, which holds it for their approval. A choice between options is asked plainly, as a question. Write your answer again from scratch. Do not mention this check." });
           continue;
         }
         // A reply that says it saved or changed something when no tool call did: once, have it do it or say otherwise.
@@ -868,8 +877,12 @@ export class Gateway {
           turn.approval = { action_id: a.id, host: a.host, command: a.command, status: done.action.status, exit_code: done.action.exit_code };
           onEvent?.({ type: "tool", tool: "run_command", ok: done.action.status === "done", writes: true });
         } catch (e) {
-          turn.approval = { action_id: a.id, host: a.host, command: a.command, status: this.hosts.get(a.id)?.status ?? "failed", exit_code: null };
-          turn.content = `${turn.content}${turn.content ? "\n" : ""}(Approval failed: ${(e as Error).message})`;
+          const status = this.hosts.get(a.id)?.status ?? "failed";
+          turn.approval = { action_id: a.id, host: a.host, command: a.command, status, exit_code: null };
+          // In words: "(Approval failed: action is done, not pending)" told nobody what happened (a card read from an
+          // old copy of the chat was slid, 2026-12-09).
+          const why = status === "done" ? "that command had already run" : status === "cancelled" ? "that command had been set aside" : status === "running" ? "that command is already running" : (e as Error).message;
+          turn.content = `${turn.content}${turn.content ? "\n" : ""}(Nothing ran: ${why}.)`;
         }
         if (!turn.content) turn.content = "Yes, run it.";
         // The assistant turn that proposed it is no longer waiting.
@@ -1058,6 +1071,12 @@ export class Gateway {
         // the reply says so plainly, and one that says it was saved, approved or ran is set right.
         if (instantCard && !instantApproved(this.store.get(instantCard)?.fields ?? {}) && (!SAYS_NOT_YET.test(reply) || SAYS_DONE.test(reply))) {
           reply = `${reply.trimEnd()}\n\n${INSTANT_NOT_APPROVED}`;
+        }
+        // A reply about machines that still asks for an approval nothing holds, after the check in the tool loop: said
+        // plainly, so the owner does not look for a card that is not there (2026-12-09, "You didn't show me any command").
+        if (!pending && this.moduleOn("homelab") && !this.hosts.pendingFor(req.session_id) && ASKS_APPROVAL.test(reply)
+          && (mode === "troubleshoot" || !!approveId || actions.some((a) => a.tool === "run_command"))) {
+          reply = `${reply.trimEnd()}\n\n${NOTHING_WAITING}`;
         }
         // Torrents shown in this reply: the reply says plainly that nothing downloads before the owner's Start, and one
         // that says a torrent started is set right.

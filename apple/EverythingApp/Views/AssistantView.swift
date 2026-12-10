@@ -54,7 +54,9 @@ final class ChatStore: ObservableObject {
 
     func open(_ id: String, client: HubClient?) async {
         wanted = id
-        if let c = cache[id] { current = c }
+        // The copy on this device shows the chat at once, but never its waiting command: only the hub knows whether
+        // one still waits, and a card from an old copy offered a slide for a command that had already run (2026-12-09).
+        if var c = cache[id] { c.pending_action = nil; current = c }
         guard let client = client, let s = try? await client.aiSession(id) else { return }
         cache[id] = s
         if wanted == id { current = s }

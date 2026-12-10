@@ -5,7 +5,7 @@ import path from "node:path";
 import { makeHub } from "./helpers.js";
 import { scripted, sse } from "./ai-helpers.js";
 import { setBackendOverride } from "../src/ai/backends.js";
-import { AFFIRMATION, plainClixml, type Host, type RunResult } from "../src/ai/hosts.js";
+import { AFFIRMATION, isReadOnly, plainClixml, type Host, type RunResult } from "../src/ai/hosts.js";
 import { ASKS_APPROVAL, SAYS_RAN, type ChatOutput } from "../src/ai/index.js";
 import { detectDestructive } from "../src/preflight.js";
 
@@ -227,4 +227,97 @@ test("troubleshoot: a command a reply says ran or worked must have run, and with
   assert.deepEqual(unbackedRuns("The folder `C:\\Users\\alex\\Documents\\viewer` holds the junction.", []), []);
   assert.deepEqual(unbackedRuns("The waiting command, `Set-Content C:\\viewer\\.kopiaignore 'node_modules'`, would add an ignore file.", []), []);
   assert.deepEqual(unbackedRuns(`\`${task}\` showed result 1.`, [{ command: task, exit_code: 0 }]), []);
+});
+
+// From a disk alert on a Windows machine on 2026-12-09: the delete was asked for three times and never held, so there was nothing to
+// approve, and a slide on a card from an old copy of the chat came back as "(Approval failed: action is done, not pending)".
+
+test("troubleshoot: asking for a yes in the imperative or as 'when you approve' is caught too", () => {
+  for (const ask of ["Approve #1 and I'll run it.", "It runs when you approve it in the app; it skips the Recycle Bin.", "Approve it in the app and it runs.", "Slide up to approve."]) assert.ok(ASKS_APPROVAL.test(ask), ask);
+  for (const plain of ["You approved the listing and it ran.", "Nothing is approved automatically.", "The approval card is gone.", "The delete is not waiting for approval yet.", "Nothing is waiting for your approval."]) assert.ok(!ASKS_APPROVAL.test(plain), plain);
+});
+
+test("troubleshoot: after an approved change, a delete that cannot be proposed yet is said plainly, not left to approve", async () => {
+  const t = windowsHub();
+  const ran: string[] = [];
+  t.hub.ai.hosts.runner = async (_h: Host, cmd: string): Promise<RunResult> => { ran.push(cmd); return { exit_code: 0, output: "A:\\Cache\\a.udd", timed_out: false, ms: 5 }; };
+  const listing = `[System.IO.Directory]::GetFiles("A:\\Cache", "*", [System.IO.SearchOption]::AllDirectories) -join "\`n"`;
+  const del = `Remove-Item "A:\\Cache" -Recurse -Force`;
+  const b = scripted([
+    () => ({ calls: [{ name: "run_command", arguments: { host: "desk", command: listing, purpose: "list the cache" } }] }),
+    () => ({ text: "This lists every file in the cache." }),
+    // After the yes: the delete is refused (a change already ran), and the first answer asks for an approval anyway.
+    () => ({ calls: [{ name: "run_command", arguments: { host: "desk", command: del, purpose: "free the space", rollback: "none" } }] }),
+    () => ({ text: "Here is the deletion. It runs when you approve it in the app." }),
+    () => ({ text: `The listing shows only cache files. Next is \`${del}\`; nothing waits for your approval yet, and I will propose it when you say go.` }),
+  ]);
+  setBackendOverride(b);
+  try {
+    const first = (await (await t.api("/ai/chat", { method: "POST", json: { session_id: "g1", task_type: "troubleshoot", message: "A: is full" } })).json()) as ChatOutput;
+    const out = (await (await t.api("/ai/chat", { method: "POST", json: { session_id: "g1", approve_action_id: first.pending_action!.id } })).json()) as ChatOutput;
+    assert.deepEqual(ran, [listing], "the delete never ran");
+    assert.match(b.seen[3].at(-1)!.content, /not proposed and nothing waits for their approval/);
+    assert.match(b.seen[4].at(-1)!.content, /A change already ran in this reply, so the next one cannot be proposed until they answer/);
+    assert.match(out.reply, /nothing waits for your approval yet/);
+    assert.doesNotMatch(out.reply, /Nothing waits for your approval yet: say go/, "an honest answer gets no note");
+    assert.equal(out.pending_action, undefined);
+  } finally { setBackendOverride(null); t.cleanup(); }
+});
+
+test("troubleshoot: a delete written only as text is sent back once and comes back as a card", async () => {
+  const t = windowsHub();
+  t.hub.ai.hosts.runner = async (): Promise<RunResult> => ({ exit_code: 0, output: "", timed_out: false, ms: 5 });
+  const del = `Remove-Item "A:\\Cache" -Recurse -Force`;
+  const b = scripted([
+    () => ({ text: `Here it is:\n\n\`\`\`powershell\n${del}\n\`\`\`\n\nApprove it in the app and it runs.` }),
+    () => ({ calls: [{ name: "run_command", arguments: { host: "desk", command: del, purpose: "free the space", rollback: "none: Unreal rebuilds it" } }] }),
+    () => ({ text: "This deletes the cache folder; it skips the Recycle Bin." }),
+  ]);
+  setBackendOverride(b);
+  try {
+    const out = (await (await t.api("/ai/chat", { method: "POST", json: { session_id: "g2", task_type: "troubleshoot", message: "You didn't show me any command" } })).json()) as ChatOutput;
+    assert.match(b.seen[1].at(-1)!.content, /nothing waits for approval/);
+    assert.equal(out.pending_action?.command, del);
+  } finally { setBackendOverride(null); t.cleanup(); }
+});
+
+test("troubleshoot: a reply that still asks for an approval nothing holds says so plainly", async () => {
+  const t = windowsHub();
+  const b = scripted([
+    () => ({ text: "Approve it in the app and it runs." }),
+    () => ({ text: "Approve it in the app and it runs." }),
+  ]);
+  setBackendOverride(b);
+  try {
+    const out = (await (await t.api("/ai/chat", { method: "POST", json: { session_id: "g3", task_type: "troubleshoot", message: "clear the cache" } })).json()) as ChatOutput;
+    assert.match(out.reply, /Nothing waits for your approval yet: say go and I'll propose it, with a card to approve\.$/);
+  } finally { setBackendOverride(null); t.cleanup(); }
+});
+
+test("troubleshoot: sliding a card whose command already ran says so in words", async () => {
+  const t = windowsHub();
+  t.hub.ai.hosts.runner = async (): Promise<RunResult> => ({ exit_code: 0, output: "", timed_out: false, ms: 5 });
+  const b = scripted([
+    () => ({ calls: [{ name: "run_command", arguments: { host: "desk", command: "Set-Content C:\\x.txt 'a'", purpose: "write" } }] }),
+    () => ({ text: "This writes a file." }),
+    () => ({ text: "It ran." }),
+    () => ({ text: "That one already ran earlier." }),
+  ]);
+  setBackendOverride(b);
+  try {
+    const first = (await (await t.api("/ai/chat", { method: "POST", json: { session_id: "g4", task_type: "troubleshoot", message: "write it" } })).json()) as ChatOutput;
+    await t.api("/ai/chat", { method: "POST", json: { session_id: "g4", approve_action_id: first.pending_action!.id } });
+    await t.api("/ai/chat", { method: "POST", json: { session_id: "g4", approve_action_id: first.pending_action!.id } });
+    const turn = t.hub.ai.sessions.get("g4")!.messages.filter((m) => m.role === "user").at(-1)!;
+    assert.equal(turn.content, "(Nothing ran: that command had already run.)");
+  } finally { setBackendOverride(null); t.cleanup(); }
+});
+
+test("troubleshoot: a recursive delete's pre-flight names the code it is about and how to find links inside", () => {
+  const m = detectDestructive("Why it's needed: a junction inside means `Remove-Item -Recurse` would follow it.")!;
+  assert.equal(m.command, "Remove-Item -Recurse");
+  assert.match(m.rule.verify, /-Attributes ReparsePoint \| Select-Object FullName, LinkType, Target/);
+  assert.match(m.rule.verify, /cmd \/c rmdir \/s \/q <path>/);
+  assert.ok(isReadOnly("Get-ChildItem \"A:\\Cache\" -Recurse -Force -Attributes ReparsePoint | Select-Object FullName, LinkType, Target", "windows"), "the check for links runs at once");
+  assert.equal(detectDestructive("```\nRemove-Item \"A:\\Cache\" -Recurse -Force\n```")!.command, "Remove-Item \"A:\\Cache\" -Recurse -Force");
 });

@@ -1730,7 +1730,7 @@ export const TOOLS: ToolDef[] = [
       }
       // One approval runs one change: a new one proposed in the same reply would have its card come with the result,
       // and an "ok" to that result would approve it unseen. It is proposed in a later reply.
-      if (turn.ran.length) return { error: "a change already ran in this reply: tell {{owner}} its result first; propose the next change in a later reply, after they answer" };
+      if (turn.ran.length) return { error: "a change already ran in this reply: tell {{owner}} its result first; propose the next change in a later reply, after they answer. This one is not proposed and nothing waits for their approval: do not ask them to approve it or say it runs when they approve; say you will propose it when they say go." };
       // One held command per reply: another would replace the card {{owner}} is already shown.
       if (turn.proposed.size) return { error: "a command already waits for {{owner}}'s yes in this reply, and it has not run, so there is no output from it. Nothing else is proposed until they answer. Answer now from the output of the commands that ran." };
       const action = ctx.hosts.propose(ctx.sessionId, host, command, purpose, str(a.rollback) ?? null, a.lookup === true);
