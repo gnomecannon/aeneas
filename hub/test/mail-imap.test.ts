@@ -227,10 +227,13 @@ test("other accounts: a server that is busy is tried again later; only a refused
     }
     // CONTACTADMIN is for the owner to settle with the provider: signing in again every 15 minutes would not help.
     for (const code of ["AUTHENTICATIONFAILED", "CONTACTADMIN", undefined]) {
-      t.hub.connections.update((c) => { c.imap![0].refused_at = null; });
+      t.hub.connections.update((c) => { c.imap![0].refused_at = null; c.imap![0].refused_once_at = null; });
       answer(code);
       assert.match(await refresh(), /did not accept this username and app password/, String(code));
-      assert.ok(account().refused_at, `${code}: paused, so the account is not locked by more tries`);
+      assert.equal(account().refused_at ?? null, null, `${code}: one refusal only waits`);
+      assert.ok(account().refused_once_at);
+      assert.match(await refresh(), /did not accept this username and app password/, String(code));
+      assert.ok(account().refused_at, `${code}: the second in a row pauses, so the account is not locked by more tries`);
     }
   } finally { tearDown(t); }
 });

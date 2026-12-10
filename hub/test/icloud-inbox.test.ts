@@ -105,6 +105,11 @@ test("icloud inbox: a refused password pauses the mailbox; only the owner's Refr
     linked(t);
     let seen = fake([], { password: "zzzz-zzzz-zzzz-zzzz" });
     await assert.rejects(listInboxICloud(t.hub, ACCOUNT, ago(90), none, none), (e: any) => e.status === 422);
+    assert.ok(t.hub.connections.get().icloud![0].refused_once_at, "one refusal waits");
+    await assert.rejects(listInboxICloud(t.hub, ACCOUNT, ago(90), none, none), (e: any) => e.status === 503);
+    assert.equal(seen.connects, 1, "no sign-in for 15 minutes");
+    t.hub.connections.update((c) => { c.icloud![0].refused_once_at = new Date(Date.now() - 16 * 60_000).toISOString(); });
+    await assert.rejects(listInboxICloud(t.hub, ACCOUNT, ago(90), none, none), (e: any) => e.status === 422);
     const a = t.hub.connections.get().icloud![0];
     assert.ok(a.refused_at);
     assert.equal(a.last_error, REFUSED);

@@ -229,6 +229,13 @@ test("calendar sync: a refused password stops it until the owner asks again, and
     await setup(t);
     await t.api("/calendars/icloud/you%40icloud.com", { method: "PUT", json: { chosen: [CAL], target: CAL } });
     refuse = true;
+    const once = (await syncCalendarsNow(t.hub))[0];
+    assert.match(String(once.error), /away once/);
+    assert.equal(t.hub.connections.get().icloud![0].refused_at ?? null, null, "one refusal only waits");
+    const before = s.calls.length;
+    await syncCalendarsNow(t.hub);
+    assert.equal(s.calls.length, before, "no sign-in for 15 minutes");
+    t.hub.connections.update((c) => { c.icloud![0].refused_once_at = new Date(Date.now() - 16 * 60_000).toISOString(); });
     const r = (await syncCalendarsNow(t.hub))[0];
     assert.match(String(r.error), /refused/);
     assert.ok(t.hub.connections.get().icloud![0].refused_at);

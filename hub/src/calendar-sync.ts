@@ -4,7 +4,7 @@ import type { Hub } from "./hub.js";
 import { StoreError } from "./store.js";
 import { errCode } from "./logsafe.js";
 import { stableId } from "./imports/util.js";
-import { appPassword, linkedAsOtherMail, mailUsed, REFUSED, type ICloudAccount } from "./imports/icloud.js";
+import { appPassword, linkedAsOtherMail, mailUsed, REFUSED, refusalFields, waitingAfterRefusal, type ICloudAccount } from "./imports/icloud.js";
 import { DavConflict, DavRefused, deleteEvent, discoverCalendars, getEvent, icloudHost, listEvents, putEvent, type DavLogin } from "./imports/caldav.js";
 import { newEventIcs, parseObject, updatedEventIcs, type EventTimes } from "./calendar-ics.js";
 import { quietly, syncWriting } from "./calendar-quiet.js";
@@ -134,6 +134,8 @@ export async function syncAccount(hub: Hub, email: string, now: Date = new Date(
   const conf = acct?.calendar;
   if (!acct || !conf) return out;
   if (acct.refused_at) return { ...out, error: REFUSED };
+  // A first refusal waits before the password is tried once more (imports/icloud.ts refusalFields).
+  if (waitingAfterRefusal(acct, now)) return { ...out, error: acct.last_error ?? REFUSED };
   const login = loginOf(acct);
   try {
     // The list of calendars, again each run: one added or renamed in iCloud shows, and addresses stay current.
@@ -299,13 +301,16 @@ export async function syncAccount(hub: Hub, email: string, now: Date = new Date(
     catch (e) { console.error(`[invitations] ${errCode(e)}`); }
 
     saveConf(hub, email, { last_sync: nowIso(), last_error: null, failing_since: null });
+    // Signed in: a first refusal is forgotten.
+    if (acct.refused_once_at) hub.connections.update((c) => { const a = c.icloud?.find((x) => x.email === email); if (a?.refused_once_at) Object.assign(a, { refused_once_at: null, last_error: null }); });
     return out;
   } catch (e) {
     if (e instanceof DavRefused) {
-      hub.connections.update((c) => { const a = c.icloud?.find((x) => x.email === email); if (a) { a.refused_at = nowIso(); a.last_error = REFUSED; } });
-      saveConf(hub, email, { last_error: REFUSED }, true);
+      let said = REFUSED;
+      hub.connections.update((c) => { const a = c.icloud?.find((x) => x.email === email); if (a) { Object.assign(a, refusalFields(a, now)); said = a.last_error ?? REFUSED; } });
+      saveConf(hub, email, { last_error: said }, true);
       hub.modules.notify();
-      return { ...out, error: REFUSED };
+      return { ...out, error: said };
     }
     const msg = e instanceof StoreError ? e.message : "Calendar sync stopped on an error; the hub tries again later.";
     if (!(e instanceof StoreError)) console.error(`[calendars] ${errCode(e)}`);
@@ -380,7 +385,7 @@ export async function linkCalendarAccount(hub: Hub, body: Record<string, unknown
     const list = (c.icloud ??= []);
     let a = list.find((x) => x.email === email);
     if (!a) { a = { email, password, linked_at: nowIso(), mail: false }; list.push(a); }
-    if (given) Object.assign(a, { password: given, refused_at: null, last_error: null });
+    if (given) Object.assign(a, { password: given, refused_at: null, refused_once_at: null, last_error: null });
     a.calendar = { calendars, chosen: a.calendar?.chosen ?? [], target: a.calendar?.target ?? null, last_sync: a.calendar?.last_sync, last_error: null };
   });
   hub.modules.notify();

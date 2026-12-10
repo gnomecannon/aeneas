@@ -364,8 +364,18 @@ test("icloud: a refused password stops the hub signing in on its own, until Read
     await linkICloud(t.hub, { email: EMAIL, password: PASSWORD });
     // The password was revoked at Apple: iCloud now refuses it.
     let seen = fakeICloud([], { password: "zzzz-zzzz-zzzz-zzzz" });
+    // The first refusal only waits (since 2026-12-10: Gmail once turned a good password away and took it minutes later).
     await assert.rejects(listICloud(t.hub, ACCOUNT), (e: any) => e.status === 422);
     assert.equal(seen.connects, 1);
+    assert.equal(t.hub.connections.get().icloud?.[0].refused_at ?? null, null, "not paused after one refusal");
+    assert.match(t.hub.connections.view().icloud.accounts[0].last_error ?? "", /turned this mailbox's sign-in away once/);
+    await assert.rejects(listICloud(t.hub, ACCOUNT), (e: any) => e.status === 503);
+    assert.equal(seen.connects, 1, "the hub's own sync waits 15 minutes before trying again");
+    // 15 minutes on, it tries once more; turned away again, it pauses.
+    t.hub.connections.update((c) => { c.icloud![0].refused_once_at = new Date(Date.now() - 16 * 60_000).toISOString(); });
+    await assert.rejects(listICloud(t.hub, ACCOUNT), (e: any) => e.status === 422);
+    assert.equal(seen.connects, 2);
+    seen.connects = 1; // counted from here as before: one sign-in, then none on its own
     let view = t.hub.connections.view().icloud.accounts[0];
     assert.equal(view.last_error, REFUSED);
     assert.ok(t.hub.connections.get().icloud?.[0].refused_at, "the refusal is kept");
@@ -382,14 +392,17 @@ test("icloud: a refused password stops the hub signing in on its own, until Read
     assert.equal(t.hub.connections.get().icloud?.[0].refused_at ?? null, null);
     await listICloud(t.hub, ACCOUNT);
     assert.equal(seen.connects, 2);
-    // A refusal while reading stops it the same way, and linking again with a new password clears it.
+    // Two refusals while reading stop it the same way, and linking again with a new password clears it.
     seen = fakeICloud([], { password: "zzzz-zzzz-zzzz-zzzz" });
+    await assert.rejects(readICloud(t.hub, ACCOUNT, "7:1:INBOX"), (e: any) => e.status === 422);
+    assert.ok(t.hub.connections.get().icloud?.[0].refused_once_at);
     await assert.rejects(readICloud(t.hub, ACCOUNT, "7:1:INBOX"), (e: any) => e.status === 422);
     await assert.rejects(listICloud(t.hub, ACCOUNT), (e: any) => e.status === 409);
     await linkICloud(t.hub, { email: EMAIL, password: "zzzz-zzzz-zzzz-zzzz" });
     view = t.hub.connections.view().icloud.accounts[0];
     assert.equal(view.last_error, null);
     assert.equal(t.hub.connections.get().icloud?.[0].refused_at ?? null, null);
+    assert.equal(t.hub.connections.get().icloud?.[0].refused_once_at ?? null, null);
   } finally { done(t); }
 });
 

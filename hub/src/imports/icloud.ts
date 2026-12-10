@@ -83,6 +83,13 @@ export interface ICloudAccount {
    * an Apple Account locked) until the mailbox is linked again or the owner presses Read now, which tries once.
    */
   refused_at?: string | null;
+  /**
+   * When the provider first refused a password that had worked (since 2026-12-10). One refusal no longer pauses the
+   * mailbox: Gmail refused a good app password once at night and took it again three minutes later, and the owner was
+   * told to replace it. The hub's own syncs wait REFUSAL_RETRY_MS and try once more; a second refusal in a row pauses
+   * it (`refused_at`), and a sign-in that works clears this.
+   */
+  refused_once_at?: string | null;
   /** Whether its mail is read (Receipts and renewals). Absent is yes: accounts linked before calendars were. */
   mail?: boolean;
   /**
@@ -337,6 +344,32 @@ function saveAccount(hub: Hub, key: string, fields: Partial<ICloudAccount>) {
   });
 }
 
+/** How long the hub's own syncs wait after a first refused sign-in before trying the password once more. */
+export const REFUSAL_RETRY_MS = 15 * 60_000;
+
+/** What a mailbox says while it waits to try a refused password once more. */
+export const refusedOnceText = (a: Partial<ImapAccount>) => `${providerName(a)} turned this mailbox's sign-in away once. The hub tries the same password once more in 15 minutes and asks you for a new one only if it is turned away again.`;
+
+/**
+ * What to save when the provider refuses a mailbox's password: the first refusal in a row only notes when (the hub's
+ * own syncs try again after REFUSAL_RETRY_MS), the second pauses the mailbox until the owner replaces the password or
+ * presses Refresh. Shared with calendar sync, whose refusals count the same.
+ */
+export function refusalFields(a: Pick<ICloudAccount, "refused_once_at"> & Partial<ImapAccount>, now: Date = new Date()): Partial<ICloudAccount> {
+  return a.refused_once_at
+    ? { last_error: refusedText(a), refused_at: now.toISOString(), refused_once_at: null }
+    : { last_error: refusedOnceText(a), refused_once_at: now.toISOString() };
+}
+
+/** Whether the hub's own syncs still wait before trying a once-refused password again (owner actions do not wait). */
+export function waitingAfterRefusal(a: Pick<ICloudAccount, "refused_once_at">, now: Date = new Date()): boolean {
+  return !!a.refused_once_at && now.getTime() - Date.parse(a.refused_once_at) < REFUSAL_RETRY_MS;
+}
+
+/** Saved after a sign-in that worked: a first refusal is forgotten. */
+const signedIn = (a: Pick<ICloudAccount, "refused_at" | "refused_once_at">): Partial<ICloudAccount> =>
+  a.refused_at || a.refused_once_at ? { last_error: null, refused_at: null, refused_once_at: null } : {};
+
 /** The provider's name in the hub's words: iCloud Mail, Gmail, or the server's name. */
 const providerName = (a: Partial<ImapAccount>) => (!a.host ? "iCloud Mail" : a.preset === "gmail" ? "Gmail" : a.host);
 
@@ -510,7 +543,7 @@ export async function linkICloud(hub: Hub, body: Record<string, unknown>, read: 
       // A new password for an account already linked: its switches stay as the owner set them (Receipts off stays off).
       // Only an account whose mail nothing reads (linked for calendars alone, or its mail unlinked) is linked for mail
       // again, as a new one is: Receipts and the Mail screen both.
-      Object.assign(prev, { password, last_error: null, refused_at: null });
+      Object.assign(prev, { password, last_error: null, refused_at: null, refused_once_at: null });
       if (!mailUsed(prev)) { prev.mail = true; delete prev.inbox; }
     } else list.push({ email, password, linked_at: nowIso() });
   });
@@ -559,7 +592,7 @@ export async function linkImap(hub: Hub, body: Record<string, unknown>, read: (a
     if (prev) {
       // As for iCloud (linkICloud): the switches stay as the owner set them, and only an account nothing uses is
       // linked for mail again, as a new one is.
-      Object.assign(prev, { ...acct, last_error: null, refused_at: null });
+      Object.assign(prev, { ...acct, last_error: null, refused_at: null, refused_once_at: null });
       if (smtp) prev.smtp = smtp; else if (smtp === null || preset === "gmail") delete prev.smtp;
       if (!mailUsed(prev)) { prev.mail = true; delete prev.inbox; }
     } else list.push({ ...acct, ...(smtp ? { smtp } : {}), linked_at: nowIso() });
@@ -751,6 +784,7 @@ export async function listICloud(hub: Hub, accountKey: string, now: Date = new D
   const email = accountKey;
   let a = account(hub, accountKey);
   if (a.refused_at && !opts.owner) throw new StoreError(409, refusedText(a));
+  if (!opts.owner && waitingAfterRefusal(a, now)) throw new StoreError(503, refusedOnceText(a));
   if (a.listed_to && a.query !== SEARCH_ID) {
     // Mail an older Google sign-in queued (named by its Gmail id, no colon) stays queued: a new search finds only mail
     // after that sign-in's last listing (sinceHandover), so it would not come back.
@@ -777,14 +811,14 @@ export async function listICloud(hub: Hub, accountKey: string, now: Date = new D
     });
   } catch (e) {
     const f = failure(e);
-    if (f instanceof ICloudRefused) saveAccount(hub, email, { last_sync: nowIso(), last_error: refusedText(a), refused_at: nowIso() });
+    if (f instanceof ICloudRefused) saveAccount(hub, email, { last_sync: nowIso(), ...refusalFields(a) });
     else saveAccount(hub, email, { last_sync: nowIso(), last_error: f.message });
     throw f;
   }
   const insert = hub.db.prepare("INSERT OR IGNORE INTO mail (account, id, state) VALUES (?, ?, 'queued')");
   let queued = 0;
   hub.db.transaction(() => { for (const id of ids) queued += insert.run(accountKey, id).changes; }).immediate();
-  saveAccount(hub, email, { listed_to: now.toISOString(), query: SEARCH_ID, last_sync: nowIso(), last_error: null, refused_at: null });
+  saveAccount(hub, email, { listed_to: now.toISOString(), query: SEARCH_ID, last_sync: nowIso(), last_error: null, refused_at: null, refused_once_at: null });
   return { listed: ids.length, queued };
 }
 
@@ -904,7 +938,7 @@ export async function readICloud(hub: Hub, accountKey: string, id: string): Prom
       message_id: env.messageId,
     };
   }).catch((e) => {
-    if (e instanceof ICloudRefused) saveAccount(hub, email, { last_sync: nowIso(), last_error: refusedText(a), refused_at: nowIso() });
+    if (e instanceof ICloudRefused) saveAccount(hub, email, { last_sync: nowIso(), ...refusalFields(a) });
     throw e;
   });
 }
@@ -1106,6 +1140,7 @@ export async function listInboxICloud(hub: Hub, accountKey: string, since: Date,
   const email = accountKey;
   const a = account(hub, accountKey);
   if (a.refused_at && !opts.owner) throw new StoreError(409, refusedText(a));
+  if (!opts.owner && waitingAfterRefusal(a)) throw new StoreError(503, refusedOnceText(a));
   let present: string[] | null = null;
   let seen: string[] | null = null;
   let flagged: string[] | null = null;
@@ -1228,10 +1263,10 @@ export async function listInboxICloud(hub: Hub, accountKey: string, since: Date,
     });
   } catch (e) {
     const f = failure(e);
-    if (f instanceof ICloudRefused) saveAccount(hub, email, { last_error: refusedText(a), refused_at: nowIso() });
+    if (f instanceof ICloudRefused) saveAccount(hub, email, refusalFields(a));
     throw f;
   }
-  if (a.refused_at) saveAccount(hub, email, { last_error: null, refused_at: null });
+  if (a.refused_at || a.refused_once_at) saveAccount(hub, email, signedIn(a));
   return { present, seen, flagged, doneFlags, mails, moved, more, refs, ...(sentAt ? { sentAt } : {}) };
 }
 
@@ -1254,7 +1289,7 @@ export async function originalICloud(hub: Hub, accountKey: string, id: string): 
     m.text = readingText(plain, html);
     return { at: m.at, from: m.from, reply_to: m.reply_to, subject: m.subject, text: m.text };
   }).catch((e) => {
-    if (e instanceof ICloudRefused) saveAccount(hub, email, { last_error: refusedText(a), refused_at: nowIso() });
+    if (e instanceof ICloudRefused) saveAccount(hub, email, refusalFields(a));
     throw e;
   });
 }
@@ -1385,7 +1420,7 @@ export async function attachmentsICloud(hub: Hub, accountKey: string, ref: MoveR
     }
     return list;
   }).catch((e) => {
-    if (e instanceof ICloudRefused) saveAccount(hub, email, { last_error: refusedText(a), refused_at: nowIso() });
+    if (e instanceof ICloudRefused) saveAccount(hub, email, refusalFields(a));
     throw e;
   });
 }
@@ -1407,7 +1442,7 @@ export async function recipientsICloud(hub: Hub, accountKey: string, ref: MoveRe
     const withRefs = await c.fetchOne(kept.uid, { envelope: true, bodyStructure: true, internalDate: true, headers: ["references"] }, { uid: true });
     return { to: (env.to ?? []).slice(0, 50).map(mailAddress), cc: (env.cc ?? []).slice(0, 50).map(mailAddress), bcc: (env.bcc ?? []).slice(0, 50).map(mailAddress), answers: withRefs ? answers(withRefs) : [], in_reply_to: bareId(env.inReplyTo), files: attachmentParts(kept.msg.bodyStructure) };
   }).catch((e) => {
-    if (e instanceof ICloudRefused) saveAccount(hub, email, { last_error: refusedText(a), refused_at: nowIso() });
+    if (e instanceof ICloudRefused) saveAccount(hub, email, refusalFields(a));
     throw e;
   });
 }
@@ -1423,7 +1458,7 @@ export async function unsubscribeHeadersICloud(hub: Hub, accountKey: string, ref
     const m = await c.fetchOne(kept.uid, { envelope: true, bodyStructure: true, internalDate: true, headers: ["list-unsubscribe", "list-unsubscribe-post"] }, { uid: true });
     return m ? { header: headerValue(m.headers, "list-unsubscribe"), post: headerValue(m.headers, "list-unsubscribe-post") } : null;
   }).catch((e) => {
-    if (e instanceof ICloudRefused) saveAccount(hub, email, { last_error: refusedText(a), refused_at: nowIso() });
+    if (e instanceof ICloudRefused) saveAccount(hub, email, refusalFields(a));
     throw e;
   });
 }
@@ -1447,7 +1482,7 @@ export async function attachmentICloud(hub: Hub, accountKey: string, ref: MoveRe
     if (!bytes) throw new StoreError(413, "This attachment is too big to download here (more than 25 MB). Open the mail in your mail app for it.");
     return { name: x.name, bytes };
   }).catch((e) => {
-    if (e instanceof ICloudRefused) saveAccount(hub, email, { last_error: refusedText(a), refused_at: nowIso() });
+    if (e instanceof ICloudRefused) saveAccount(hub, email, refusalFields(a));
     throw e;
   });
 }
@@ -1539,7 +1574,7 @@ export async function listFoldersICloud(hub: Hub, accountKey: string, since: Dat
       out.push({ path: f.path, role: f.role, name: f.name, present: uids.map(id), seen: read.map(id), mails, more: cut || fresh.length > FOLDER_NEW_MAX });
     }
   }).catch((e) => {
-    if (e instanceof ICloudRefused) saveAccount(hub, email, { last_error: refusedText(a), refused_at: nowIso() });
+    if (e instanceof ICloudRefused) saveAccount(hub, email, refusalFields(a));
     // The connection's own time limit ended the listing in the middle of a folder (one mail took longer than the
     // margin above): the folders read before it stand, and the others are named as not read, so nothing kept of them
     // is taken for gone.
@@ -1598,7 +1633,7 @@ export async function moveToICloud(hub: Hub, accountKey: string, refs: MoveRef[]
       }
     }
   }).catch((e) => {
-    if (e instanceof ICloudRefused) saveAccount(hub, email, { last_error: refusedText(a), refused_at: nowIso() });
+    if (e instanceof ICloudRefused) saveAccount(hub, email, refusalFields(a));
     throw e;
   });
   return out;
@@ -1647,7 +1682,7 @@ export async function moveICloud(hub: Hub, accountKey: string, refs: MoveRef[], 
       out.set(r.id, uid && moved.uidValidity !== undefined ? messageId(moved.uidValidity, uid, dest.path) : `moved:${r.id}`);
     }
   }).catch((e) => {
-    if (e instanceof ICloudRefused) saveAccount(hub, email, { last_error: refusedText(a), refused_at: nowIso() });
+    if (e instanceof ICloudRefused) saveAccount(hub, email, refusalFields(a));
     throw e;
   });
   return out;
@@ -1697,7 +1732,7 @@ async function setFlagICloud(hub: Hub, accountKey: string, refs: MoveRef[], flag
     }
     return out;
   }).catch((e) => {
-    if (e instanceof ICloudRefused) saveAccount(hub, email, { last_error: refusedText(a), refused_at: nowIso() });
+    if (e instanceof ICloudRefused) saveAccount(hub, email, refusalFields(a));
     throw e;
   });
 }
@@ -1734,7 +1769,7 @@ export async function saveDraftICloud(hub: Hub, accountKey: string, raw: Buffer)
     if (!put) throw new StoreError(502, `${providerName(a)} did not take the draft.`);
     return { id: put.uid && put.uidValidity !== undefined ? messageId(put.uidValidity, put.uid, drafts.path) : null, folder: drafts.path };
   }).catch((e) => {
-    if (e instanceof ICloudRefused) saveAccount(hub, email, { last_error: refusedText(a), refused_at: nowIso() });
+    if (e instanceof ICloudRefused) saveAccount(hub, email, refusalFields(a));
     throw e;
   });
 }
@@ -1768,7 +1803,7 @@ export async function saveSentICloud(hub: Hub, accountKey: string, raw: Buffer):
     if (!put) throw new StoreError(502, `${providerName(a)} did not take the copy for Sent.`);
     return { id: put.uid && put.uidValidity !== undefined ? messageId(put.uidValidity, put.uid, sent.path) : null, folder: sent.path };
   }).catch((e) => {
-    if (e instanceof ICloudRefused) saveAccount(hub, email, { last_error: refusedText(a), refused_at: nowIso() });
+    if (e instanceof ICloudRefused) saveAccount(hub, email, refusalFields(a));
     throw e;
   });
 }
