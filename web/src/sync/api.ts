@@ -754,6 +754,11 @@ export class HubClient {
     return this.req<{ session_id: string; started: boolean }>("POST", `/monitors/${encodeURIComponent(id)}/propose`, {});
   }
 
+  /** This hub's own backup needs a look: the same kind of chat, starting from what failed. */
+  hubBackupPropose() {
+    return this.req<{ session_id: string; started: boolean }>("POST", "/ops/hub-backup/propose", {});
+  }
+
   /** Runs the check now; returns the updated monitor. */
   monitorCheck(id: string) {
     return this.req<Entity>("POST", `/monitors/${encodeURIComponent(id)}/check`, {});

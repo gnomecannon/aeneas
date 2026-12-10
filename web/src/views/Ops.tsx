@@ -146,8 +146,9 @@ export function Ops({ focus: asked }: { focus?: string | null }) {
   );
 }
 
-/** Propose a fix: the hub starts (or reopens) a chat where the assistant finds the cause and proposes one change to approve. */
-export function ProposeFix({ monitorId, sensor, className = "small" }: { monitorId?: string; sensor?: string; className?: string }) {
+/** Propose a fix: the hub starts (or reopens) a chat where the assistant finds the cause and proposes one change to approve.
+ * For a check that is down (`monitorId`), a reading that alerts (`sensor`) or this hub's own backup (`hubBackup`). */
+export function ProposeFix({ monitorId, sensor, hubBackup = false, className = "small" }: { monitorId?: string; sensor?: string; hubBackup?: boolean; className?: string }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const propose = async () => {
@@ -156,7 +157,7 @@ export function ProposeFix({ monitorId, sensor, className = "small" }: { monitor
     setBusy(true);
     setErr("");
     try {
-      const r = monitorId ? await c.monitorPropose(monitorId) : await c.sensorPropose(sensor!);
+      const r = monitorId ? await c.monitorPropose(monitorId) : sensor ? await c.sensorPropose(sensor) : await c.hubBackupPropose();
       go(`/assistant/${r.session_id}`);
     } catch (e) {
       setErr(msg(e));
@@ -195,9 +196,9 @@ export function NeedsALook({ looks, things, onChanged }: { looks: Look[]; things
             {l.detail && <div className="muted small" style={{ overflowWrap: "anywhere" }}>{l.detail}</div>}
             {l.incident && <AckControl inc={l.incident} onChanged={onChanged} />}
           </div>
-          {(l.monitorId || l.sensor) && (
+          {(l.monitorId || l.sensor || l.key === "hub-backup") && (
             <div className="look-fix">
-              <ProposeFix monitorId={l.monitorId} sensor={l.sensor} />
+              <ProposeFix monitorId={l.monitorId} sensor={l.sensor} hubBackup={l.key === "hub-backup"} />
             </div>
           )}
         </div>

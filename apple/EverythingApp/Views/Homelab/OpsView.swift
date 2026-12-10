@@ -370,12 +370,14 @@ struct OpsView: View {
 }
 
 /// Propose a fix: the hub starts (or reopens) a chat where the assistant finds the cause and proposes one change, which
-/// runs only when approved there. For a check that is down (`monitorId`) or a reading that alerts (`sensor`).
+/// runs only when approved there. For a check that is down (`monitorId`), a reading that alerts (`sensor`) or this hub's
+/// own backup (`hubBackup`).
 struct ProposeFixButton: View {
     @EnvironmentObject var engine: SyncEngine
     @EnvironmentObject var model: AppModel
     var monitorId: String? = nil
     var sensor: String? = nil
+    var hubBackup = false
     @State private var busy = false
     @State private var error: String?
 
@@ -398,6 +400,7 @@ struct ProposeFixButton: View {
         do {
             if let monitorId { model.openChat(try await c.proposeMonitorFix(id: monitorId)) }
             else if let sensor { model.openChat(try await c.proposeSensorFix(name: sensor)) }
+            else if hubBackup { model.openChat(try await c.proposeHubBackupFix()) }
         } catch {
             self.error = Homelab.errorText(error)
         }
@@ -519,7 +522,7 @@ struct LookRow: View {
             if let inc = look.incident, let acked { Text(MonitorText.acked(acked, note: inc.string("ack_note"))).font(.caption) }
             if look.monitorId != nil || look.sensor != nil || (look.incident != nil && acked == nil) {
                 HStack(alignment: .top, spacing: 10) {
-                    if look.monitorId != nil || look.sensor != nil { ProposeFixButton(monitorId: look.monitorId, sensor: look.sensor) }
+                    if look.monitorId != nil || look.sensor != nil || look.key == "hub-backup" { ProposeFixButton(monitorId: look.monitorId, sensor: look.sensor, hubBackup: look.key == "hub-backup") }
                     if let inc = look.incident, acked == nil {
                         Button("Acknowledge") { onAck(inc) }.buttonStyle(.themedProminent).controlSize(.small)
                     }

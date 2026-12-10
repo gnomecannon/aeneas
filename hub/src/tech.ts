@@ -11,6 +11,7 @@ import { diaryDay } from "./diary.js";
 import { personalize } from "./profile.js";
 import { errCode } from "./logsafe.js";
 import { foldMachineInfo, readMachineInfo, readTroubleLine, type Category } from "./machineinfo.js";
+import { STORAGE_COPY_RECORD, type HubBackupLine } from "./backup.js";
 
 /**
  * Tech (Module 4 and 6, since 2026-11-19): every check and reading belongs to one thing, so the apps show one card
@@ -231,5 +232,34 @@ export function proposeMonitorFix(hub: Hub, id: string, now: Date = new Date()):
   const profile = hub.profile.get();
   void withPriority("filing", () => hub.ai.chat({ session_id: sid, task_type: "troubleshoot", messages: [{ role: "user", content: personalize(lines.join(" "), profile.name, profile.pet) }], store_as: `${name}${where} is down: ${error}. Find the cause and propose a fix for me to approve.` }))
     .catch((e) => console.error(`[tech] fix for ${m.id}: ${errCode(e)}`));
+  return { session_id: sid, started: true };
+}
+
+/**
+ * This hub's own backup needs a look (Tech's "This hub's backup needs a look", which has no check behind it): as for a
+ * check that is down, the hub starts (or reopens) a troubleshooting chat where the assistant reads what failed on the
+ * hub's machine and proposes one fix to approve. Before 2026-12-10 that row had no Propose a fix at all.
+ */
+export function proposeHubBackupFix(hub: Hub, backup: HubBackupLine[], now: Date = new Date()): { session_id: string; started: boolean } {
+  const bad = backup.filter((l) => !l.ok);
+  if (!bad.length) throw new StoreError(409, "this hub's backups are fine");
+  const sid = `alert-hub-backup-${diaryDay(now).replace(/-/g, "")}`;
+  if (hub.ai.sessions.get(sid)) return { session_id: sid, started: false };
+  if (!hub.ai.available()) throw new StoreError(503, "no model is reachable");
+  const self = loadHosts(hub.cfg).find((h) => h.local) ?? null;
+  const where = self ? ` on ${self.name}, the hub's machine` : " on the hub's machine";
+  const said = bad.map((l) => `${l.label}: ${l.text || "not fine"}${l.at ? ` (last ${at(l.at)})` : ""}`).join("; ");
+  const lines = [
+    `[Hub backup] This hub's own backup needs a look: ${said}.`,
+    `Where they are made: the nightly copy is written by the hub itself into ${hub.cfg.backupDir}. On Linux the copy to storage is the user unit everythingapp-backup.service, started by everythingapp-backup.timer at night (the script deploy/user-backup/backup-to-storage.sh in the hub's folder); it writes how its last run went to ${STORAGE_COPY_RECORD} beside the backups. The live copy is the user unit everythingapp-litestream.service.`,
+    `Find the cause first: run the read-only commands you need${where} yourself, in this reply (systemctl --user status and list-timers for those units, journalctl --user -u <unit> -n 50, the backup folder's listing). They run at once without asking, so never ask {{owner}} before one. A machine restart makes systemd forget a unit's last run: if the journal shows the last run worked, say so and propose nothing.`,
+    "Then propose one fix with run_command: in two or three sentences say what you found and what the fix changes. It waits for {{owner}} to approve it; they approve with one gesture, or reply with something else instead. Never run anything that changes a machine before {{owner}} approves it.",
+    "If no command can fix it (storage is off, a setting somewhere else), say what to do instead and propose no command.",
+  ];
+  hub.ai.sessions.save(sid, "troubleshoot", []);
+  hub.ai.sessions.rename(sid, "Alert: this hub's backup");
+  const profile = hub.profile.get();
+  void withPriority("filing", () => hub.ai.chat({ session_id: sid, task_type: "troubleshoot", messages: [{ role: "user", content: personalize(lines.join(" "), profile.name, profile.pet) }], store_as: `This hub's backup needs a look: ${said}. Find the cause and propose a fix for me to approve.` }))
+    .catch((e) => console.error(`[tech] fix for the hub backup: ${errCode(e)}`));
   return { session_id: sid, started: true };
 }

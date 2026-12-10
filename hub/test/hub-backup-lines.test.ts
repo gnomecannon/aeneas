@@ -49,3 +49,26 @@ test("hub backup lines: nightly copies, a second folder and the Linux services, 
     for (const d of [backups, copies, empty]) fs.rmSync(d, { recursive: true, force: true });
   }
 });
+
+test("hub backup lines: the copy to storage keeps its own record, so a restarted machine does not show it as missing", async () => {
+  // 2026-12-09: the machine restarted, systemd forgot the unit's last run, and Tech said the hub's backup needed a look
+  // with no reason, though the copy had run that night.
+  const backups = folder([["hub-20261113-030000.sqlite.age", "2026-11-13T08:00:00Z"]]);
+  const restarted: Record<string, Awaited<ReturnType<UnitReader>>> = { "everythingapp-backup.service": { load: "loaded", active: "inactive", result: "success", exitedAt: null } };
+  const read = async (u: string) => restarted[u] ?? null;
+  const storage = async () => (await hubBackupLines({ backupDir: backups, backupCopyDir: "" }, NOW, read)).find((l) => l.label === "Copy to storage");
+  try {
+    assert.deepEqual(await storage(), { label: "Copy to storage", ok: false, at: null, text: "no run recorded since this machine restarted" });
+    fs.writeFileSync(path.join(backups, "storage-copy.json"), JSON.stringify({ at: "2026-11-13T08:31:00Z", ok: true, exit: 0 }));
+    assert.deepEqual(await storage(), { label: "Copy to storage", ok: true, at: "2026-11-13T08:31:00.000Z", text: "" });
+    fs.writeFileSync(path.join(backups, "storage-copy.json"), JSON.stringify({ at: "2026-11-13T08:31:00Z", ok: false, exit: 255 }));
+    assert.deepEqual(await storage(), { label: "Copy to storage", ok: false, at: "2026-11-13T08:31:00.000Z", text: "last run failed (exit 255)" });
+    fs.writeFileSync(path.join(backups, "storage-copy.json"), JSON.stringify({ at: "2026-11-11T08:31:00Z", ok: true, exit: 0 }));
+    assert.deepEqual(await storage(), { label: "Copy to storage", ok: false, at: "2026-11-11T08:31:00.000Z", text: "last copy 58 h ago" });
+    // The unit's own newer run wins over an older record.
+    restarted["everythingapp-backup.service"] = { load: "loaded", active: "inactive", result: "success", exitedAt: "2026-11-13T08:40:00.000Z" };
+    assert.deepEqual(await storage(), { label: "Copy to storage", ok: true, at: "2026-11-13T08:40:00.000Z", text: "" });
+    // The backup file listing does not count the record as a backup.
+    assert.equal((await hubBackupLines({ backupDir: backups, backupCopyDir: "" }, NOW, read))[0].text, "1 kept, encrypted");
+  } finally { fs.rmSync(backups, { recursive: true, force: true }); }
+});

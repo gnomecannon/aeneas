@@ -3,7 +3,7 @@ import type { Hub } from "../hub.js";
 import { StoreError } from "../store.js";
 import { ackIncident, history, opsView, runCheck } from "../monitors.js";
 import { hubBackupLines, type HubBackupLine } from "../backup.js";
-import { proposeMonitorFix, techThings } from "../tech.js";
+import { proposeHubBackupFix, proposeMonitorFix, techThings } from "../tech.js";
 
 /** The hub's own backup lines, read at most once a minute: every open Ops screen asks every 30 s. */
 const hubBackupCache = new WeakMap<Hub, { at: number; lines: Promise<HubBackupLine[]> }>();
@@ -20,6 +20,14 @@ export function opsRoutes() {
   const r = new Hono<{ Variables: { hub: Hub } }>();
 
   r.get("/ops", async (c) => c.json({ ...opsView(c.get("hub")), things: techThings(c.get("hub")), hub_backup: await hubBackup(c.get("hub")) }));
+
+  /** This hub's own backup needs a look: the same kind of chat, read fresh rather than from the minute's cache. */
+  r.post("/ops/hub-backup/propose", async (c) => {
+    const hub = c.get("hub");
+    const lines = await hubBackupLines(hub.cfg);
+    hubBackupCache.delete(hub);
+    return c.json(proposeHubBackupFix(hub, lines));
+  });
 
   r.post("/monitors/:id/check", async (c) => c.json(await runCheck(c.get("hub"), c.req.param("id"))));
 

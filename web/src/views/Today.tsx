@@ -491,7 +491,7 @@ function TechCard({ light, looks, watched, open, onToggle, onChanged }: {
                     {/* Acknowledged: when, and the note; the buttons that settle it are for the ones not acknowledged. */}
                     {l.acknowledged && l.incident && <AckControl inc={l.incident} onChanged={onChanged} />}
                     <div className="need-actions">
-                      {!l.acknowledged && (l.monitorId || l.sensor) && <ProposeFix monitorId={l.monitorId} sensor={l.sensor} />}
+                      {!l.acknowledged && (l.monitorId || l.sensor || l.key === "hub-backup") && <ProposeFix monitorId={l.monitorId} sensor={l.sensor} hubBackup={l.key === "hub-backup"} />}
                       {!l.acknowledged && l.incident && <AckControl inc={l.incident} onChanged={onChanged} />}
                       <a className="small" href={l.thing ? `#/hosts/${encodeURIComponent(l.thing)}` : "#/ops"}>Open</a>
                     </div>

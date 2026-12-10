@@ -331,7 +331,7 @@ struct TodayBoardView: View {
     @ViewBuilder
     private func techActions(_ look: TechLook) -> some View {
         if !look.acknowledged {
-            if look.monitorId != nil || look.sensor != nil { ProposeFixButton(monitorId: look.monitorId, sensor: look.sensor) }
+            if look.monitorId != nil || look.sensor != nil || look.key == "hub-backup" { ProposeFixButton(monitorId: look.monitorId, sensor: look.sensor, hubBackup: look.key == "hub-backup") }
             if let inc = look.incident { Button("Acknowledge") { acking = inc }.buttonStyle(.themedProminent) }
         }
         if look.thing.isEmpty {

@@ -74,6 +74,13 @@ extension HubClient {
         return try await post(path, [String: String](), as: R.self).session_id
     }
 
+    /// `POST /ops/hub-backup/propose`: this hub's own backup needs a look. The same kind of chat, starting from what
+    /// failed; the hub answers 409 when its backups are fine.
+    public func proposeHubBackupFix() async throws -> String {
+        struct R: Decodable { var session_id: String }
+        return try await post("ops/hub-backup/propose", [String: String](), as: R.self).session_id
+    }
+
     /// `GET /sensors/:name/csv?days=`: `at,value,unit` rows as text.
     public func sensorCSV(name: String, days: Int = 30) async throws -> String {
         let path = "sensors/\(name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? name)/csv"

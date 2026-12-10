@@ -274,6 +274,19 @@ export function listBackups(backupDir: string): BackupInfo[] {
   return out.sort((a, b) => b.file.localeCompare(a.file));
 }
 
+/**
+ * The copy to storage's own record of its last run, `storage-copy.json` beside the backups, written by
+ * deploy/user-backup/backup-to-storage.sh: `{ at, ok, exit }`. Null when there is none or it cannot be read.
+ */
+export const STORAGE_COPY_RECORD = "storage-copy.json";
+export function readStorageCopyRecord(backupDir: string): { at: string; ok: boolean; exit?: number } | null {
+  try {
+    const r = JSON.parse(fs.readFileSync(path.join(backupDir, STORAGE_COPY_RECORD), "utf8")) as { at?: unknown; ok?: unknown; exit?: unknown };
+    if (typeof r.at !== "string" || !Number.isFinite(Date.parse(r.at)) || typeof r.ok !== "boolean") return null;
+    return { at: new Date(r.at).toISOString(), ok: r.ok, ...(typeof r.exit === "number" ? { exit: r.exit } : {}) };
+  } catch { return null; }
+}
+
 /** One line about the hub's own backups on Ops, beside the backed up machines: what, whether it is fine, and when. */
 export interface HubBackupLine { label: string; ok: boolean; at?: string | null; text: string }
 
@@ -312,8 +325,16 @@ export async function hubBackupLines(cfg: { backupDir: string; backupCopyDir: st
   }
   const storage = await readUnit("everythingapp-backup.service");
   if (storage?.load === "loaded") {
-    const failed = !!storage.result && storage.result !== "success";
-    lines.push({ label: "Copy to storage", ok: !failed && fresh(storage.exitedAt), at: storage.exitedAt ?? null, text: failed ? `last run failed (${storage.result})` : "" });
+    // systemd forgets a unit's last run when the machine restarts, and the copy then showed as missing with no reason
+    // (2026-12-09): the script's own record beside the backups says when it last ran and how, whichever is newer.
+    const rec = readStorageCopyRecord(cfg.backupDir);
+    let at = storage.exitedAt ?? null;
+    let failure = !!storage.result && storage.result !== "success" ? storage.result : null;
+    if (rec && (!at || Date.parse(rec.at) > Date.parse(at))) { at = rec.at; failure = rec.ok ? null : `exit ${rec.exit ?? "code unknown"}`; }
+    const ok = !failure && fresh(at);
+    const hours = at ? Math.round((now.getTime() - Date.parse(at)) / 3600_000) : 0;
+    const text = failure ? `last run failed (${failure})` : ok ? "" : at ? `last copy ${hours} h ago` : "no run recorded since this machine restarted";
+    lines.push({ label: "Copy to storage", ok, at, text });
   }
   const live = await readUnit("everythingapp-litestream.service");
   if (live?.load === "loaded") lines.push({ label: "Live copy", ok: live.active === "active", text: live.active === "active" ? "running" : `not running (${live.active ?? "unknown"})` });
