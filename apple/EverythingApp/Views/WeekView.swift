@@ -121,7 +121,7 @@ struct WeekView: View {
             if let key = fixingKey { AccountFixSheet(key: key) }
         }
         .task(id: LocalPlanner.dateString(weekStart)) { await reload() }
-        .refreshable { await engine.sync(); await reload() }
+        .refreshable { await engine.sync(); await EventMirrorSync.shared.refreshNow(); await reload() }
         // Only changes to what the week shows reload it, as on Today. Every change fetched the week again, Ops's fresh
         // monitors every 30 s among them.
         .onReceive(engine.$entities.map(TodayView.signature).removeDuplicates()) { _ in

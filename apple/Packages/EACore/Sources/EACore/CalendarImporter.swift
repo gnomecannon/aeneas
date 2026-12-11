@@ -327,7 +327,10 @@ public final class CalendarImporter: ObservableObject {
     public func scheduleBackgroundRefresh() {
         guard hourly == nil else { return }
         hourly = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { _ in
-            Task { @MainActor in await CalendarImporter.shared.runIfReady(reason: "hourly") }
+            Task { @MainActor in
+                await CalendarImporter.shared.runIfReady(reason: "hourly")
+                await EventMirrorSync.shared.runIfReady(reason: "hourly")
+            }
         }
     }
     #else

@@ -98,6 +98,12 @@ describe("Tech things", () => {
     ]);
   });
 
+  it("says how much room a disk has when the hub knows its size", () => {
+    const nas: Thing = { name: "nas", label: "nas", kind: "machine", monitors: [], sensors: ["nas.disk.share-cachedev1-data.used"], reachable: true, os: "linux" };
+    const data = sensor("nas.disk.share-cachedev1-data.used", { last_value: 59, max: 90, size: { used: 2147843710976, free: 1472351158272, total: 3620748517376 } });
+    expect(machineBars(nas, new Map([[data.name, data]])).map((b) => [b.label, b.text])).toEqual([["Data volume 1", "1.5 TB free of 3.6 TB"]]);
+  });
+
   it("lists what needs a look: one row per incident, silent or out of bounds readings, the hub's backup", () => {
     const things = [core, deskPc, pve2, garage];
     const inc = ent("i1", "incident", { monitor_id: "x1", name: "pve2 Proxmox", opened_at: "2026-11-19T20:00:00Z", last_error: "no connection within 5 s" });

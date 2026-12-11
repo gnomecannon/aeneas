@@ -1,4 +1,4 @@
-import { readingLabel, type Entity } from "@everythingapp/shared";
+import { diskSpace, readingLabel, type Entity } from "@everythingapp/shared";
 import type { SensorRow } from "../sync/api";
 import { sensorState } from "./body";
 import { monitorState, type HubBackupLine, type IncidentF, type MonitorF, type OpsMonitor } from "./ops";
@@ -119,7 +119,7 @@ export function checksLine(t: Thing, monitors: Map<string, OpsMonitor>): string 
 }
 
 /** A reading as people say it ("Disk P:", "Garage freezer"): shared with the hub, which writes it into History. */
-export { readingLabel };
+export { readingLabel, diskSpace };
 
 /** A reading's value in words: a pool's health reads healthy or degraded, the rest "90.3 %". */
 export function readingValue(s: Pick<SensorRow, "name" | "last_value" | "unit">): string {
@@ -134,7 +134,8 @@ export interface Bar { label: string; value: number; tone: Tone; text: string }
 /** A machine card's bars: CPU, memory and its fullest disk or pool, those it reports. */
 export function machineBars(t: Thing, sensors: Map<string, SensorRow>): Bar[] {
   const rows = t.sensors.map((n) => sensors.get(n)).filter((s): s is SensorRow => !!s && s.last_value != null);
-  const bar = (s: SensorRow, label?: string): Bar => ({ label: label ?? readingLabel(s.name, t.name), value: Math.max(0, Math.min(100, s.last_value!)), tone: alerting(s) ? "danger" : "ok", text: readingValue(s) });
+  // A disk whose size the hub knows says how much room is left; the bar shows how full it is.
+  const bar = (s: SensorRow, label?: string): Bar => ({ label: label ?? readingLabel(s.name, t.name), value: Math.max(0, Math.min(100, s.last_value!)), tone: alerting(s) ? "danger" : "ok", text: diskSpace(s.size) ?? readingValue(s) });
   const out: Bar[] = [];
   const by = (re: RegExp) => rows.find((s) => re.test(s.name));
   const cpu = by(/\.cpu\.used$/);

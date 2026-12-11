@@ -2,7 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { makeHub } from "./helpers.js";
 import { execFile } from "node:child_process";
-import { hostScript, parseHostOutput, sensorHosts, storeHostValues, worthKeeping } from "../src/hostsensors.js";
+import fs from "node:fs";
+import path from "node:path";
+import { hostScript, hostSensorTick, parseHostOutput, parseHostReport, sensorHosts, storeHostValues, worthKeeping } from "../src/hostsensors.js";
+import { diskSpace, readingLabel } from "@everythingapp/shared";
 import { readingsSince, sensorByName } from "../src/sensors.js";
 import type { Host } from "../src/ai/hosts.js";
 
@@ -67,6 +70,46 @@ test("host values make sensors with thresholds, alert on a full disk or a degrad
     assert.equal(storeHostValues(t.hub, "core", [value(99)], at(30)), 1);
     assert.equal(storeHostValues(t.hub, "core", [value(99.2)], at(95)), 1, "an hour after the last reading");
     assert.deepEqual(readingsSince(t.hub, "core.disk.mnt-b.used", at(-1)).map((p) => p.value), [97, 97.5, 99, 99.2]);
+  } finally { t.cleanup(); }
+});
+
+/** A QNAP's report: its data volume beside the firmware's own small areas, as its df lists them (1.0.40). */
+const NAS_OUT = [
+  "cpu 2.4", "mem 71.8",
+  "disk /mnt/HDA_ROOT 36", "size 180128 314572 505300 /mnt/HDA_ROOT",
+  "disk /mnt/pool1 0", "size 232 360296 360528 /mnt/pool1",
+  "disk /share/CACHEDEV1_DATA 59", "size 2097503624 1437842928 3535887224 /share/CACHEDEV1_DATA",
+  "disk /mnt/ext 72", "size 306300 120360 426660 /mnt/ext",
+  "disk /mnt/ext/opt/FileStation6 47", "size 25752 29528 55280 /mnt/ext/opt/FileStation6",
+].join("\n");
+
+test("a disk's size comes with its reading, and a NAS's small system areas are left out", () => {
+  const r = parseHostReport("nas", NAS_OUT);
+  assert.deepEqual(r.values.map((v) => v.name), ["nas.cpu.used", "nas.memory.used", "nas.disk.share-cachedev1-data.used"]);
+  assert.deepEqual(r.small, ["nas.disk.mnt-hda-root.used", "nas.disk.mnt-pool1.used", "nas.disk.mnt-ext.used", "nas.disk.mnt-ext-opt-filestation6.used"]);
+  const data = r.values[2];
+  assert.deepEqual(data.size, { used: 2097503624 * 1024, free: 1437842928 * 1024, total: 3535887224 * 1024 });
+  assert.equal(readingLabel(data.name, "nas"), "Data volume 1");
+  assert.equal(readingLabel("box.disk.volume2.used", "box"), "Volume 2");
+  assert.equal(diskSpace(data.size), "1.5 TB free of 3.6 TB");
+  // A pool says its bytes; a script from before 1.0.40 (no size lines) still reads, with no size.
+  const pool = parseHostReport("core", "pool vault\t24\tONLINE\t4000000000000\t960000000000\t3040000000000\n").values[0];
+  assert.deepEqual(pool.size, { used: 960000000000, free: 3040000000000, total: 4000000000000 });
+  assert.equal(parseHostReport("laptop", "disk / 90\n").values[0].size, undefined);
+});
+
+test("a NAS's small system areas lose their sensors and the data volume keeps its size", async () => {
+  const t = makeHub();
+  try {
+    fs.writeFileSync(path.join(t.dir, "hosts.json"), JSON.stringify([{ name: "nas", ssh: "jamie@10.0.0.6" }]));
+    // Sensors from before 1.0.40, when the system areas were read as disks.
+    storeHostValues(t.hub, "nas", parseHostOutput("nas", NAS_OUT.split("\n").filter((l) => !l.startsWith("size")).join("\n")), new Date("2026-12-10T09:00:00Z"));
+    assert.ok(sensorByName(t.hub, "nas.disk.mnt-ext.used"));
+    const run = async () => ({ code: 0, stdout: NAS_OUT, stderr: "" });
+    await hostSensorTick(t.hub, run as never, new Date("2026-12-10T10:00:00Z"));
+    for (const n of ["nas.disk.mnt-ext.used", "nas.disk.mnt-hda-root.used", "nas.disk.mnt-pool1.used", "nas.disk.mnt-ext-opt-filestation6.used"]) assert.equal(sensorByName(t.hub, n), null, n);
+    const data = sensorByName(t.hub, "nas.disk.share-cachedev1-data.used")!;
+    assert.equal(diskSpace(data.fields.size as never), "1.5 TB free of 3.6 TB", "the size is kept even when the percent did not move");
   } finally { t.cleanup(); }
 });
 

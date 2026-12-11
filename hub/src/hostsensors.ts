@@ -26,8 +26,19 @@ const STALE_MINUTES = 7 * 24 * 60;
 /** Room for a Proxmox host, which reads each of its virtual machines too. */
 const TIMEOUT_MS = 45_000;
 
-/** `location`: a guest's own name, for a reading of a virtual machine or container read through its Proxmox host. */
-export interface HostValue { name: string; value: number; unit: string; location?: string }
+/** Bytes on a disk or pool: used, free and the whole. */
+export interface DiskSize { used: number; free: number; total: number }
+/**
+ * `location`: a guest's own name, for a reading of a virtual machine or container read through its Proxmox host.
+ * `size`: a disk's or pool's size, when the script says it.
+ */
+export interface HostValue { name: string; value: number; unit: string; location?: string; size?: DiskSize }
+
+/**
+ * Smaller than this is a system area, not storage: a QNAP lists its firmware's own partitions (/mnt/HDA_ROOT,
+ * /mnt/ext, /mnt/pool1, a few hundred MB each) beside its data volume, and they read as disks that say nothing.
+ */
+export const MIN_DISK_BYTES = 1024 ** 3;
 interface Spec { unit: string; min?: number; max?: number; band: number }
 
 /** Thresholds and the change worth a reading, by what the value is (the last part of the sensor name). */
@@ -54,17 +65,33 @@ const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(
 
 /** Values from a script's output, named `<host>.<thing>`. Lines it does not know are ignored. */
 export function parseHostOutput(host: string, out: string): HostValue[] {
+  return parseHostReport(host, out).values;
+}
+
+const kib = (x: string | undefined) => { const n = Number(x); return Number.isFinite(n) && n >= 0 ? n * 1024 : NaN; };
+const sizeOf = (used: number, free: number, total: number): DiskSize | undefined =>
+  [used, free, total].every(Number.isFinite) && total > 0 ? { used, free, total } : undefined;
+
+/**
+ * A script's output as values, with each disk's and pool's size where the script gives it (`size` lines and the
+ * pool line's bytes). `small`: the disks left out for being under MIN_DISK_BYTES, whose sensors go (`dropSmallDisks`).
+ */
+export function parseHostReport(host: string, out: string): { values: HostValue[]; small: string[] } {
   const values: HostValue[] = [];
-  const add = (name: string, value: number) => { if (Number.isFinite(value)) values.push({ name: `${host}.${name}`, value, unit: specFor(name).unit }); };
+  const add = (name: string, value: number, size?: DiskSize) => { if (Number.isFinite(value)) values.push({ name: `${host}.${name}`, value, unit: specFor(name).unit, ...(size ? { size } : {}) }); };
   const counts = new Map<string, number>();
+  const sizes = new Map<string, DiskSize>();
+  const disk = (mount: string) => `disk.${mount === "/" ? "root" : slug(mount)}.used`;
   for (const raw of out.split(/\r?\n/)) {
     const line = raw.trim();
     const [tag, ...rest] = line.split(/\s+/);
     if ((tag === "cpu" || tag === "mem") && rest.length === 1) {
       add(tag === "cpu" ? "cpu.used" : "memory.used", parseFloat(rest[0]));
     } else if (tag === "disk" && rest.length >= 2) {
-      const mount = rest.slice(0, -1).join(" ");
-      add(`disk.${mount === "/" ? "root" : slug(mount)}.used`, parseFloat(rest.at(-1)!));
+      add(disk(rest.slice(0, -1).join(" ")), parseFloat(rest.at(-1)!));
+    } else if (tag === "size" && rest.length >= 4) {
+      const size = sizeOf(kib(rest[0]), kib(rest[1]), kib(rest[2]));
+      if (size) sizes.set(`${host}.${disk(rest.slice(3).join(" "))}`, size);
     } else if (tag === "temp" && rest.length === 2) {
       const kind = rest[0] === "nvme" ? "nvme" : "cpu";
       const n = counts.get(kind) ?? 0;
@@ -77,11 +104,35 @@ export function parseHostOutput(host: string, out: string): HostValue[] {
       if (total > 0) add(`gpu${index}.vram`, Math.round((1000 * used) / total) / 10);
     } else if (tag === "pool" && rest.length >= 3) {
       const name = slug(rest[0]);
-      add(`zfs.${name}.pool`, parseFloat(rest[1]));
+      const [total, used, free] = rest.slice(3, 6).map(Number);
+      add(`zfs.${name}.pool`, parseFloat(rest[1]), rest.length >= 6 ? sizeOf(used, free, total) : undefined);
       add(`zfs.${name}.healthy`, rest[2] === "ONLINE" ? 1 : 0);
     }
   }
-  return values;
+  const small: string[] = [];
+  const kept = values.filter((v) => {
+    const size = sizes.get(v.name);
+    if (!size) return true;
+    if (size.total < MIN_DISK_BYTES) { small.push(v.name); return false; }
+    v.size = size;
+    return true;
+  });
+  return { values: kept, small };
+}
+
+/**
+ * The sensors of disks a machine now reports as too small to be storage (`parseHostReport`'s `small`) go: made by the
+ * hub for that machine, they would otherwise go stale and alert. Returns how many went.
+ */
+export function dropSmallDisks(hub: Hub, host: string, small: string[]): number {
+  let n = 0;
+  for (const raw of small) {
+    const s = sensorByName(hub, sensorName(raw));
+    if (!s || s.deleted_at || s.fields.location !== host) continue;
+    hub.store.patch(s.id, { deleted_at: new Date().toISOString() });
+    n++;
+  }
+  return n;
 }
 
 export interface Guest { name: string; vmid: number; state: string; container: boolean; os?: string }
@@ -101,8 +152,8 @@ export function parseGuests(out: string): { guests: Guest[]; values: HostValue[]
   const guests: Guest[] = [];
   const values: HostValue[] = [];
   const byId = new Map<number, Guest>();
-  const add = (guest: string, thing: string, value: number) => {
-    if (Number.isFinite(value)) values.push({ name: `${guest}.${thing}`, value, unit: specFor(thing).unit, location: guest });
+  const add = (guest: string, thing: string, value: number, size?: DiskSize) => {
+    if (Number.isFinite(value)) values.push({ name: `${guest}.${thing}`, value, unit: specFor(thing).unit, location: guest, ...(size ? { size } : {}) });
   };
   for (const raw of out.split(/\r?\n/)) {
     const line = raw.trim();
@@ -128,7 +179,7 @@ export function parseGuests(out: string): { guests: Guest[]; values: HostValue[]
         const d = guestMount(fs.mountpoint);
         if (seen.has(d)) continue;
         seen.add(d);
-        add(g.name, `disk.${d}.used`, pct(used, total));
+        add(g.name, `disk.${d}.used`, pct(used, total), sizeOf(used, Math.max(0, total - used), total));
       }
     } else if (line.startsWith("pveos ")) {
       const m = /^pveos (\d+) (.*)$/.exec(line);
@@ -147,7 +198,7 @@ export function parseGuests(out: string): { guests: Guest[]; values: HostValue[]
         if (g.state !== "running") continue;
         if (typeof c.cpu === "number") add(g.name, "cpu.used", Math.round(c.cpu * 1000) / 10);
         if (c.maxmem > 0) add(g.name, "memory.used", pct(Number(c.mem), Number(c.maxmem)));
-        if (c.maxdisk > 0) add(g.name, "disk.root.used", pct(Number(c.disk), Number(c.maxdisk)));
+        if (c.maxdisk > 0) add(g.name, "disk.root.used", pct(Number(c.disk), Number(c.maxdisk)), sizeOf(Number(c.disk), Math.max(0, Number(c.maxdisk) - Number(c.disk)), Number(c.maxdisk)));
       }
     }
   }
@@ -190,7 +241,10 @@ export function storeHostValues(hub: Hub, host: string, values: HostValue[], now
         const s = specFor(v.name);
         sensor = hub.store.create("sensor", { name: v.name, unit: s.unit, location: v.location ?? host, alert: true, stale_minutes: STALE_MINUTES, ...(s.min !== undefined ? { min: s.min } : {}), ...(s.max !== undefined ? { max: s.max } : {}) });
       }
-      if (!worthKeeping(sensor, v, now)) continue;
+      // A disk's size goes with the reading kept, or at once when the sensor has none yet.
+      const keep = worthKeeping(sensor, v, now);
+      if (v.size && (keep || !sensor.fields.size)) hub.store.patchSilent(sensor.id, { size: v.size });
+      if (!keep) continue;
       recordReading(hub, v.name, { value: v.value, unit: v.unit || undefined, at: now.toISOString() }, now);
       kept++;
     } catch (e) {
@@ -251,7 +305,8 @@ export async function hostSensorTick(hub: Hub, run: SshRunner = sshRunner, now: 
   return Promise.all(hosts.map(async (h) => {
     const { remote, stdin } = hostScript(h.os);
     const r = await (h.local ? localRunner : run)(h.target, remote, stdin, TIMEOUT_MS);
-    const own = parseHostOutput(h.name, r.stdout);
+    const report = parseHostReport(h.name, r.stdout);
+    const own = report.values;
     // Guests the hub also reads directly (added as machines) keep their own readings, not a second set from the host.
     const known = new Set(hosts.flatMap((x) => x.aliases.concat(x.name)));
     const { guests, values: guestValues } = parseGuests(r.stdout);
@@ -270,6 +325,7 @@ export async function hostSensorTick(hub: Hub, run: SshRunner = sshRunner, now: 
     }
     if (before?.read_error) { try { updateMachineInfo(hub, h.name, { read_error: null, read_error_since: null }); } catch { /* kept next time */ } }
     const kept = storeHostValues(hub, h.name, values, now);
+    try { dropSmallDisks(hub, h.name, report.small); } catch (e) { console.error(`[hostsensors] a small disk's sensor was not removed: ${errCode(e)}`); }
     markMissing(hub, h.name, values, now);
     return { host: h.name, values: values.length, kept };
   }));
@@ -299,8 +355,9 @@ export function reportComputer(hub: Hub, deviceId: string, input: { name: string
   const os = parseHostOs(input.output);
   if (os) setMachineOs(hub, name, os, at);
   if (!hub.modules.on("sensors")) return { name, read_by_hub: false, kept: 0 };
-  const values = parseHostOutput(name, input.output);
+  const { values, small } = parseHostReport(name, input.output);
   const kept = storeHostValues(hub, name, values, now);
+  dropSmallDisks(hub, name, small);
   if (values.length) markMissing(hub, name, values, now);
   return { name, read_by_hub: false, kept };
 }

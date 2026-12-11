@@ -263,7 +263,11 @@ public enum Tech {
         if rest == "memory.used" { return "Memory" }
         if let m = groups(#"^disk\.(.+)\.used$"#, rest) {
             if m[0] == "root" { return "Disk /" }
-            return groups("^[a-z]$", m[0]) != nil ? "Disk \(m[0].uppercased()):" : "Disk \(m[0])"
+            if groups("^[a-z]$", m[0]) != nil { return "Disk \(m[0].uppercased()):" }
+            // A QNAP data volume (/share/CACHEDEV1_DATA) and a Synology one (/volume1), as the web says them.
+            if let n = groups(#"^share-cachedev(\d+)-data$"#, m[0]) { return "Data volume \(n[0])" }
+            if let n = groups(#"^volume(\d+)$"#, m[0]) { return "Volume \(n[0])" }
+            return "Disk \(m[0])"
         }
         if let m = groups(#"^cpu(\d*)\.temp$"#, rest) { return "\(nth(m[0].isEmpty ? "0" : m[0], "CPU")) temperature" }
         if let m = groups(#"^nvme(\d+)\.temp$"#, rest) { return "NVMe \(Double(m[0]).map { number($0 + 1) } ?? m[0]) temperature" }
@@ -288,12 +292,18 @@ public enum Tech {
         readingValue(name: sensor.str("name"), value: sensor.number("last_value"), unit: sensor.str("unit"))
     }
 
+    /// How much room a disk or pool has, when the hub knows its size (`size`, since 1.0.40): "1.5 TB free of 3.6 TB".
+    public static func diskSpace(_ sensor: Entity) -> String? {
+        guard case .object(let o)? = sensor.fields["size"], let free = o["free"]?.doubleValue, let total = o["total"]?.doubleValue, total > 0 else { return nil }
+        return "\(Torrents.bytes(free)) free of \(Torrents.bytes(total))"
+    }
+
     /// A machine card's bars: CPU, memory and its fullest disk or pool, those it reports.
     public static func machineBars(_ t: TechThing, sensors: [String: Entity], now: Date = Date()) -> [TechBar] {
         let rows = t.sensors.compactMap { sensors[$0] }.filter { $0.number("last_value") != nil }
         func bar(_ s: Entity, _ label: String? = nil) -> TechBar {
             TechBar(label: label ?? readingLabel(s.str("name"), thing: t.name), value: max(0, min(100, s.number("last_value") ?? 0)),
-                    tone: alerting(s, now: now) ? .danger : .ok, text: readingValue(s))
+                    tone: alerting(s, now: now) ? .danger : .ok, text: diskSpace(s) ?? readingValue(s))
         }
         var out: [TechBar] = []
         if let cpu = rows.first(where: { $0.str("name").hasSuffix(".cpu.used") }) { out.append(bar(cpu)) }

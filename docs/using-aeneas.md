@@ -284,7 +284,10 @@ turns the Apple Calendar module on and asks for calendar access), then open it:
 Switching Calendars off on one device stops only that device; the Apple Calendar module in Settings, Modules stops
 every device.
 
-The Mac app copies at once; the iPhone after about two minutes.
+The Mac app copies at once; the iPhone after about two minutes, and while it stays open it checks again as soon as
+those two minutes are up. Pull down on Today or Week to bring in what is in Apple Calendar now, an event you just made
+there included; it also asks Apple Calendar to fetch new events from your accounts, such as Gmail, which come in a
+few seconds later.
 
 Which calendars are work is one choice for every device (since 1.0.18): tick or untick a calendar on any iPhone, iPad
 or Mac and every device imports the same ones. The first time an updated device runs, the calendars it had ticked

@@ -89,7 +89,7 @@ struct TodayView: View {
         #endif
         .sheet(item: $scheduling) { slot in SchedulePicker(slot: slot, next: today?.next ?? engine.upNext) { await reload() } }
         .task { await reload() }
-        .refreshable { await engine.sync(); await reload() }
+        .refreshable { await engine.sync(); await EventMirrorSync.shared.refreshNow(); await reload() }
         // Only changes to what Today shows reload it. Reacting to every change looped: a reload saves what it
         // fetched, which was itself a change.
         .onReceive(engine.$entities.map(Self.signature).removeDuplicates()) { _ in scheduleReload() }

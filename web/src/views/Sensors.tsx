@@ -6,7 +6,7 @@ import { META } from "../sync/db";
 import { useMeta } from "../sync/hooks";
 import { Chart } from "../components/Chart";
 import { dayPoints, shortDay, timePoints, type Series } from "../lib/dashboard";
-import { readingLabel, readingValue } from "../lib/tech";
+import { diskSpace, readingLabel, readingValue } from "../lib/tech";
 import { usePoll } from "../lib/usePoll";
 import { csvFilename, sensorState, sensorTone } from "../lib/body";
 import { relative } from "../lib/time";
@@ -151,9 +151,10 @@ export function ReadingCard({ s, thing, onSaved }: { s: SensorRow; thing?: strin
         <span className={`chip static tone-${tone}`}>{state}</span>
       </div>
       <div className="big" style={{ marginTop: 4 }}>
-        {readingValue(s)}
+        {readingValue(s)}{s.size ? " used" : ""}
         {s.last_at && <span className="muted small"> {relative(s.last_at)}</span>}
       </div>
+      {diskSpace(s.size) && <div>{diskSpace(s.size)}</div>}
       <ReadingGraph s={s} label={label} />
       <div className="muted small">
         {bounds.length ? `Alerts ${[s.min != null ? `below ${s.min}` : "", s.max != null ? `above ${s.max}` : ""].filter(Boolean).join(" or ")}${s.unit === "%" ? "%" : s.unit ? ` ${s.unit}` : ""}${s.alert === false ? " (alerts off)" : ""}` : "No alert set"}

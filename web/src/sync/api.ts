@@ -1911,6 +1911,8 @@ export interface SensorRow {
   last_at?: string;
   last_value?: number;
   state?: "ok" | "low" | "high" | "stale";
+  /** A disk or pool on a machine: its bytes, when the hub knows them (since 1.0.40). */
+  size?: { used: number; free: number; total: number };
   series_24h: SeriesPoint[];
 }
 

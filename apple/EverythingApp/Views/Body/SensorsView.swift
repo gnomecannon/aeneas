@@ -305,11 +305,13 @@ struct SensorCard: View {
                 if sensor.number("last_value") != nil {
                     // "90.3%", "21.5 C", a pool's "healthy": as the Overview and the web say it.
                     Text(Tech.readingValue(sensor)).font(.system(.largeTitle, design: .rounded).weight(.semibold)).monospacedDigit()
+                    if Tech.diskSpace(sensor) != nil { Text("used").font(.title3.weight(.semibold)) }
                 } else {
                     Text("No reading yet").font(.title3).foregroundStyle(.secondary)
                 }
                 if let at = sensor.date("last_at") { Text(BodyFmt.ago(at)).font(.subheadline).foregroundStyle(.secondary) }
             }
+            if let space = Tech.diskSpace(sensor) { Text(space).font(.body).monospacedDigit() }
 
             if span == .day { chart(lo: lo, hi: hi, state: state) } else { dailyChart(lo: lo, hi: hi, state: state) }
 

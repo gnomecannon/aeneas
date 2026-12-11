@@ -3,6 +3,7 @@ import { MusicProfileFields } from "./music.js";
 import { InvitationFields } from "./invitations.js";
 import { InstantActionFields } from "./instantActions.js";
 import { CaptureLocation, PlaceFields } from "./places.js";
+import { torrentBytes } from "./torrents.js";
 
 // ---------- enums ----------
 export const Kind = z.enum([
@@ -447,6 +448,8 @@ export const SensorFields = z.object({
   last_at: iso.optional(),
   last_value: z.number().optional(),
   state: z.enum(["ok", "low", "high", "stale"]).optional(),
+  /** A disk or pool the hub reads on a machine (since 1.0.40): its size in bytes, as of the last reading kept. */
+  size: z.object({ used: z.number().nonnegative(), free: z.number().nonnegative(), total: z.number().positive() }).optional(),
 });
 
 export const ReadingFields = z.object({
@@ -1384,6 +1387,25 @@ export function peopleInPlans(people: PersonLike[], facts: PersonLike[], plans: 
 }
 
 /**
+ * A disk as people say it, from the slug of where it is mounted: "/" is "Disk /", C: is "Disk C:", a QNAP data volume
+ * (/share/CACHEDEV1_DATA) is "Data volume 1", a Synology one (/volume1) is "Volume 1"; any other is "Disk" and its slug.
+ */
+function diskName(slug: string): string {
+  let m: RegExpExecArray | null;
+  if (slug === "root") return "Disk /";
+  if (/^[a-z]$/.test(slug)) return `Disk ${slug.toUpperCase()}:`;
+  if ((m = /^share-cachedev(\d+)-data$/.exec(slug))) return `Data volume ${m[1]}`;
+  if ((m = /^volume(\d+)$/.exec(slug))) return `Volume ${m[1]}`;
+  return `Disk ${slug}`;
+}
+
+/** How much room a disk or pool has, when the hub knows its size: "1.5 TB free of 3.6 TB". */
+export function diskSpace(size: { used: number; free: number; total: number } | null | undefined): string | null {
+  if (!size || !(size.total > 0)) return null;
+  return `${torrentBytes(size.free)} free of ${torrentBytes(size.total)}`;
+}
+
+/**
  * A reading as people say it (Tech, since 2026-11-19): the machine's own `core.disk.root.used` on core is "Disk /", a
  * board's `garage_freezer` is "Garage freezer". `thing` is the machine or place the reading is on.
  */
@@ -1394,7 +1416,7 @@ export function readingLabel(sensor: string, thing: string): string {
   let m: RegExpExecArray | null;
   if (rest === "cpu.used") return "CPU";
   if (rest === "memory.used") return "Memory";
-  if ((m = /^disk\.(.+)\.used$/.exec(rest))) return m[1] === "root" ? "Disk /" : /^[a-z]$/.test(m[1]) ? `Disk ${m[1].toUpperCase()}:` : `Disk ${m[1]}`;
+  if ((m = /^disk\.(.+)\.used$/.exec(rest))) return diskName(m[1]);
   if ((m = /^cpu(\d*)\.temp$/.exec(rest))) return `${nth(m[1] || "0", "CPU")} temperature`;
   if ((m = /^nvme(\d+)\.temp$/.exec(rest))) return `NVMe ${Number(m[1]) + 1} temperature`;
   if ((m = /^gpu(\d+)\.temp$/.exec(rest))) return `${nth(m[1], "GPU")} temperature`;

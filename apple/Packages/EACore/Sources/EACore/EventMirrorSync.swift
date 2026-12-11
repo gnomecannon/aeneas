@@ -27,6 +27,8 @@ public final class EventMirrorSync: ObservableObject {
     private var debounce: Task<Void, Never>?
     private var running = false
     private var rerun = false
+    /// A pull to refresh asked for this run: events made in Apple Calendar come in without the iPhone's two-minute wait.
+    private var takeNow = false
 
     public init() {}
 
@@ -72,6 +74,17 @@ public final class EventMirrorSync: ObservableObject {
         }
     }
 
+    /// Pull to refresh: asks Apple Calendar to fetch its accounts' changes (a Google or Exchange calendar fetches on
+    /// its own schedule, not at once), and brings in what is there now, new events included, without waiting.
+    /// What the fetch brings later comes in through `EKEventStoreChanged`.
+    public func refreshNow() async {
+        guard hasAccess else { return }
+        takeNow = true
+        await runIfReady(reason: "manual")
+        store.refreshSourcesIfNecessary()
+        await CalendarImporter.shared.runIfReady(reason: "manual")
+    }
+
     public func runNow(reason: String) async {
         guard hasAccess, let provider = engineProvider else { return }
         if running { rerun = true; return }
@@ -87,6 +100,8 @@ public final class EventMirrorSync: ObservableObject {
     }
 
     private func runOnce(engine: SyncEngine, reason: String) async {
+        let manual = takeNow
+        takeNow = false
         // Deleted events are not in the engine's lists; the local store keeps them, and a deletion has to reach
         // Apple Calendar too.
         let deleted = ((try? await engine.store.all(kind: .event, includeDeleted: true)) ?? []).filter { $0.isDeleted }
@@ -190,6 +205,14 @@ public final class EventMirrorSync: ObservableObject {
         // behind the hub lacks an event made in the app whose copy the Mac already put in the calendar, and took
         // that copy for a new event (a second one in the app).
         var adopted = 0, repeating = 0
+        // When something left for its two minutes is due (iOS): an event made in Apple Calendar to bring in, or one
+        // made in the app to add there. Nothing else would run then while the app stays open.
+        var waiting: [Date] = []
+        #if os(iOS)
+        for e in all where !e.isDeleted && EventMirror.appleId(e) == nil {
+            if let t = ISO.date(e.updated_at), t > now.addingTimeInterval(-120) { waiting.append(t.addingTimeInterval(120)) }
+        }
+        #endif
         if hubKeeps {
             // The hub brings the calendars in now: this device's own copies of repeating events go (an empty choice
             // deletes what it imported before), and nothing new is brought in from here.
@@ -201,10 +224,14 @@ public final class EventMirrorSync: ObservableObject {
             let events = engine.list(.event) + ((try? await engine.store.all(kind: .event, includeDeleted: true)) ?? []).filter { $0.isDeleted }
             #if os(macOS)
             let settled: (AppleEvent) -> Bool = { _ in true }
+            _ = manual
             #else
-            let settled: (AppleEvent) -> Bool = { ($0.modified ?? .distantPast) < now.addingTimeInterval(-120) }
+            let settled: (AppleEvent) -> Bool = { manual || ($0.modified ?? .distantPast) < now.addingTimeInterval(-120) }
             #endif
             let found = singleEvents(in: ekCal, now: now)
+            #if os(iOS)
+            if !manual { for a in found where !settled(a) { if let m = a.modified { waiting.append(m.addingTimeInterval(120)) } } }
+            #endif
             for a in EventMirror.adopt(found: found, calendarTitle: ekCal.title, calendarKey: ekCal.info.key, events: events, now: now, settled: settled) {
                 _ = await engine.apply(a.patch)
                 newState[a.patch.id] = a.state
@@ -226,6 +253,7 @@ public final class EventMirrorSync: ObservableObject {
         await DeviceInvitations.shared.run(store: store, engine: engine, work: work, personal: personalCal, now: now)
         state = newState
         lastRun = Date()
+        if let due = waiting.min() { scheduleRun(after: max(1, due.timeIntervalSinceNow + 2)) }
         lastSummary = "\(made) added, \(written) updated, \(moved) moved, \(removed) removed in Calendar; \(plan.patches.count) updated, \(plan.entityDeletes.count) removed, \(adopted) brought in, \(repeating) repeating changes here"
         if made + written + moved + removed + plan.patches.count + plan.entityDeletes.count + adopted + repeating > 0 || lastError != nil {
             Self.log.notice("mirror (\(reason, privacy: .public)): \(self.lastSummary ?? "", privacy: .public)\(self.lastError.map { "; error: " + $0 } ?? "", privacy: .public)")

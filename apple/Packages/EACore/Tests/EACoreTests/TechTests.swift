@@ -79,10 +79,23 @@ final class TechTests: XCTestCase {
         XCTAssertEqual(Tech.targetHost(type: "tls", target: "HTTPS://Example.com:8443"), "example.com")
     }
 
+    func testADiskSaysItsRoomWhenTheHubKnowsItsSize() {
+        let size: JSONValue = .object(["used": .number(2_147_843_710_976), "free": .number(1_472_351_158_272), "total": .number(3_620_748_517_376)])
+        let data = sensor("nas.disk.share-cachedev1-data.used", ["last_value": .number(59), "size": size])
+        XCTAssertEqual(Tech.diskSpace(data), "1.5 TB free of 3.6 TB")
+        XCTAssertNil(Tech.diskSpace(sensor("nas.cpu.used")))
+        let t = TechThing(name: "nas", kind: .machine, monitors: [], sensors: ["nas.disk.share-cachedev1-data.used"])
+        let bars = Tech.machineBars(t, sensors: ["nas.disk.share-cachedev1-data.used": data])
+        XCTAssertEqual(bars.map(\.label), ["Data volume 1"])
+        XCTAssertEqual(bars.map(\.text), ["1.5 TB free of 3.6 TB"])
+    }
+
     func testNamesReadingsAsPeopleSayThem() {
         XCTAssertEqual(Tech.readingLabel("server.disk.root.used", thing: "server"), "Disk /")
         XCTAssertEqual(Tech.readingLabel("desk-pc.disk.p.used", thing: "desk-pc"), "Disk P:")
         XCTAssertEqual(Tech.readingLabel("server.disk.mnt-b.used", thing: "server"), "Disk mnt-b")
+        XCTAssertEqual(Tech.readingLabel("nas.disk.share-cachedev1-data.used", thing: "nas"), "Data volume 1")
+        XCTAssertEqual(Tech.readingLabel("box.disk.volume2.used", thing: "box"), "Volume 2")
         XCTAssertEqual(Tech.readingLabel("server.cpu.used", thing: "server"), "CPU")
         XCTAssertEqual(Tech.readingLabel("server.memory.used", thing: "server"), "Memory")
         XCTAssertEqual(Tech.readingLabel("server.cpu.temp", thing: "server"), "CPU temperature")
