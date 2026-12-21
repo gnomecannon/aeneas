@@ -7,6 +7,7 @@ import { Client } from "ssh2";
 import type { Hub } from "./hub.js";
 import { StoreError } from "./store.js";
 import { readMachines, writeMachines, type HostFileEntry, type HostOs } from "./ai/hosts.js";
+import { clearRemoved } from "./machineinfo.js";
 
 /**
  * Add machine sets up the hub's access itself (Tech, since 2026-11-20), so nobody has to copy SSH keys by hand:
@@ -195,6 +196,8 @@ function addMachine(hub: Hub, dest: string, base: string, os: HostOs | undefined
   for (let i = 2; !same && list.some((m) => m.name === name); i++) name = `${base}-${i}`;
   const machine: HostFileEntry = { name, ssh: dest, ...(os ? { os } : {}) };
   writeMachines(hub.cfg, same ? list.map((m) => (m === same ? { ...m, ...machine } : m)) : [...list, machine]);
+  // A machine removed from Tech and added again is back.
+  clearRemoved(hub.cfg.dataDir, [name]);
   hub.ai.hosts.forget();
   // The same account set up again can change a machine (its system): an instant action saved for it is saved again.
   hub.instant.recheck();

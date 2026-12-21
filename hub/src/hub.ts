@@ -26,7 +26,7 @@ import { installRecordHooks } from "./records.js";
 import { installProjectHooks } from "./projects.js";
 import { defaultCheckers, installMonitorHooks, mergeBackupMonitors, type Checkers } from "./monitors.js";
 import { installHistory } from "./history.js";
-import { foldHubMachine } from "./tech.js";
+import { foldHubMachine, installTechHooks } from "./tech.js";
 import { setupMachineAccess } from "./machinesetup.js";
 import { backupChecker, sshRunner } from "./backups.js";
 import { linkedTask, migrateRemindersToTasks, syncLinkedTask } from "./reminders.js";
@@ -264,6 +264,7 @@ export function createHub(cfg: Config): Hub {
   hub.modules.onChange((on, off) => { if (on.includes("calendars") || off.includes("calendars")) tellSources(hub); });
   installWatchHooks(hub);
   installMonitorHooks(hub);
+  installTechHooks(hub);
   installHistory(hub);
   mergeBackupMonitors(store);
   try { const n = foldHubMachine(hub); if (n) console.log(`[tech] ${n} item(s) of the machine called hub moved to the hub's own machine`); } catch (e) { console.error(`[tech] the machine called hub was not folded in: ${errCode(e)}`); }

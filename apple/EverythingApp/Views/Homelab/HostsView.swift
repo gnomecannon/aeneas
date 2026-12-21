@@ -185,6 +185,14 @@ struct HostDetailView: View {
     /// A planned step about to be dropped, and one of your own history lines about to be deleted, each asked first.
     @State private var dropping: Entity?
     @State private var deletingLine: Entity?
+    /// Select on the Checks: the ones ticked to delete together; nil when not selecting.
+    @State private var picked: Set<String>?
+    @State private var confirmPicked = false
+    /// Remove at the bottom of the page: the thing asked about, while it is being removed, and why it was not.
+    @State private var removingThing: TechThing?
+    @State private var removing = false
+    @State private var removeError: String?
+    @Environment(\.dismiss) private var dismiss
 
     /// The name as the hub keys it.
     private var key: String { Homelab.hostKey(host) }
@@ -285,21 +293,50 @@ struct HostDetailView: View {
                         Text("No checks on \(me.label). A ping says whether it is on; a port or web address says whether a service on it answers.")
                             .font(.subheadline).foregroundStyle(.secondary)
                     }
-                    ForEach(checks) { m in
-                        PageLink { MonitorDetailView(id: m.id) } label: {
-                            if MonitorStatus(m) == .down {
-                                DownRow(monitor: m, incident: MonitorText.openIncident(for: m, in: open), checking: checking.contains(m.id),
-                                        checkError: failure(m), onAck: { acking = $0 })
-                            } else {
-                                MonitorRow(monitor: m, uptime: m.str("type") == "backup" ? nil : uptime[m.str("name")],
-                                           checking: checking.contains(m.id), checkError: failure(m))
+                    if let picked {
+                        // Select: tap the checks to delete together, then Delete.
+                        ForEach(checks) { m in
+                            Button { toggle(m.id) } label: {
+                                HStack(spacing: 10) {
+                                    Image(systemName: picked.contains(m.id) ? "checkmark.circle.fill" : "circle")
+                                        .font(.title3).foregroundStyle(picked.contains(m.id) ? Color.accentColor : .secondary)
+                                    MonitorRow(monitor: m, uptime: nil)
+                                }
+                                .contentShape(Rectangle())
                             }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(picked.contains(m.id) ? .isSelected : [])
                         }
-                        .modifier(CheckNowActions(busy: checking.contains(m.id), onDelete: { Task { await engine.softDelete(m.id) } }) { Task { await check(m) } })
+                        Button(picked.count == checks.count ? "Select none" : "Select all") {
+                            self.picked = picked.count == checks.count ? [] : Set(checks.map(\.id))
+                        }
+                        Button(picked.count == 1 ? "Delete 1 check" : "Delete \(picked.count) checks", role: .destructive) { confirmPicked = true }
+                            .disabled(picked.isEmpty)
+                    } else {
+                        ForEach(checks) { m in
+                            PageLink { MonitorDetailView(id: m.id) } label: {
+                                if MonitorStatus(m) == .down {
+                                    DownRow(monitor: m, incident: MonitorText.openIncident(for: m, in: open), checking: checking.contains(m.id),
+                                            checkError: failure(m), onAck: { acking = $0 })
+                                } else {
+                                    MonitorRow(monitor: m, uptime: m.str("type") == "backup" ? nil : uptime[m.str("name")],
+                                               checking: checking.contains(m.id), checkError: failure(m))
+                                }
+                            }
+                            // Swipe left: Check now and Delete, as on every list here; Select deletes several.
+                            .modifier(CheckNowActions(busy: checking.contains(m.id), onDelete: { Task { await engine.softDelete(m.id) } }) { Task { await check(m) } })
+                        }
+                        Button("Add check") { newMonitor = true }
                     }
-                    Button("Add check") { newMonitor = true }
                 } header: {
-                    Text("Checks")
+                    HStack {
+                        Text("Checks")
+                        Spacer()
+                        if !checks.isEmpty {
+                            Button(picked == nil ? "Select" : "Done") { picked = picked == nil ? [] : nil }
+                                .font(.subheadline).textCase(nil)
+                        }
+                    }
                 }
             }
 
@@ -358,6 +395,19 @@ struct HostDetailView: View {
                     Text(InstantActions.Texts.title)
                 }
             }
+
+            // Remove, at the very bottom: asks first, saying what goes and what stays.
+            if let t = hubThing, Tech.canRemove(t) {
+                let w = removeWords(t)
+                SwiftUI.Section {
+                    Button(removing ? "Removing" : w.button, role: .destructive) { removingThing = t }
+                        .disabled(removing || engine.client == nil)
+                    if let removeError { Text(removeError).font(.caption).foregroundStyle(.dangerText) }
+                } footer: {
+                    Text(w.note)
+                }
+                .id("remove")
+            }
         }
         .navigationTitle(me.label)
         .toolbar {
@@ -390,10 +440,28 @@ struct HostDetailView: View {
         } message: { _ in
             Text("It did not happen, so it stays out of the history.")
         }
+        .confirmationDialog(picked?.count == 1 ? "Delete this check?" : "Delete these \(picked?.count ?? 0) checks?", isPresented: $confirmPicked, titleVisibility: .visible) {
+            Button("Delete", role: .destructive) { deletePicked() }
+        }
+        .confirmationDialog(removingThing.map { removeWords($0).question } ?? "", isPresented: Binding(get: { removingThing != nil }, set: { if !$0 { removingThing = nil } }),
+                            titleVisibility: .visible, presenting: removingThing) { t in
+            Button("Remove", role: .destructive) { Task { await remove(t) } }
+        } message: { t in
+            Text(removeWords(t).detail)
+        }
         .confirmationDialog("Delete this line from the history?", isPresented: Binding(get: { deletingLine != nil }, set: { if !$0 { deletingLine = nil } }),
                             titleVisibility: .visible, presenting: deletingLine) { e in
             Button("Delete", role: .destructive) { Task { await engine.softDelete(e.id) } }
         }
+        #if DEBUG
+        // `-EASelectChecks 2` (DebugHooks): Select is on with the first checks ticked, for screenshots.
+        .task {
+            let n = UserDefaults.standard.integer(forKey: "EASelectChecks")
+            guard n > 0 else { return }
+            try? await Task.sleep(for: .seconds(2))
+            picked = Set(checks.prefix(n).map(\.id))
+        }
+        #endif
         .refreshable { await engine.sync(); await load(maxAge: 0) }
         // Each check's own fields (when it ran, the error, a backup's job lines) and each reading's latest value reach
         // no device by sync, and the Overview stops loading once a page is pushed: read them every 30 s while shown.
@@ -438,6 +506,39 @@ struct HostDetailView: View {
             HistoryRows(items: history, onDelete: { deletingLine = $0 })
         } header: {
             Text("History")
+        }
+    }
+
+    private func toggle(_ id: String) {
+        guard var p = picked else { return }
+        if p.contains(id) { p.remove(id) } else { p.insert(id) }
+        picked = p
+    }
+
+    private func deletePicked() {
+        let ids = picked ?? []
+        picked = nil
+        Task { for id in ids { await engine.softDelete(id) } }
+    }
+
+    private func removeWords(_ t: TechThing) -> Tech.RemoveWords {
+        Tech.removeWords(label: t.label, reachable: t.reachable, reportsItself: t.reports_itself, checks: t.monitors.count, readings: t.sensors.count)
+    }
+
+    /// Remove: the hub takes it off Tech; its deleted checks and readings come in, and the Overview shows again.
+    private func remove(_ t: TechThing) async {
+        guard let c = engine.client else { return }
+        removing = true
+        removeError = nil
+        do {
+            _ = try await c.removeThing(name: t.name)
+            await engine.sync()
+            await feed.load(engine, maxAge: 0)
+            removing = false
+            dismiss()
+        } catch {
+            removing = false
+            removeError = "Not removed: \(Homelab.errorText(error))"
         }
     }
 

@@ -58,6 +58,11 @@ export type IncidentF = {
   last_error?: string;
   checks_failed?: number;
   journal_id?: string;
+  /** A change approved in its Propose a fix chat ran (the hub acknowledged it then), and the check failed again after it. */
+  fixed_at?: string;
+  fix_journal_id?: string;
+  fix_note?: string;
+  fix_failed_at?: string;
   /** A machine that stopped answering: its other monitors that went down with it. */
   also_down?: string[];
 };
@@ -267,3 +272,21 @@ export function jobLine(job: BackupJobState, now: Date = new Date()): { label: s
 
 /** Backup machines apart from the other monitors: the Ops screen lists them under Backups. */
 export const isBackup = (m: { fields: Record<string, unknown> }) => m.fields.type === "backup";
+
+/**
+ * How an incident was settled: "Fixed by the assistant 5 min ago: Restart nginx. It closes when the check passes
+ * again." for one a fix acknowledged, else "Acknowledged 2 h ago: the owner's note". `ago` words a time.
+ */
+export function ackLine(f: Pick<IncidentF, "acknowledged_at" | "ack_note" | "fixed_at" | "fix_note" | "fix_failed_at" | "closed_at">, ago: (iso: string) => string): string {
+  if (f.fixed_at && !f.fix_failed_at) {
+    const what = f.fix_note?.trim() ? `: ${f.fix_note.trim().replace(/[.\s]+$/, "")}.` : ".";
+    return `Fixed by the assistant ${ago(f.fixed_at)}${what}${f.closed_at ? "" : " It closes when the check passes again."}`;
+  }
+  if (!f.acknowledged_at) return "";
+  return `Acknowledged ${ago(f.acknowledged_at)}${f.ack_note ? `: ${f.ack_note}` : ""}`;
+}
+
+/** "The assistant's fix did not hold": said on the alert once the check failed again after it. */
+export function fixFailedLine(f: Pick<IncidentF, "fixed_at" | "fix_failed_at">): string {
+  return f.fix_failed_at && f.fixed_at ? "The assistant's fix did not hold" : "";
+}

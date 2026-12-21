@@ -159,15 +159,27 @@ public struct ComputerReport: Decodable, Equatable, Sendable {
     public var read_by_hub: Bool
     /// Readings kept (0 while Sensors is off on the hub).
     public var kept: Int
+    /// Removed from Tech on its page (since 2026-12-21): nothing was kept, and the app turns its report off.
+    public var removed: Bool
 
-    enum CodingKeys: String, CodingKey { case name, read_by_hub, kept }
+    enum CodingKeys: String, CodingKey { case name, read_by_hub, kept, removed }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         name = try c.decode(String.self, forKey: .name)
         read_by_hub = (try? c.decodeIfPresent(Bool.self, forKey: .read_by_hub)) ?? false
         kept = Int((try? c.decodeIfPresent(Double.self, forKey: .kept)) ?? 0)
+        removed = (try? c.decodeIfPresent(Bool.self, forKey: .removed)) ?? false
     }
+}
+
+/// `POST /tech/things/:name/remove`: what Remove took off Tech.
+public struct RemovedThing: Decodable, Equatable, Sendable {
+    public var name: String
+    public var checks: Int
+    public var readings: Int
+    /// It was in Machines, and the hub no longer signs in to it.
+    public var machine: Bool
 }
 
 /// One row of `GET /monitors/:id/history`.
@@ -268,9 +280,18 @@ extension HubClient {
 
     /// `PUT /devices/me/computer`: the computer this app runs on sends its readings (ThisComputer.lines) with this
     /// device's own key. 404 from a hub older than the route.
-    public func reportComputer(name: String, output: String) async throws -> ComputerReport {
-        struct B: Encodable { var name: String; var output: String }
-        return try await post("devices/me/computer", B(name: name, output: output), as: ComputerReport.self, method: "PUT")
+    /// `add`: the person just turned Show this Mac in Tech on, which brings back a computer removed from Tech.
+    public func reportComputer(name: String, output: String, add: Bool = false) async throws -> ComputerReport {
+        struct B: Encodable { var name: String; var output: String; var add: Bool? }
+        return try await post("devices/me/computer", B(name: name, output: output, add: add ? true : nil), as: ComputerReport.self, method: "PUT")
+    }
+
+    /// `POST /tech/things/:name/remove`: Remove at the bottom of a machine's or service's page. Its checks and readings
+    /// go and the hub stops signing in to it; its history, fix notes and snippets stay. 409 for the hub's own machine
+    /// or a place, 404 for a name Tech does not know.
+    public func removeThing(name: String) async throws -> RemovedThing {
+        let n = name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? name
+        return try await post("tech/things/\(n)/remove", [String: String](), as: RemovedThing.self)
     }
 
     /// `GET /setup` `password_manager`: whether a password manager is linked, so Add machine can offer an item instead

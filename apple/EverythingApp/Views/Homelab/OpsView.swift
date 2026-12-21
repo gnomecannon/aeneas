@@ -519,7 +519,7 @@ struct LookRow: View {
                 }
             }
             if let d = look.detail { Text(StyleGuard.dashes(d)).font(.caption).foregroundStyle(.secondary).lineLimit(3) }
-            if let inc = look.incident, let acked { Text(MonitorText.acked(acked, note: inc.string("ack_note"))).font(.caption) }
+            if let inc = look.incident, acked != nil, let line = MonitorText.acked(inc) { Text(line).font(.caption) }
             if look.monitorId != nil || look.sensor != nil || (look.incident != nil && acked == nil) {
                 HStack(alignment: .top, spacing: 10) {
                     if look.monitorId != nil || look.sensor != nil || look.key == "hub-backup" { ProposeFixButton(monitorId: look.monitorId, sensor: look.sensor, hubBackup: look.key == "hub-backup") }
@@ -702,8 +702,8 @@ struct DownRow: View {
                 } else {
                     if let also = MonitorText.alsoDown(inc, except: name) { Text(also).font(.caption) }
                     Text(MonitorText.downFor(inc)).font(.caption).foregroundStyle(.secondary)
-                    if let ack = inc.string("acknowledged_at") {
-                        Text(MonitorText.acked(ack, note: inc.string("ack_note"))).font(.caption)
+                    if inc.string("acknowledged_at") != nil, let line = MonitorText.acked(inc) {
+                        Text(line).font(.caption)
                     }
                 }
             }
@@ -741,8 +741,8 @@ struct IncidentRow: View {
             }
             if let also = MonitorText.alsoDown(incident, except: alsoExcept) { Text(also).font(.caption) }
             Text(MonitorText.incidentTimes(incident)).font(.caption).foregroundStyle(.secondary)
-            if let ack = incident.string("acknowledged_at") {
-                Text(MonitorText.acked(ack, note: incident.string("ack_note"))).font(.caption)
+            if incident.string("acknowledged_at") != nil, let line = MonitorText.acked(incident) {
+                Text(line).font(.caption)
             } else if open, let onAck {
                 Button("Acknowledge", action: onAck).buttonStyle(.themedProminent).controlSize(.small)
             } else {
@@ -842,8 +842,19 @@ enum MonitorText {
         return names.isEmpty ? nil : "Also down with it: " + names.map(StyleGuard.dashes).joined(separator: ", ")
     }
 
-    static func acked(_ at: String, note: String?) -> String {
-        let n = note.map(Homelab.trimmed) ?? ""
+    /// How an incident was settled: "Fixed by the assistant 5 min ago: Restart nginx. It closes when the check passes
+    /// again." for one a fix the owner approved in its Propose a fix chat acknowledged (the hub does that), else
+    /// "Acknowledged 2 h ago: the owner's note". Nil when it is not acknowledged.
+    static func acked(_ inc: Entity) -> String? {
+        let fixed = inc.str("fixed_at")
+        if !fixed.isEmpty, inc.str("fix_failed_at").isEmpty {
+            var what = Homelab.trimmed(inc.str("fix_note"))
+            while what.hasSuffix(".") { what.removeLast() }
+            return "Fixed by the assistant \(Homelab.ago(fixed))" + (what.isEmpty ? "." : ": \(StyleGuard.dashes(what)).")
+                + (inc.str("closed_at").isEmpty ? " It closes when the check passes again." : "")
+        }
+        guard let at = inc.string("acknowledged_at"), !at.isEmpty else { return nil }
+        let n = Homelab.trimmed(inc.str("ack_note"))
         return "Acknowledged \(Homelab.ago(at))" + (n.isEmpty ? "" : ": \(StyleGuard.dashes(n))")
     }
 

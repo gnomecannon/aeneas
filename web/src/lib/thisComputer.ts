@@ -23,7 +23,7 @@ export function reportsThisComputer(): boolean {
   try { return localStorage.getItem(PREF) === "on"; } catch { return false; }
 }
 
-export interface ReportState { at: string; name: string; read_by_hub: boolean; error?: string }
+export interface ReportState { at: string; name: string; read_by_hub: boolean; error?: string; removed?: boolean }
 let last: ReportState | null = null;
 const listeners = new Set<() => void>();
 export const lastReport = (): ReportState | null => last;
@@ -40,7 +40,13 @@ export function keyValues(out: string): Record<string, string[]> {
   return v;
 }
 
-/** Read this computer and send it; returns what the hub said. */
+/** Set when the person turns reporting on: the reports until the hub answers say so, which brings back a computer removed from Tech. */
+let addNext = false;
+
+/**
+ * Read this computer and send it; returns what the hub said. A computer removed from Tech (its page's Remove) is told
+ * `removed`: reporting turns itself off here, and turning it on again shows it in Tech again.
+ */
 export async function reportThisComputer(): Promise<ReportState> {
   const c = engine.client;
   if (!c) throw new Error("Not connected to a hub");
@@ -48,8 +54,11 @@ export async function reportThisComputer(): Promise<ReportState> {
   const name = (keyValues(r.output).name?.[0] ?? "").toLowerCase();
   if (!name) throw new Error("this computer's name could not be read");
   try {
-    const sent = await c.reportComputer({ name, output: r.output });
-    last = { at: new Date().toISOString(), name: sent.name, read_by_hub: sent.read_by_hub };
+    const add = addNext;
+    const sent = await c.reportComputer({ name, output: r.output, ...(add ? { add: true } : {}) });
+    if (add) addNext = false;
+    last = { at: new Date().toISOString(), name: sent.name, read_by_hub: sent.read_by_hub, ...(sent.removed ? { removed: true } : {}) };
+    if (sent.removed) { try { localStorage.setItem(PREF, "off"); } catch { /* private window */ } }
   } catch (e) {
     last = { at: new Date().toISOString(), name, read_by_hub: false, error: e instanceof Error ? e.message : String(e) };
   }
@@ -62,6 +71,7 @@ const sleep = (ms: number) => new Promise<void>((r) => { const t = setTimeout(r,
 
 export async function setReportsThisComputer(on: boolean): Promise<void> {
   try { localStorage.setItem(PREF, on ? "on" : "off"); } catch { /* private window */ }
+  addNext = on;
   if (!on) { last = null; told(); }
   wake?.();
 }

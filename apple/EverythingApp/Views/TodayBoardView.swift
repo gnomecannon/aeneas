@@ -314,8 +314,8 @@ struct TodayBoardView: View {
                 if let d = look.detail, !d.isEmpty {
                     Text(StyleGuard.dashes(d)).font(.caption).foregroundStyle(.secondary).lineLimit(3)
                 }
-                if look.acknowledged, let inc = look.incident, let at = inc.string("acknowledged_at") {
-                    Text(MonitorText.acked(at, note: inc.string("ack_note"))).font(.caption).foregroundStyle(.secondary)
+                if look.acknowledged, let inc = look.incident, let line = MonitorText.acked(inc) {
+                    Text(line).font(.caption).foregroundStyle(.secondary)
                 }
                 FlowLayout(spacing: 8) { techActions(look) }
                     .controlSize(.small)

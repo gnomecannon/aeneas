@@ -345,3 +345,94 @@ test("monitors: turning a machine's ping off during its outage gives its service
     assert.equal(alerts.slice(before).filter((a) => a.name === "Ollama" && a.state === "down").length, 1, "an alert after fails_before_down more");
   } finally { t.cleanup(); }
 });
+
+/** A change in the check's Propose a fix chat: its journal entry as the hub writes it (running, then the outcome). */
+function fixRan(t: TestHub, monitorId: string, outcome: "done" | "failed" = "done", extra: Record<string, unknown> = {}) {
+  const j = t.hub.store.create("journal", { host: "storage", at: new Date().toISOString(), what: "Restart the web server", command: "systemctl restart nginx", risk: "medium", outcome: "running", session_id: `alert-${monitorId.slice(0, 8)}-down-20261219`, ...extra });
+  return t.hub.store.patch(j.id, { outcome });
+}
+
+test("monitors: a fix approved in the check's Propose a fix chat acknowledges its incident and checks again at once", async () => {
+  const t = fakeHub();
+  try {
+    const m = addMonitor(t, { name: "web", type: "http", target: "http://w/", fails_before_down: 1 });
+    t.script.set("http://w/", [{ ok: false, error: "status 502" }, { ok: true }]);
+    await runCheck(t.hub, m.id, at(0));
+    const inc = t.hub.store.list({ kind: "incident" })[0];
+    assert.equal(inc.fields.acknowledged_at, undefined);
+    const j = fixRan(t, m.id);
+    const fixed = t.hub.store.get(inc.id)!;
+    assert.ok(fixed.fields.acknowledged_at, "acknowledged by the fix");
+    assert.equal(fixed.fields.fixed_at, fixed.fields.acknowledged_at);
+    assert.equal(fixed.fields.fix_journal_id, j.id);
+    assert.equal(fixed.fields.fix_note, "Restart the web server");
+    assert.equal(fixed.fields.ack_note, undefined, "the owner's own note stays theirs");
+    await runCheck(t.hub, m.id);
+    assert.ok(t.hub.store.get(inc.id)!.fields.closed_at, "the check right after the fix passes and closes it");
+    assert.equal(t.hub.store.get(m.id)!.fields.state, "up");
+  } finally { t.cleanup(); }
+});
+
+test("monitors: reads, lookups, failed changes and other chats do not acknowledge an incident", async () => {
+  const t = fakeHub();
+  try {
+    const m = addMonitor(t, { name: "web", type: "http", target: "http://w/", fails_before_down: 1 });
+    t.script.set("http://w/", [{ ok: false, error: "status 502" }]);
+    await runCheck(t.hub, m.id, at(0));
+    const inc = t.hub.store.list({ kind: "incident" })[0];
+    fixRan(t, m.id, "failed");
+    fixRan(t, m.id, "done", { lookup: true, risk: "low" });
+    fixRan(t, m.id, "done", { session_id: "chat-123" });
+    fixRan(t, m.id, "done", { session_id: `alert-00000000-down-20261219` });
+    assert.equal(t.hub.store.get(inc.id)!.fields.acknowledged_at, undefined);
+  } finally { t.cleanup(); }
+});
+
+test("monitors: a fix that does not hold makes the incident an alert again, said once", async () => {
+  const t = fakeHub();
+  try {
+    const m = addMonitor(t, { name: "web", type: "http", target: "http://w/", fails_before_down: 3 });
+    t.script.set("http://w/", [{ ok: false, error: "status 502" }]);
+    for (let i = 0; i < 3; i++) await runCheck(t.hub, m.id, at(i * MIN));
+    const inc = t.hub.store.list({ kind: "incident" })[0];
+    const j = fixRan(t, m.id);
+    await runCheck(t.hub, m.id);
+    assert.ok(t.hub.store.get(inc.id)!.fields.acknowledged_at, "one failure after the fix is not yet a verdict");
+    await runCheck(t.hub, m.id);
+    await runCheck(t.hub, m.id);
+    const again = t.hub.store.get(inc.id)!;
+    assert.equal(again.fields.acknowledged_at, undefined, "three failures since the fix: an alert again");
+    assert.ok(again.fields.fix_failed_at);
+    assert.equal(again.fields.fix_journal_id, j.id);
+    const said = t.notifies.filter((n) => /still down after the assistant's fix/.test(String(n.title)));
+    assert.equal(said.length, 1);
+    await runCheck(t.hub, m.id);
+    assert.equal(t.notifies.filter((n) => /after the assistant's fix/.test(String(n.title))).length, 1, "said once");
+    // A later write to the same entry is not a new fix; a new change in the chat is.
+    t.hub.store.patch(j.id, { what: "Restart the web server (edited)" });
+    assert.equal(t.hub.store.get(inc.id)!.fields.acknowledged_at, undefined);
+    fixRan(t, m.id);
+    const second = t.hub.store.get(inc.id)!;
+    assert.ok(second.fields.acknowledged_at);
+    assert.equal(second.fields.fix_failed_at, undefined);
+    await runCheck(t.hub, m.id);
+  } finally { t.cleanup(); }
+});
+
+test("monitors: a backup fixed by the assistant is an alert again when a run after the fix fails", async () => {
+  const t = fakeHub();
+  try {
+    const m = addMonitor(t, { name: "nas backup", type: "backup", target: "linux:me@nas", fails_before_down: 1, interval_s: 900 });
+    t.script.set("linux:me@nas", [{ ok: false, error: "the last run failed", jobs: [{ job: "backup", state: "failed", last_run: at(-HOUR).toISOString(), max_hours: 28 }] }]);
+    await runCheck(t.hub, m.id, at(0));
+    const inc = t.hub.store.list({ kind: "incident" })[0];
+    fixRan(t, m.id);
+    await runCheck(t.hub, m.id);
+    await runCheck(t.hub, m.id);
+    assert.ok(t.hub.store.get(inc.id)!.fields.acknowledged_at, "the failed run is from before the fix: wait for the next one");
+    const later = new Date(Date.now() + HOUR).toISOString();
+    t.script.set("linux:me@nas", [{ ok: false, error: "the last run failed", jobs: [{ job: "backup", state: "failed", last_run: later, max_hours: 28 }] }]);
+    await runCheck(t.hub, m.id, new Date(Date.now() + 2 * HOUR));
+    assert.equal(t.hub.store.get(inc.id)!.fields.acknowledged_at, undefined, "a run after the fix failed");
+  } finally { t.cleanup(); }
+});

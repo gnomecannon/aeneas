@@ -6,7 +6,7 @@ import { sshRunner, type SshRunner } from "./backups.js";
 import { recordReading, sensorByName, stateFor } from "./sensors.js";
 import { feedStdin } from "./child.js";
 import { errCode } from "./logsafe.js";
-import { readMachineInfo, setMachineOs, updateMachineInfo } from "./machineinfo.js";
+import { clearRemoved, readMachineInfo, removedNames, setMachineOs, updateMachineInfo } from "./machineinfo.js";
 import { StoreError } from "./store.js";
 import { HOST_SCRIPTS } from "@everythingapp/shared";
 
@@ -309,12 +309,14 @@ export async function hostSensorTick(hub: Hub, run: SshRunner = sshRunner, now: 
     const own = report.values;
     // Guests the hub also reads directly (added as machines) keep their own readings, not a second set from the host.
     const known = new Set(hosts.flatMap((x) => x.aliases.concat(x.name)));
+    // ...and guests removed from Tech stay away.
+    const removed = removedNames(hub.cfg.dataDir);
     const { guests, values: guestValues } = parseGuests(r.stdout);
     for (const g of guests) {
-      if (known.has(g.name)) continue;
+      if (known.has(g.name) || removed.has(g.name)) continue;
       try { updateMachineInfo(hub, g.name, { vm_of: h.name, vm_state: g.state, ...(g.os ? { os: g.os } : {}) }); } catch (e) { console.error(`[hostsensors] a guest was not kept: ${errCode(e)}`); }
     }
-    const values = own.concat(guestValues.filter((v) => !known.has(String(v.location))));
+    const values = own.concat(guestValues.filter((v) => !known.has(String(v.location)) && !removed.has(String(v.location))));
     const os = parseHostOs(r.stdout);
     if (os) { try { setMachineOs(hub, h.name, os, now.toISOString()); } catch (e) { console.error(`[hostsensors] a machine's OS was not kept: ${errCode(e)}`); } }
     const before = readMachineInfo(hub)[h.name.toLowerCase()];
@@ -338,13 +340,19 @@ export async function hostSensorTick(hub: Hub, run: SshRunner = sshRunner, now: 
  * reads keeps the hub's readings; a name another device still reports is refused, so two computers never mix.
  */
 export const REPORT_NAME = /^[a-z0-9][a-z0-9._-]{0,62}$/;
-export function reportComputer(hub: Hub, deviceId: string, input: { name: string; output: string }, now: Date = new Date()): { name: string; read_by_hub: boolean; kept: number } {
+export function reportComputer(hub: Hub, deviceId: string, input: { name: string; output: string; add?: boolean }, now: Date = new Date()): { name: string; read_by_hub: boolean; kept: number; removed?: true } {
   const name = input.name.trim().toLowerCase();
   if (!REPORT_NAME.test(name)) throw new StoreError(422, "the computer's name has letters, digits, dots, dashes or underscores");
   if (input.output.length > 64_000) throw new StoreError(413, "the report is too long");
   if (!hub.modules.on("homelab") && !hub.modules.on("sensors")) throw new StoreError(409, "Machines is off on this hub");
   const hosts = loadHosts(hub.cfg);
   if (hosts.some((h) => h.name === name || h.aliases.includes(name))) return { name, read_by_hub: true, kept: 0 };
+  // Removed from Tech: its reports are dropped until the person turns them on again on that computer (`add`), and
+  // the app turns its own switch off when told.
+  if (readMachineInfo(hub)[name]?.removed_at) {
+    if (!input.add) return { name, read_by_hub: false, kept: 0, removed: true };
+    clearRemoved(hub.cfg.dataDir, [name]);
+  }
   const info = readMachineInfo(hub)[name];
   if (info?.reported_by && info.reported_by !== deviceId) {
     const other = hub.store.get(info.reported_by);

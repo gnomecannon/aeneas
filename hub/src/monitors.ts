@@ -350,8 +350,15 @@ async function checkOnce(hub: Hub, id: string, now: Date): Promise<Entity> {
     if (prev === "down") {
       const inc = openIncident(hub.store, id);
       // Three days away after a failure: the failure stays the reason given.
-      if (inc) hub.store.patchSilent(inc.id, { ...(awayLimit ? {} : { last_error: error }), checks_failed: (Number(inc.fields.checks_failed) || 0) + 1 });
-      else if (f.joined_incident) {
+      if (inc) {
+        hub.store.patchSilent(inc.id, { ...(awayLimit ? {} : { last_error: error }), checks_failed: (Number(inc.fields.checks_failed) || 0) + 1 });
+        // The assistant's fix did not hold: an alert again, said once, and reminders as before.
+        if (fixDidNotHold(hub, inc, m, out.jobs, now)) {
+          hub.store.patch(inc.id, { acknowledged_at: null, fix_failed_at: at });
+          mapFor(notifiedAt, hub).set(inc.id, now.getTime());
+          emitMonitor(hub, m, "down", error, at, inc.id, `${String(m.fields.name)} still down after the assistant's fix: ${error ?? "it fails"}`);
+        }
+      } else if (f.joined_incident) {
         const was = hub.store.get(f.joined_incident);
         const open = !!was && !was.deleted_at && !was.fields.closed_at;
         if (!open && fails >= threshold) {
@@ -542,12 +549,57 @@ function closeIncident(hub: Hub, inc: Entity, at: string): void {
   for (const j of hub.store.list({ kind: "monitor", limit: 100000 })) if (j.fields.joined_incident === inc.id && j.fields.state === "down") hub.store.patchSilent(j.id, { consecutive_fails: 0 });
 }
 
+/** A Propose a fix chat: `alert-<first 8 of the monitor's id>-down-<day>` (tech.ts proposeMonitorFix). */
+const FIX_SESSION = /^alert-([0-9a-f]{8})-down-\d{8}$/;
+/** A backup fixed by the assistant that has not had a good run this long after the fix is still a problem. */
+export const FIX_HOLD_BACKUP_MS = 36 * 3600_000;
+
+/**
+ * A change the owner approved in a Propose a fix chat ran without an error: the check's incident counts as handled
+ * (acknowledged, `fixed_at`, `fix_journal_id`, `fix_note`, no more reminders) and the check runs again now, so one
+ * that answers closes at once. Whether the fix held is up to the check (fixDidNotHold): the incident still closes
+ * only when it passes. Reads, lookups and failed changes count for nothing.
+ */
+function fixedByAssistant(hub: Hub, j: Entity): void {
+  const f = j.fields;
+  const sid = typeof f.session_id === "string" ? FIX_SESSION.exec(f.session_id) : null;
+  if (!sid || f.outcome !== "done" || f.lookup === true || j.deleted_at) return;
+  const m = hub.store.list({ kind: "monitor", limit: 100000 }).find((x) => x.id.startsWith(sid[1]) && !x.deleted_at && x.fields.state === "down");
+  if (!m) return;
+  const joined = typeof m.fields.joined_incident === "string" ? hub.store.get(m.fields.joined_incident) : null;
+  const inc = openIncident(hub.store, m.id) ?? (joined && !joined.deleted_at && !joined.fields.closed_at ? joined : null);
+  // The same change again (a later write to its entry) is not a new fix, also after it did not hold.
+  if (!inc || inc.fields.acknowledged_at || inc.fields.fix_journal_id === j.id) return;
+  const at = new Date().toISOString();
+  hub.store.patch(inc.id, { acknowledged_at: at, fixed_at: at, fix_journal_id: j.id, fix_note: String(f.what ?? "").slice(0, 300), fix_failed_at: null });
+  mapFor(notifiedAt, hub).delete(inc.id);
+  runCheck(hub, m.id).catch((e) => console.error(`[monitors] check after a fix of ${m.id}: ${errCode(e)}`));
+}
+
+/**
+ * The check still fails after the assistant's fix: for a backup, a run that started after the fix failed, or none
+ * has gone well within FIX_HOLD_BACKUP_MS; for any other check, `fails_before_down` failed checks since the fix.
+ */
+function fixDidNotHold(hub: Hub, inc: Entity, m: Entity, jobs: unknown, now: Date): boolean {
+  const fixed = Date.parse(String(inc.fields.fixed_at ?? ""));
+  if (!Number.isFinite(fixed) || inc.fields.fix_failed_at || !inc.fields.acknowledged_at) return false;
+  if (m.fields.type === "backup") {
+    const ran = Array.isArray(jobs) ? (jobs as { state?: string; running?: boolean; last_run?: string }[]) : [];
+    if (ran.some((x) => !x.running && x.state === "failed" && Date.parse(String(x.last_run ?? "")) > fixed)) return true;
+    return now.getTime() - fixed > FIX_HOLD_BACKUP_MS;
+  }
+  const threshold = Math.max(1, Number(m.fields.fails_before_down) || 3);
+  const row = hub.db.prepare("SELECT COUNT(*) AS n FROM checks WHERE monitor_id = ? AND ok = 0 AND at >= ?").get(m.id, new Date(fixed).toISOString()) as { n: number };
+  return row.n >= threshold;
+}
+
 /**
  * Disabling a monitor takes it out of the picture: its state becomes `unknown` and any open incident is closed,
  * so a monitor that is off never shows as down or keeps re-notifying.
  */
 export function installMonitorHooks(hub: Hub): void {
   hub.store.afterWrite((entity) => {
+    if (entity.kind === "journal") { fixedByAssistant(hub, entity); return; }
     // Off or deleted: its incident closes (a deleted monitor that was down re-notified every 6 hours for good).
     if (entity.kind !== "monitor" || (!entity.deleted_at && entity.fields.enabled !== false)) return;
     const at = new Date().toISOString();

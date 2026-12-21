@@ -18,6 +18,7 @@ import type { SensorRow } from "../sync/api";
 import { sensorState } from "../lib/body";
 import {
   EMPTY_MONITOR,
+  ackLine,
   MONITOR_TYPES,
   hubLineText,
   incidentSeconds,
@@ -461,8 +462,7 @@ export function AckControl({ inc, onChanged }: { inc: Entity; onChanged: () => P
   if (f.acknowledged_at) {
     return (
       <div className="small" style={{ margin: "4px 0" }}>
-        Acknowledged {relativePast(f.acknowledged_at)}
-        {f.ack_note ? `: ${f.ack_note}` : ""}
+        {ackLine(f, relativePast)}
       </div>
     );
   }
@@ -710,7 +710,7 @@ export function IncidentRow({ e, onChanged }: { e: Entity; onChanged: () => Prom
           <span>{checksFailed(f.checks_failed)}</span>
           {f.journal_id && <a href={`#/journal?focus=${f.journal_id}`}>journal</a>}
         </div>
-        {isOpen ? <AckControl inc={e} onChanged={onChanged} /> : f.acknowledged_at ? <div className="small">Acknowledged{f.ack_note ? `: ${f.ack_note}` : ""}</div> : <div className="muted small">Not acknowledged</div>}
+        {isOpen ? <AckControl inc={e} onChanged={onChanged} /> : f.acknowledged_at ? <div className="small">{ackLine(f, (iso) => `on ${fmtDateTime(iso)}`)}</div> : <div className="muted small">Not acknowledged</div>}
       </div>
     </div>
   );

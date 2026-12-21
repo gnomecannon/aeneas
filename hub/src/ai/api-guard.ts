@@ -33,7 +33,8 @@ const NO_READ = [
  * `/instant-actions` (since 2026-12-05): approving, taking back and running a saved command on a machine are the
  * owner's slide alone; the routes also refuse any call the hub marks as the assistant's (x-ea-origin).
  */
-const OWNER_WRITES = ["/connections", "/space", "/modules", "/setup", "/profile", "/imports", "/devices", "/prefs/feel", "/prefs/sources", "/sync", "/hubs", "/invitations", "/instant-actions"];
+/** `/tech` (since 2026-12-21): removing a machine from Tech, with its checks and readings, is the owner's press alone. */
+const OWNER_WRITES = ["/connections", "/space", "/modules", "/setup", "/profile", "/imports", "/devices", "/prefs/feel", "/prefs/sources", "/sync", "/hubs", "/invitations", "/instant-actions", "/tech"];
 const TOOL_WRITES = /^\/connections\/(steam|letterboxd|atlassian|google|icloud)\/sync$/;
 
 /**

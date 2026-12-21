@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { Entity } from "@everythingapp/shared";
 import type { SensorRow } from "../sync/api";
-import type { OpsMonitor } from "./ops";
-import { TONE_DOT, checksLine, identityLine, lookTone, machineBars, machineFromInput, machineSections, needsALook, readingLabel, readingValue, targetHost, techLight, thingStatus, watchedLine, type Thing } from "./tech";
+import { ackLine, fixFailedLine, type OpsMonitor } from "./ops";
+import { TONE_DOT, canRemove, checksLine, identityLine, lookTone, machineBars, machineFromInput, machineSections, needsALook, readingLabel, readingValue, removeWords, targetHost, techLight, thingStatus, watchedLine, type Thing } from "./tech";
 
 const now = new Date("2026-11-19T21:00:00Z");
 const ent = (id: string, kind: string, fields: Record<string, unknown>): Entity =>
@@ -148,5 +148,38 @@ describe("Tech things", () => {
     expect(techLight([], [], [], [])).toEqual({ tone: "muted", label: "Nothing watched yet", detail: "" });
     expect(watchedLine([garage], [], [sensors[4]])).toBe("1 reading");
     expect(Object.entries(TONE_DOT)).toEqual([["ok", "up"], ["warn", "warn"], ["danger", "down"], ["muted", "unknown"]]);
+  });
+});
+
+describe("a fix by the assistant", () => {
+  it("says so, and says when it did not hold", () => {
+    const ago = (iso: string) => (iso === "F" ? "5 min ago" : "2 h ago");
+    expect(ackLine({ acknowledged_at: "F", fixed_at: "F", fix_note: "Restart nginx." }, ago)).toBe("Fixed by the assistant 5 min ago: Restart nginx. It closes when the check passes again.");
+    expect(ackLine({ acknowledged_at: "F", fixed_at: "F", fix_note: "Restart nginx", closed_at: "C" }, ago)).toBe("Fixed by the assistant 5 min ago: Restart nginx.");
+    expect(ackLine({ acknowledged_at: "A", ack_note: "planned" }, ago)).toBe("Acknowledged 2 h ago: planned");
+    expect(ackLine({ fixed_at: "F", fix_failed_at: "X" }, ago)).toBe("");
+    expect(fixFailedLine({ fixed_at: "F", fix_failed_at: "X" })).toBe("The assistant's fix did not hold");
+    const inc = { id: "i1", kind: "incident", fields: { monitor_id: "m1", name: "web", opened_at: new Date().toISOString(), last_error: "status 502", fixed_at: new Date(Date.now() - 3600_000).toISOString(), fix_failed_at: new Date().toISOString() } } as unknown as Entity;
+    const looks = needsALook([], [], [inc], []);
+    expect(String(looks[0].detail)).toBe("The assistant's fix did not hold; status 502");
+    expect(looks[0].acknowledged).toBe(false);
+  });
+});
+
+describe("Remove at the bottom of a machine's page", () => {
+  it("says what goes and what stays", () => {
+    const w = removeWords({ label: "nas", reachable: true }, 3, 12);
+    expect(w.button).toBe("Remove nas");
+    expect(w.question).toBe("Remove nas from Tech?");
+    expect(w.detail).toBe("Its 3 checks and 12 readings are deleted. The hub stops reading it, and the assistant can no longer run commands there. Its history, fix notes and snippets stay, and show again if you add it back.");
+    expect(removeWords({ label: "nas", reachable: false }, 3, 1).detail).toMatch(/^Its 3 checks and 1 reading are deleted\./);
+    expect(removeWords({ label: "blog.example.com", reachable: false }, 1, 0).detail).toBe("Its check is deleted. Its history, fix notes and snippets stay, and show again if you add it back.");
+    expect(removeWords({ label: "desk-pc", reachable: false, reports_itself: true }, 0, 4).detail).toMatch(/^Its 4 readings are deleted\. Its Aeneas app stops sending readings until you turn that on again there\./);
+  });
+  it("is not offered for the hub's own machine or a place", () => {
+    expect(canRemove({ kind: "machine", hub: true })).toBe(false);
+    expect(canRemove({ kind: "place" })).toBe(false);
+    expect(canRemove({ kind: "machine" })).toBe(true);
+    expect(canRemove({ kind: "service" })).toBe(true);
   });
 });

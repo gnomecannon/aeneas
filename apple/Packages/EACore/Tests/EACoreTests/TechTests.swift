@@ -171,6 +171,20 @@ final class TechTests: XCTestCase {
         XCTAssertEqual(Tech.light(looks: [looks[4]], things: things, monitors: monitors, sensors: []).label, "1 acknowledged")
     }
 
+    func testAFixThatDidNotHoldIsAnAlertAgainAndSaysSo() {
+        let fixedOK = ent("i3", .incident, ["monitor_id": .string("x1"), "name": .string("pve2 Proxmox"), "opened_at": .string("2026-11-19T20:00:00Z"), "last_error": .string("refused"),
+                                           "acknowledged_at": .string("2026-11-19T20:30:00Z"), "fixed_at": .string("2026-11-19T20:30:00Z"), "fix_note": .string("Restart pveproxy")])
+        let failed = ent("i4", .incident, ["monitor_id": .string("x1"), "name": .string("pve2 Proxmox"), "opened_at": .string("2026-11-19T20:00:00Z"), "last_error": .string("refused"),
+                                          "fixed_at": .string("2026-11-19T20:30:00Z"), "fix_failed_at": .string("2026-11-19T20:40:00Z")])
+        let ok = Tech.needsALook(things: [pve2], monitors: monitors, incidents: [fixedOK], sensors: [], hubBackup: [], now: now)
+        XCTAssertEqual(ok.map(\.acknowledged), [true])
+        XCTAssertEqual(ok[0].detail, "refused")
+        let again = Tech.needsALook(things: [pve2], monitors: monitors, incidents: [failed], sensors: [], hubBackup: [], now: now)
+        XCTAssertEqual(again.map(\.acknowledged), [false])
+        XCTAssertEqual(again[0].detail, "The assistant's fix did not hold; refused")
+        XCTAssertEqual(again[0].tone, .danger)
+    }
+
     func testLightsRedWhileSomethingDownIsNotAcknowledgedYellowWhileOnlyReadingsNeedALookGreyOnceAllAreAcknowledged() {
         let things = [server, deskPc, pve2, garage]
         let up = monitors.filter { $0.id != "x1" }
@@ -261,5 +275,20 @@ final class TechTests: XCTestCase {
         XCTAssertFalse(laptop.reachable)
         let sensors = try XCTUnwrap(rec.entries["GET sensors"]?.body)
         for name in laptop.sensors { XCTAssertTrue(sensors.contains("\"name\":\"\(name)\""), name) }
+    }
+
+    func testRemoveSaysWhatGoesAndWhatStays() {
+        let w = Tech.removeWords(label: "nas", reachable: true, reportsItself: false, checks: 3, readings: 12)
+        XCTAssertEqual(w.button, "Remove nas")
+        XCTAssertEqual(w.question, "Remove nas from Tech?")
+        XCTAssertEqual(w.detail, "Its 3 checks and 12 readings are deleted. The hub stops reading it, and the assistant can no longer run commands there. Its history, fix notes and snippets stay, and show again if you add it back.")
+        XCTAssertTrue(Tech.removeWords(label: "nas", reachable: false, reportsItself: false, checks: 3, readings: 1).detail.hasPrefix("Its 3 checks and 1 reading are deleted."))
+        XCTAssertEqual(Tech.removeWords(label: "blog.example.com", reachable: false, reportsItself: false, checks: 1, readings: 0).detail,
+                       "Its check is deleted. Its history, fix notes and snippets stay, and show again if you add it back.")
+        XCTAssertTrue(Tech.removeWords(label: "desk-pc", reachable: false, reportsItself: true, checks: 0, readings: 4).detail
+            .hasPrefix("Its 4 readings are deleted. Its Aeneas app stops sending readings until you turn that on again there."))
+        XCTAssertFalse(Tech.canRemove(TechThing(name: "core", label: "core", kind: .machine, monitors: [], sensors: [], reachable: true, hub: true)))
+        XCTAssertFalse(Tech.canRemove(TechThing(name: "garage", label: "Garage", kind: .place, monitors: [], sensors: [], reachable: false)))
+        XCTAssertTrue(Tech.canRemove(TechThing(name: "nas", label: "nas", kind: .machine, monitors: [], sensors: [], reachable: true)))
     }
 }

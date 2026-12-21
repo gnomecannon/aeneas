@@ -225,6 +225,7 @@ struct ThisMacRows: View {
         guard let last = report.last else {
             return "Its CPU, memory and startup disk go to the hub every 10 minutes while this app runs, read the same way the hub reads its machines."
         }
+        if last.removed { return "\(last.name) was removed from Tech, so this app stopped sending its readings. Turn this on to show it again." }
         if last.readByHub { return "The hub already signs in to \(last.name) and reads it itself, so this app sends nothing." }
         if let e = last.error { return "Not sent: \(e)" }
         return "Its CPU, memory and startup disk go to the hub every 10 minutes while this app runs. Last sent \(Homelab.ago(last.at))."

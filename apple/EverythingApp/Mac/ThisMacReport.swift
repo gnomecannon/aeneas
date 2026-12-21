@@ -21,6 +21,8 @@ final class ThisMacReport: ObservableObject {
         var name: String
         var readByHub: Bool
         var error: String?
+        /// Removed from Tech on its page: the report turned itself off.
+        var removed = false
     }
 
     @Published private(set) var on = UserDefaults.standard.bool(forKey: ThisMacReport.key)
@@ -28,6 +30,8 @@ final class ThisMacReport: ObservableObject {
 
     private weak var engine: SyncEngine?
     private var task: Task<Void, Never>?
+    /// Set when the person turns it on: the reports until the hub answers say so, which brings back a Mac removed from Tech.
+    private var addNext = false
 
     /// The name this Mac reports under, nil when its host name has nothing the hub takes.
     static var name: String? { ThisComputer.reportName(ThisComputer.hostName()) }
@@ -42,6 +46,7 @@ final class ThisMacReport: ObservableObject {
     func setOn(_ on: Bool) {
         UserDefaults.standard.set(on, forKey: Self.key)
         self.on = on
+        addNext = on
         if !on { last = nil }
         restart()
     }
@@ -57,6 +62,12 @@ final class ThisMacReport: ObservableObject {
             guard let c = engine?.client else { await pause(60); continue }
             do {
                 let r = try await send(c)
+                // Removed from Tech on its page: off until the person turns it on again.
+                if r.removed {
+                    UserDefaults.standard.set(false, forKey: Self.key)
+                    on = false
+                    return
+                }
                 // The hub signs in to this Mac itself: nothing for the app to send.
                 await pause(r.read_by_hub ? 6 * Self.every : Self.every)
             } catch {
@@ -75,8 +86,10 @@ final class ThisMacReport: ObservableObject {
     private func send(_ c: HubClient) async throws -> ComputerReport {
         guard let name = Self.name else { throw ReportError.noName }
         let output = await Task.detached(priority: .utility) { await ThisComputer.output() }.value
-        let r = try await c.reportComputer(name: name, output: output)
-        last = Last(at: Date(), name: r.name, readByHub: r.read_by_hub, error: nil)
+        let add = addNext
+        let r = try await c.reportComputer(name: name, output: output, add: add)
+        if add { addNext = false }
+        last = Last(at: Date(), name: r.name, readByHub: r.read_by_hub, error: nil, removed: r.removed)
         return r
     }
 

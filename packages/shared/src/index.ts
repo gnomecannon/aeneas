@@ -605,6 +605,12 @@ export const IncidentFields = z.object({
   also_down: z.array(z.string()).optional(),
   /** Closed into its machine's incident when the machine stopped answering soon after it opened, hub-managed. */
   merged_into: z.string().optional(),
+  /** A change approved in its Propose a fix chat ran: when, its journal entry and what it did; hub-managed. */
+  fixed_at: iso.optional(),
+  fix_journal_id: z.string().optional(),
+  fix_note: z.string().optional(),
+  /** The check still failed after that fix, so it is an alert again; hub-managed. */
+  fix_failed_at: iso.optional(),
 });
 
 export const ChecklistFields = z.object({

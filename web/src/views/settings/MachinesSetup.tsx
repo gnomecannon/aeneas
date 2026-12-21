@@ -101,7 +101,8 @@ export function ThisComputer() {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [done, setDone] = useState("");
-  useEffect(() => onReport(() => setReport(lastReport())), []);
+  // Removed from Tech on its page: the switch turned itself off.
+  useEffect(() => onReport(() => { setReport(lastReport()); setOn(reportsThisComputer()); }), []);
   const modules = useModules();
   if (!canUseThisComputer) return null;
   const flip = async (v: boolean) => {
@@ -124,6 +125,8 @@ export function ThisComputer() {
       <Toggle checked={on} onChange={(v) => void flip(v)} label="Show this computer in Tech"
         note={hubReads
           ? `The hub already signs in to ${report!.name} and reads it itself, so this app sends nothing.`
+          : report?.removed
+            ? `${report.name} was removed from Tech, so this app stopped sending its readings. Turn this on to show it again.`
           : report?.error
             ? `Not sent: ${report.error}`
             : report

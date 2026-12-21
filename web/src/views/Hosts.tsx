@@ -7,10 +7,10 @@ import { engine } from "../sync/engine";
 import { copyText } from "../sync/memory";
 import { type RunbookCommand, type RunbookF, type SnippetF } from "../lib/memory";
 import { Markdown } from "../components/Markdown";
-import { replace } from "../lib/router";
+import { go, replace } from "../lib/router";
 import { usePoll } from "../lib/usePoll";
-import { identityLine, kindName, targetHost, thingStatus, type Thing } from "../lib/tech";
-import type { OpsMonitor } from "../lib/ops";
+import { canRemove, identityLine, kindName, removeWords, targetHost, thingStatus, type Thing } from "../lib/tech";
+import { monitorState, type MonitorF, type OpsMonitor } from "../lib/ops";
 import { HubBackupCard, MonitorCard, MonitorEditor } from "./Ops";
 import { ReadingCard } from "./Sensors";
 import { useDraftSave } from "../lib/useDraftSave";
@@ -18,6 +18,7 @@ import { fmtDateTime } from "../lib/time";
 import { HistoryList, NoteChange, PlannedSteps } from "./History";
 import { historyItems, plannedSteps } from "../lib/history";
 import { HostInstantActions } from "./InstantActions";
+import { SwipeDelete } from "../components/SwipeDelete";
 
 export function Hosts({ host, runbookId, focus }: { host?: string; runbookId?: string | null; focus?: string | null }) {
   // A link to fix notes names only the notes (search, linked items): open them on their machine's page.
@@ -109,6 +110,8 @@ function HostPage({ host, runbookId, focus }: { host: string; runbookId?: string
           })}
         </div>
       </section>
+
+      <RemoveThing host={host} />
     </div>
   );
 }
@@ -252,6 +255,10 @@ function ThingStatus({ host, focus }: { host: string; focus?: string }) {
   const incidents = useEntities("incident");
   const [open, setOpen] = useState<string | null>(focus ?? null);
   const [editing, setEditing] = useState<string | "new" | null>(null);
+  /** Select on the Checks: the ones ticked to delete together; null when not selecting. */
+  const [picked, setPicked] = useState<Set<string> | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [pickErr, setPickErr] = useState("");
   const reload = useCallback(async () => { await Promise.all([p.reload(), sp.reload()]); }, [p.reload, sp.reload]);
   useEffect(() => engine.onNotify((n) => (n.kind === "monitor" || n.kind === "sensor") && void reload()), [reload]);
 
@@ -278,6 +285,23 @@ function ThingStatus({ host, focus }: { host: string; focus?: string }) {
     if (focus) document.getElementById(`mon-${focus}`)?.scrollIntoView({ block: "start" });
   }, [focus, monitors.length]);
 
+  const deletePicked = async () => {
+    if (!picked?.size) return;
+    const chosen = monitors.filter((m) => picked.has(m.id));
+    if (!confirm(chosen.length === 1 ? `Delete the check ${chosen[0].fields.name}?` : `Delete these ${chosen.length} checks?`)) return;
+    setDeleting(true);
+    setPickErr("");
+    try {
+      await Promise.all(chosen.map((m) => softDelete(m)));
+      setPicked(null);
+      await reload();
+    } catch (e) {
+      setPickErr(plainError(e));
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   return (
     <>
       {self.kind === "machine" && thing && (
@@ -300,20 +324,61 @@ function ThingStatus({ host, focus }: { host: string; focus?: string }) {
         <section style={{ marginTop: 16 }}>
           <div className="row between">
             <h2 style={{ margin: 0 }}>Checks</h2>
-            <button className="small" onClick={() => setEditing((e) => (e === "new" ? null : "new"))}>Add check</button>
-          </div>
-          {editing === "new" && <MonitorEditor key="new" monitor={null} host={key} hosts={[key]} onDone={() => { setEditing(null); void reload(); }} />}
-          {!monitors.length && !hubBackup.length && <div className="muted small" style={{ marginTop: 6 }}>No checks on {self.label}. A ping says whether it is on; a port or web address says whether a service on it answers.</div>}
-          <div className="ops-grid" style={{ marginTop: 8 }}>
-            {hubBackup.length > 0 && <HubBackupCard lines={hubBackup} />}
-            {monitors.map((m) =>
-              editing === m.id ? (
-                <MonitorEditor key={m.id} monitor={m} hosts={[key]} onDone={() => { setEditing(null); void reload(); }} />
-              ) : (
-                <MonitorCard key={m.id} m={m} pct={uptime.get(String(m.fields.name)) ?? null} open={open === m.id} onToggle={() => setOpen((o) => (o === m.id ? null : m.id))} onEdit={() => setEditing(m.id)} onChanged={reload} />
-              ),
+            {picked ? (
+              <div className="row">
+                <span className="muted small">{picked.size} selected</span>
+                <button className="small" onClick={() => setPicked(picked.size === monitors.length ? new Set() : new Set(monitors.map((m) => m.id)))}>
+                  {picked.size === monitors.length ? "Select none" : "Select all"}
+                </button>
+                <button className="small danger" disabled={!picked.size || deleting} onClick={() => void deletePicked()}>
+                  {deleting ? "Deleting" : "Delete"}
+                </button>
+                <button className="small ghost" onClick={() => setPicked(null)}>Cancel</button>
+              </div>
+            ) : (
+              <div className="row">
+                {monitors.length > 0 && <button className="small" onClick={() => { setEditing(null); setPicked(new Set()); }}>Select</button>}
+                <button className="small" onClick={() => setEditing((e) => (e === "new" ? null : "new"))}>Add check</button>
+              </div>
             )}
           </div>
+          {pickErr && <div className="error">{pickErr}</div>}
+          {editing === "new" && <MonitorEditor key="new" monitor={null} host={key} hosts={[key]} onDone={() => { setEditing(null); void reload(); }} />}
+          {!monitors.length && !hubBackup.length && <div className="muted small" style={{ marginTop: 6 }}>No checks on {self.label}. A ping says whether it is on; a port or web address says whether a service on it answers.</div>}
+          {picked ? (
+            <ul className="plain pick-list" aria-label={`Checks on ${self.label} to delete`}>
+              {monitors.map((m) => {
+                const f = m.fields as MonitorF;
+                const on = picked.has(m.id);
+                return (
+                  <li key={m.id}>
+                    <label className={`pick-row ${on ? "on" : ""}`}>
+                      <input type="checkbox" checked={on} onChange={() => setPicked((p) => { const n = new Set(p); if (n.has(m.id)) n.delete(m.id); else n.add(m.id); return n; })} />
+                      <span className={`dot ${monitorState(f)}`} aria-hidden="true" />
+                      <span className="grow">
+                        <span className="name">{f.name}</span>
+                        <span className="mono muted small">  {f.type} {f.target}</span>
+                      </span>
+                    </label>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <div className="ops-grid" style={{ marginTop: 8 }}>
+              {hubBackup.length > 0 && <HubBackupCard lines={hubBackup} />}
+              {monitors.map((m) =>
+                editing === m.id ? (
+                  <MonitorEditor key={m.id} monitor={m} hosts={[key]} onDone={() => { setEditing(null); void reload(); }} />
+                ) : (
+                  // A swipe left on a touch screen shows Delete, as on the iPhone; Select deletes several.
+                  <SwipeDelete key={m.id} onDelete={() => void softDelete(m).then(reload, (e) => setPickErr(plainError(e)))}>
+                    <MonitorCard m={m} pct={uptime.get(String(m.fields.name)) ?? null} open={open === m.id} onToggle={() => setOpen((o) => (o === m.id ? null : m.id))} onEdit={() => setEditing(m.id)} onChanged={reload} />
+                  </SwipeDelete>
+                ),
+              )}
+            </div>
+          )}
         </section>
       )}
 
@@ -389,4 +454,43 @@ function readingOrder(name: string): number {
   if (/\.(disk\..+\.used|zfs\..+)$/.test(name)) return 2;
   if (/\.gpu\d+\.vram$/.test(name)) return 3;
   return 4;
+}
+
+/**
+ * Remove at the bottom of a machine's or service's page (since 2026-12-21): asks first, saying what goes (its checks
+ * and readings, and the hub's sign in) and what stays (history, fix notes, snippets), then the hub removes it and the
+ * Overview opens. Not for the hub's own machine or a place, and only while the hub answers.
+ */
+function RemoveThing({ host }: { host: string }) {
+  const p = usePoll((c) => c.ops(), 60_000);
+  const key = host.trim().toLowerCase();
+  const thing = p.data?.things?.find((t) => t.name === key) ?? null;
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  if (!thing || !canRemove(thing)) return null;
+  const w = removeWords(thing, thing.monitors.length, thing.sensors.length);
+  const remove = async () => {
+    const c = engine.client;
+    if (!c || !confirm(`${w.question}\n\n${w.detail}`)) return;
+    setBusy(true);
+    setErr("");
+    try {
+      await c.removeThing(thing.name);
+      // Its deleted checks and readings come in now, so the Overview does not show them for a moment.
+      await engine.pull().catch(() => {});
+      go("/ops");
+    } catch (e) {
+      setErr(plainError(e));
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="remove-thing">
+      <button className="danger" disabled={busy || !engine.client} onClick={() => void remove()}>
+        {busy ? "Removing" : w.button}
+      </button>
+      <div className="muted small" style={{ marginTop: 6 }}>{w.note}</div>
+      {err && <div className="error">{err}</div>}
+    </section>
+  );
 }

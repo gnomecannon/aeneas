@@ -1,7 +1,7 @@
 import { diskSpace, readingLabel, type Entity } from "@everythingapp/shared";
 import type { SensorRow } from "../sync/api";
 import { sensorState } from "./body";
-import { monitorState, type HubBackupLine, type IncidentF, type MonitorF, type OpsMonitor } from "./ops";
+import { fixFailedLine, monitorState, type HubBackupLine, type IncidentF, type MonitorF, type OpsMonitor } from "./ops";
 
 /**
  * Tech (since 2026-11-19): one card and one page per thing. The hub groups every check and reading under the machine,
@@ -195,7 +195,7 @@ export function needsALook(
     for (const m of monitors) if (m.fields.joined_incident === inc.id) covered.add(m.id);
     out.push({
       key: `inc-${inc.id}`, thing: t?.name ?? "", title: `${f.name} down`,
-      detail: [f.last_error, f.also_down?.length ? `also down with it: ${f.also_down.join(", ")}` : ""].filter(Boolean).join("; "),
+      detail: [fixFailedLine(f), f.last_error, f.also_down?.length ? `also down with it: ${f.also_down.join(", ")}` : ""].filter(Boolean).join("; "),
       severity: "major", monitorId: f.monitor_id, incident: inc, acknowledged: !!f.acknowledged_at,
     });
   }
@@ -268,4 +268,26 @@ export function machineFromInput(text: string): { name: string; ssh: string } | 
   const ssh = text.trim();
   const host = ssh.slice(ssh.lastIndexOf("@") + 1).replace(/:\d+$/, "").toLowerCase();
   return ssh && /^[a-z0-9][a-z0-9._-]{0,62}$/.test(host) ? { name: host, ssh } : null;
+}
+
+/**
+ * Remove at the bottom of a machine's or service's page (since 2026-12-21; the hub's removeThing): what the question
+ * before it says goes and stays. The hub's own machine and places have no Remove (`canRemove`).
+ */
+export const canRemove = (t: Pick<Thing, "kind" | "hub">): boolean => t.kind !== "place" && !t.hub;
+
+export function removeWords(t: Pick<Thing, "label" | "reachable" | "reports_itself">, checks: number, readings: number): { button: string; question: string; detail: string; note: string } {
+  // "Its check", but "Its 3 checks and 1 reading".
+  const count = (n: number, one: string) => (n === 1 && !(checks && readings) ? one : `${n} ${one}${n === 1 ? "" : "s"}`);
+  const parts = [checks ? count(checks, "check") : "", readings ? count(readings, "reading") : ""].filter(Boolean);
+  const goes = parts.length ? `Its ${parts.join(" and ")} ${checks + readings === 1 ? "is" : "are"} deleted.` : "";
+  const stops = t.reachable ? "The hub stops reading it, and the assistant can no longer run commands there."
+    : t.reports_itself ? "Its Aeneas app stops sending readings until you turn that on again there." : "";
+  const stays = "Its history, fix notes and snippets stay, and show again if you add it back.";
+  return {
+    button: `Remove ${t.label}`,
+    question: `Remove ${t.label} from Tech?`,
+    detail: [goes, stops, stays].filter(Boolean).join(" "),
+    note: `Takes ${t.label} off Tech with its checks and readings. Its history, fix notes and snippets stay.`,
+  };
 }

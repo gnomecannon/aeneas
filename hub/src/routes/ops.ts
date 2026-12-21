@@ -3,7 +3,7 @@ import type { Hub } from "../hub.js";
 import { StoreError } from "../store.js";
 import { ackIncident, history, opsView, runCheck } from "../monitors.js";
 import { hubBackupLines, type HubBackupLine } from "../backup.js";
-import { proposeHubBackupFix, proposeMonitorFix, techThings } from "../tech.js";
+import { proposeHubBackupFix, proposeMonitorFix, removeThing, techThings } from "../tech.js";
 
 /** The hub's own backup lines, read at most once a minute: every open Ops screen asks every 30 s. */
 const hubBackupCache = new WeakMap<Hub, { at: number; lines: Promise<HubBackupLine[]> }>();
@@ -28,6 +28,9 @@ export function opsRoutes() {
     hubBackupCache.delete(hub);
     return c.json(proposeHubBackupFix(hub, lines));
   });
+
+  /** Remove at the bottom of a machine's or service's page: its checks, readings and Machines entry go (tech.ts). */
+  r.post("/tech/things/:name/remove", (c) => c.json(removeThing(c.get("hub"), c.req.param("name"))));
 
   r.post("/monitors/:id/check", async (c) => c.json(await runCheck(c.get("hub"), c.req.param("id"))));
 

@@ -13,6 +13,9 @@ import type { Hub } from "./hub.js";
  * - `read_error`, `read_error_since`: why the hub's last reading of a machine it signs in to got nothing (ssh's own last
  *   line), and since when it has failed; null again once a reading comes. Readings that stop otherwise only go stale,
  *   and nobody could tell a machine that was away from one that refused the hub's key (a NAS, 2026-11-26).
+ * - `removed_at`: the owner removed it from Tech (tech.ts removeThing, since 2026-12-21); the entry holds only this.
+ *   Its history, fix notes and snippets stay but bring no card back, a Proxmox host's list of guests and its own app's
+ *   reports are dropped, and the mark goes once it is added again (hosts.json, a new check, or its app turned on).
  */
 
 export const CATEGORIES = ["computer", "network", "printer", "camera", "other"] as const;
@@ -37,9 +40,8 @@ export interface MachineInfo {
   reported_at?: string;
   read_error?: string | null;
   read_error_since?: string | null;
+  removed_at?: string;
 }
-
-const file = (hub: Hub) => path.join(hub.cfg.dataDir, "machines-info.json");
 
 export function readMachineInfo(hub: Hub): Record<string, MachineInfo> {
   return readMachineInfoFile(hub.cfg.dataDir);
@@ -54,7 +56,11 @@ export function readMachineInfoFile(dataDir: string): Record<string, MachineInfo
 }
 
 function write(hub: Hub, all: Record<string, MachineInfo>): void {
-  const p = file(hub);
+  writeFile(hub.cfg.dataDir, all);
+}
+
+function writeFile(dataDir: string, all: Record<string, MachineInfo>): void {
+  const p = path.join(dataDir, "machines-info.json");
   fs.mkdirSync(path.dirname(p), { recursive: true });
   const tmp = `${p}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(all, null, 2) + "\n", { mode: 0o600 });
@@ -87,6 +93,31 @@ export function foldMachineInfo(hub: Hub, from: string, to: string): boolean {
   delete all[key(from)];
   write(hub, all);
   return true;
+}
+
+/** Removed from Tech: everything learned about it goes and only the mark stays. */
+export function markRemoved(hub: Hub, name: string, at: string): void {
+  const all = readMachineInfo(hub);
+  all[key(name)] = { removed_at: at };
+  write(hub, all);
+}
+
+/** The names removed from Tech. */
+export function removedNames(dataDir: string): Set<string> {
+  return new Set(Object.entries(readMachineInfoFile(dataDir)).filter(([, i]) => !!i.removed_at).map(([n]) => n));
+}
+
+/** Added again: the removed marks of these names go (written only when one was there). */
+export function clearRemoved(dataDir: string, names: string[]): void {
+  const all = readMachineInfoFile(dataDir);
+  let changed = false;
+  for (const n of names) {
+    const k = key(n);
+    if (!all[k]?.removed_at) continue;
+    delete all[k];
+    changed = true;
+  }
+  if (changed) writeFile(dataDir, all);
 }
 
 /** The OS a machine reported; `os_at` moves only when the OS changed. */

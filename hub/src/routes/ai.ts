@@ -11,6 +11,7 @@ import { wipeChats } from "../ai/wipe.js";
 import { approvalOf } from "../ai/tools.js";
 import { errCode } from "../logsafe.js";
 import { readMachines, sshConfigNames, writeMachines, type HostFileEntry } from "../ai/hosts.js";
+import { clearRemoved } from "../machineinfo.js";
 
 export function aiRoutes() {
   const r = new Hono<{ Variables: { hub: Hub; device_id?: string } }>();
@@ -160,7 +161,7 @@ export function aiRoutes() {
     const id = c.get("device_id");
     if (!id) throw new StoreError(400, "only a device signed in with its own key reports its computer");
     const body = await readJsonObject(c);
-    return c.json(reportComputer(c.get("hub"), id, { name: String(body.name ?? ""), output: String(body.output ?? "") }));
+    return c.json(reportComputer(c.get("hub"), id, { name: String(body.name ?? ""), output: String(body.output ?? ""), add: body.add === true }));
   });
   // ...and, when the person lets it, sets up the hub's access to it: { name, user, os, host_keys, addresses? }.
   r.post("/devices/me/computer/access", async (c) => {
@@ -192,6 +193,8 @@ export function aiRoutes() {
       list.push({ name, ...(ssh ? { ssh } : {}), ...(os ? { os } : {}), ...(o.local === true ? { local: true } : {}), ...(aliases.length ? { aliases } : {}) });
     }
     writeMachines(hub.cfg, list);
+    // A machine removed from Tech and listed again is back.
+    clearRemoved(hub.cfg.dataDir, list.map((m) => m.name));
     hub.ai.hosts.forget();
     // An instant action saved for a machine whose address or system changed, or that is gone, has to be saved again.
     hub.instant.recheck();

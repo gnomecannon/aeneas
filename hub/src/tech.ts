@@ -1,6 +1,6 @@
 import type { Entity } from "@everythingapp/shared";
 import { withPriority } from "./ai/backends.js";
-import { findHost, loadHosts, type Host, type HostOs } from "./ai/hosts.js";
+import { findHost, loadHosts, readMachines, writeMachines, type Host, type HostOs } from "./ai/hosts.js";
 import type { Hub } from "./hub.js";
 import { StoreError } from "./store.js";
 import { sensorHosts } from "./hostsensors.js";
@@ -10,7 +10,7 @@ import { backupWhere, parseBackupTarget } from "./backups.js";
 import { diaryDay } from "./diary.js";
 import { personalize } from "./profile.js";
 import { errCode } from "./logsafe.js";
-import { foldMachineInfo, readMachineInfo, readTroubleLine, type Category } from "./machineinfo.js";
+import { clearRemoved, foldMachineInfo, markRemoved, readMachineInfo, readTroubleLine, removedNames, type Category } from "./machineinfo.js";
 import { STORAGE_COPY_RECORD, type HubBackupLine } from "./backup.js";
 
 /**
@@ -100,7 +100,9 @@ export function techThings(hub: Hub): Thing[] {
     const isMachine = !!known(k) || type === "ping" || type === "backup" || !k.includes(".") || IPV4.test(k) || k.includes(":");
     thing(k, isMachine ? "machine" : "service").monitors.push(m.id);
   }
-  for (const r of hostsSummary(hub.store)) { const k = key(r.host); if (k) thing(k, "machine"); }
+  // A machine removed from Tech keeps its history, fix notes and snippets, but they bring no card back.
+  const removed = removedNames(hub.cfg.dataDir);
+  for (const r of hostsSummary(hub.store)) { const k = key(r.host); if (k && (!removed.has(k) || things.has(k))) thing(k, "machine"); }
 
   const sensors = hub.store.list({ kind: "sensor", limit: 10000 }).sort((a, b) => String(a.fields.name).localeCompare(String(b.fields.name)));
   for (const s of sensors) {
@@ -127,6 +129,53 @@ export function techThings(hub: Hub): Thing[] {
     if (i?.reported_by && !t.reachable) t.reports_itself = true;
   }
   return [...things.values()].sort((a, b) => RANK[a.kind] - RANK[b.kind] || a.name.localeCompare(b.name));
+}
+
+/**
+ * Remove from Tech (since 2026-12-21): Remove at the bottom of a machine's or service's page. What the hub watches
+ * or keeps for it goes: its entry in Machines (hosts.json, with its `-wifi` twin), so the hub no longer reads it or
+ * runs commands there; its checks (their open incidents close); its readings; and what was learned about it. What the
+ * person wrote stays: its history, fix notes, snippets and purpose, which show again if it is added again, and until
+ * then bring no card back (machines-info.json `removed_at`). The hub's own machine and places are not removed here.
+ */
+export function removeThing(hub: Hub, raw: string, now: Date = new Date()): { name: string; checks: number; readings: number; machine: boolean } {
+  const name = raw.trim().toLowerCase();
+  const t = techThings(hub).find((x) => x.name === name);
+  if (!t) throw new StoreError(404, "nothing in Tech has that name");
+  if (t.hub) throw new StoreError(409, "the machine the hub runs on stays in Tech");
+  if (t.kind === "place") throw new StoreError(409, "a place shows what its sensor boards send; delete a board's readings in Sensors");
+  const at = now.toISOString();
+  const list = readMachines(hub.cfg) ?? [];
+  const keep = list.filter((m) => { const n = m.name.trim().toLowerCase(); return n !== name && n !== `${name}-wifi`; });
+  const machine = keep.length !== list.length;
+  if (machine) {
+    writeMachines(hub.cfg, keep);
+    hub.ai.hosts.forget();
+    // An instant action saved for it can no longer run.
+    hub.instant.recheck();
+  }
+  let checks = 0;
+  for (const id of t.monitors) {
+    const m = hub.store.get(id);
+    if (m && !m.deleted_at) { hub.store.patch(id, { deleted_at: at }); checks++; }
+  }
+  let readings = 0;
+  const own = new Set(t.sensors);
+  for (const s of hub.store.list({ kind: "sensor", limit: 10000 })) {
+    if (own.has(String(s.fields.name)) && !s.deleted_at) { hub.store.patch(s.id, { deleted_at: at }); readings++; }
+  }
+  markRemoved(hub, name, at);
+  return { name, checks, readings, machine };
+}
+
+/** A check made (or brought back) for a machine removed from Tech adds it again. */
+export function installTechHooks(hub: Hub): void {
+  hub.store.afterWrite((e, prev) => {
+    if (e.kind !== "monitor" || e.deleted_at || (prev && !prev.deleted_at)) return;
+    const n = (String(e.fields.host ?? "") || targetHost(String(e.fields.type ?? ""), String(e.fields.target ?? ""))).trim().toLowerCase().replace(/\.local$/, "");
+    if (!n) return;
+    try { if (removedNames(hub.cfg.dataDir).has(n)) clearRemoved(hub.cfg.dataDir, [n]); } catch (err) { console.error(`[tech] a removed mark was not cleared: ${errCode(err)}`); }
+  });
 }
 
 /**

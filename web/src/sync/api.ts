@@ -1501,8 +1501,13 @@ export class HubClient {
     return this.req<{ public_key: string }>("GET", "/machines/hub-key");
   }
   /** The computer this app runs on reports its readings (the output of HOST_SCRIPTS for its OS). */
-  reportComputer(v: { name: string; output: string }) {
-    return this.req<{ name: string; read_by_hub: boolean; kept: number }>("PUT", "/devices/me/computer", v);
+  /** `add`: the person just turned Show this computer in Tech on, which brings back a computer removed from Tech. */
+  reportComputer(v: { name: string; output: string; add?: boolean }) {
+    return this.req<{ name: string; read_by_hub: boolean; kept: number; removed?: boolean }>("PUT", "/devices/me/computer", v);
+  }
+  /** Remove at the bottom of a machine's or service's page: its checks, readings and Machines entry go; what was written stays. */
+  removeThing(name: string) {
+    return this.req<{ name: string; checks: number; readings: number; machine: boolean }>("POST", `/tech/things/${encodeURIComponent(name)}/remove`);
   }
   /** After this app put the hub's key on its computer: the hub checks it signs in, trusting only these host keys. */
   computerAccess(v: { name: string; user: string; os: "windows" | "macos" | "linux"; host_keys: string[]; addresses?: string[] }) {

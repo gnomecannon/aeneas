@@ -18,6 +18,8 @@ import EACore
 ///   -EAMachine <name>            with -EASection ops, the Overview opens that machine's page (Tech screenshots)
 ///   -EAScrollTo history          that machine's page scrolls to its History; without -EAMachine, the Overview scrolls to
 ///                                that row (a Needs a look key such as hub-backup)
+///   -EAScrollTo remove           ...or to Remove at its bottom
+///   -EASelectChecks <n>          that machine's page starts in Select with its first n checks ticked
 ///   -EAAddMachine YES            with -EASection ops, the Overview opens Add machine
 ///   -EAReadingSpan 7             reading cards start on 7 days (24, 7, 30 or 90)
 ///   -EAMachinesStart YES         Set up Machines shows, as when Machines is switched on in Settings, Modules

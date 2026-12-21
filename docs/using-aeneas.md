@@ -617,7 +617,16 @@ yellow while only readings are out of bounds or silent, gray once you have ackno
 good.
 
 - **Propose a fix** sits on a check that is down and on a reading out of bounds or silent. The assistant looks into it
-  with read-only commands and proposes one change, which runs only when you approve it in that chat.
+  with read-only commands and proposes one change, which runs only when you approve it in that chat. Once an approved
+  change for a check that is down runs without an error, the check is acknowledged for you ("Fixed by the assistant"),
+  reminders stop and it is checked again at once. If it keeps failing (3 failed checks, or for a backup a failed run
+  or no good run within 36 hours), it turns red again with "The assistant's fix did not hold" and one notification.
+- **Remove** is at the bottom of a machine's or service's page. It asks first, then deletes its checks and readings
+  and stops the hub reading it; its history, fix notes and snippets stay and show again if you add it back. A computer
+  whose Aeneas app sent its readings stops sending until you turn that on again there. The hub's own machine and places
+  have no Remove.
+- **Checks** on a machine's page: swipe one left for Delete and Check now (right-click on a Mac), or tap Select, tick
+  several and Delete them together.
 - **A machine's page** (tap its card) has its checks, its readings with graphs and alert limits, its History, its fix
   notes and its snippets. At the top it says what kind of device it is (Computer, Network device, Printer, Camera or
   Device) and what it runs or its model when the device says. The hub works this out from what each device reports

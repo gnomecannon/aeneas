@@ -235,6 +235,31 @@ public enum Tech {
         return known ? TechStatus(tone: .ok, label: t.kind == .place ? "fine" : "up") : TechStatus(tone: .muted, label: "not checked yet")
     }
 
+    /// Remove at the bottom of a machine's or service's page (since 2026-12-21; the hub's removeThing): not for the
+    /// hub's own machine or a place.
+    public static func canRemove(_ t: TechThing) -> Bool { t.kind != .place && !t.hub }
+
+    /// What the question before Remove says goes and stays (the web's removeWords, word for word).
+    public struct RemoveWords: Equatable, Sendable {
+        public var button: String
+        public var question: String
+        public var detail: String
+        public var note: String
+    }
+
+    public static func removeWords(label: String, reachable: Bool, reportsItself: Bool, checks: Int, readings: Int) -> RemoveWords {
+        // "Its check", but "Its 3 checks and 1 reading".
+        func count(_ n: Int, _ one: String) -> String { n == 1 && !(checks > 0 && readings > 0) ? one : "\(n) \(one)\(n == 1 ? "" : "s")" }
+        let parts = [checks > 0 ? count(checks, "check") : "", readings > 0 ? count(readings, "reading") : ""].filter { !$0.isEmpty }
+        let goes = parts.isEmpty ? "" : "Its \(parts.joined(separator: " and ")) \(checks + readings == 1 ? "is" : "are") deleted."
+        let stops = reachable ? "The hub stops reading it, and the assistant can no longer run commands there."
+            : reportsItself ? "Its Aeneas app stops sending readings until you turn that on again there." : ""
+        let stays = "Its history, fix notes and snippets stay, and show again if you add it back."
+        return RemoveWords(button: "Remove \(label)", question: "Remove \(label) from Tech?",
+                           detail: [goes, stops, stays].filter { !$0.isEmpty }.joined(separator: " "),
+                           note: "Takes \(label) off Tech with its checks and readings. Its history, fix notes and snippets stay.")
+    }
+
     /// "3 checks", "1 of 3 checks down", "backup ok": a card's one line about its checks.
     public static func checksLine(_ t: TechThing, monitors: [String: Entity]) -> String {
         let ms = t.monitors.compactMap { monitors[$0] }.filter(isOn)
@@ -364,7 +389,9 @@ public enum Tech {
             covered.insert(monitorId)
             for m in monitors where m.string("joined_incident") == inc.id { covered.insert(m.id) }
             let also = inc.stringArray("also_down")
-            let detail = [inc.str("last_error"), also.isEmpty ? "" : "also down with it: \(also.joined(separator: ", "))"].filter { !$0.isEmpty }.joined(separator: "; ")
+            // The assistant's fix did not hold: the check failed again after it (the hub took the acknowledgement back).
+            let fixFailed = !inc.str("fixed_at").isEmpty && !inc.str("fix_failed_at").isEmpty ? "The assistant's fix did not hold" : ""
+            let detail = [fixFailed, inc.str("last_error"), also.isEmpty ? "" : "also down with it: \(also.joined(separator: ", "))"].filter { !$0.isEmpty }.joined(separator: "; ")
             out.append(TechLook(key: "inc-\(inc.id)", thing: thingOfMonitor[monitorId]?.name ?? "", title: "\(inc.str("name")) down",
                                 detail: detail.isEmpty ? nil : detail, monitorId: monitorId, incident: inc, sensor: nil,
                                 acknowledged: !(inc.string("acknowledged_at") ?? "").isEmpty, severity: .major))
