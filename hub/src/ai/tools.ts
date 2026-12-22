@@ -106,6 +106,11 @@ export interface ToolContext {
   filing?: boolean;
   /** The newest user message of this turn (the approval check reads it). */
   lastUser: string;
+  /**
+   * The owner's own words this turn: the capture itself while one is filed (lastUser is then the filing prompt), else
+   * lastUser. Work items are made only when these say so (workAsked).
+   */
+  ownerWords?: string;
   /** This turn: approve_command runs only a change proposed before it began, and nothing is proposed after a change ran. */
   turn?: TurnState;
   /** First line of the conversation, for ledger topics. */
@@ -905,10 +910,10 @@ export const TOOLS: ToolDef[] = [
   // ---------- write ----------
   {
     name: "create_task", writes: true,
-    description: "Add a NEW task. status: next (To do, the default; it goes at the end) or doing (started now). list puts it in an Apple Reminders list by name (\"add milk to the grocery list\": list Groceries); the iPhone adds it there. Set work=true only for a work task. If {{owner}} names a task that may already exist (to schedule, finish or change it), look it up with list_items kind=task first and use its id instead of creating a duplicate.",
+    description: "Add a NEW task. status: next (To do, the default; it goes at the end) or doing (started now). list puts it in an Apple Reminders list by name (\"add milk to the grocery list\": list Groceries); the iPhone adds it there. Set work=true only when {{owner}} says it is for work (work, job, or where they work); anything else is personal, even when it sounds like work (switches, servers). If {{owner}} names a task that may already exist (to schedule, finish or change it), look it up with list_items kind=task first and use its id instead of creating a duplicate.",
     parameters: { type: "object", properties: { title: { type: "string" }, notes: { type: "string" }, status: { type: "string", enum: ["next", "doing"] }, due: { type: "string", description: "ISO date or datetime: the day {{owner}} named for it (\"tomorrow morning\" is tomorrow's date), never left in notes" }, project_id: { type: "string" }, list: { type: "string", description: "an Apple Reminders list name" }, work: { type: "boolean" }, again: { type: "boolean", description: "true only when {{owner}} wants a second task like an open one" } }, required: ["title"] },
     run: (api, a, ctx) => {
-      const space = a.work === true ? "work" : "personal";
+      const { space, note } = workSpace(a, ctx);
       let list: string | null = null;
       if (str(a.list)) {
         list = matchList(str(a.list)!, taskLists(ctx.store, space), ctx.owner);
@@ -916,7 +921,9 @@ export const TOOLS: ToolDef[] = [
       }
       const same = a.again === true ? null : sameOpenTask(ctx.store, str(a.title) ?? "", space);
       if (same) return Promise.resolve({ error: "already an open task for this", task: { id: same.id, title: same.fields.title, status: same.fields.status, ...(listOf(same) ? { list: listOf(same) } : {}) }, next: "Use this task (update_item to change its list or due date). Call create_task again with again=true only if {{owner}} wants a second one." });
-      return call(api, "POST", "/entities", { kind: "task", space, fields: { title: str(a.title), status: str(a.status) === "doing" ? "doing" : "next", order: ctx.store.endOfToDo(), ...(str(a.notes) ? { notes: str(a.notes) } : {}), ...(str(a.due) ? { due: str(a.due) } : {}), ...(str(a.project_id) ? { project_id: str(a.project_id) } : {}), ...(list ? { apple: { id: "", list: "", list_title: list } } : {}) } });
+      const made = call(api, "POST", "/entities", { kind: "task", space, fields: { title: str(a.title), status: str(a.status) === "doing" ? "doing" : "next", order: ctx.store.endOfToDo(), ...(str(a.notes) ? { notes: str(a.notes) } : {}), ...(str(a.due) ? { due: str(a.due) } : {}), ...(str(a.project_id) ? { project_id: str(a.project_id) } : {}), ...(list ? { apple: { id: "", list: "", list_title: list } } : {}) } });
+      // Beside the item, not in it: an item's own keys are cut down to its fields before the model reads them.
+      return note ? made.then((r) => (r && typeof r === "object" && !("error" in r) ? { saved: r, note } : r)) : made;
     },
   },
   {
@@ -1266,8 +1273,10 @@ export const TOOLS: ToolDef[] = [
       if (kind === "place") { delete fields.lat; delete fields.lon; }
       // Midnight to midnight is a whole day: the model sometimes leaves out all_day and makes a 24 hour timed event.
       if (kind === "event" && fields.all_day === undefined && midnight(fields.start) && midnight(fields.end) && String(fields.end) > String(fields.start)) fields.all_day = true;
-      return call(api, "POST", "/entities", { kind, space: a.work === true ? "work" : "personal", fields }).then((r) =>
-        r && typeof r === "object" && "error" in r ? { ...r, fields_for_kind: `${kind}: ${kindFields(kind)} (? = optional)` } : r);
+      const { space, note } = workSpace(a, ctx);
+      return call(api, "POST", "/entities", { kind, space, fields }).then((r) =>
+        r && typeof r === "object" && "error" in r ? { ...r, fields_for_kind: `${kind}: ${kindFields(kind)} (? = optional)` }
+          : note && r && typeof r === "object" ? { saved: r, note } : r);
     },
   },
   {
@@ -1983,6 +1992,42 @@ function ruleWrite(name: string, args: Record<string, unknown>, ctx: ToolContext
   return "{{owner}}'s latest message does not ask to add, change or remove a standing rule, and only {{owner}} changes those. Nothing was saved; say what rule you would make or change and ask them";
 }
 
+/**
+ * Where the owner works, from what the assistant remembers about them (facts, kind `fact`, about the owner): the names
+ * after "at" in a job fact ("IT administrator at Northwind Traders, hybrid" gives Northwind Traders), or the whole short
+ * value of an employer fact ("Northwind").
+ */
+export function employerNames(store: Store): string[] {
+  const out = new Set<string>();
+  for (const f of store.list({ kind: "fact", limit: 5000 })) {
+    const key = String(f.fields.key ?? "").toLowerCase(), value = String(f.fields.value ?? "");
+    // A fact about someone in People (person_id, or a name) is theirs, not the owner's.
+    if (f.fields.person_id || f.fields.person) continue;
+    if (!/^(job|work|employer|company|workplace|occupation|employment)$/.test(key)) continue;
+    for (const m of value.matchAll(/\bat\s+([A-Z][\w&'.-]*(?:\s+(?:[A-Z][\w&'.-]*|&))*)/g)) out.add(m[1].replace(/[.,'&-]+$/, "").trim());
+    if (/^(employer|company|workplace)$/.test(key) && value.trim().length <= 60 && !/\bat\s/i.test(value)) out.add(value.trim().replace(/[.,]+$/, ""));
+  }
+  return [...out].filter((n) => n.length >= 2);
+}
+
+/**
+ * Work only when the owner says so (since 1.0.42): a task or an item goes in the work space only when the owner's own
+ * words this turn (the capture, or their latest message) say "work" or "job", or name their employer (employerNames).
+ * Anything else is personal, however work-like it sounds: "look up silent fans for the switches" filed itself in Work.
+ */
+export function workAsked(words: string, store: Store): boolean {
+  if (/\b(work|job)\b/i.test(words)) return true;
+  const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return employerNames(store).some((n) => new RegExp(`(^|[^\\w])${esc(n)}($|[^\\w])`, "i").test(words));
+}
+
+/** Work only when the owner said so: the space to write in, and a note for the reply when work was asked for and not said. */
+function workSpace(a: Record<string, unknown>, ctx: ToolContext): { space: "work" | "personal"; note?: string } {
+  if (a.work !== true) return { space: "personal" };
+  if (workAsked(ctx.ownerWords ?? ctx.lastUser, ctx.store)) return { space: "work" };
+  return { space: "personal", note: "saved as personal: {{owner}}'s words do not say work, job or where they work, so it is not a work item" };
+}
+
 /** The owner's latest message asks for a monitor or a check (or says yes to one the assistant offered). */
 const MONITOR_ASK = /\b(monitor(s|ing)?|uptime|keep an eye on|watch (my|the|for|it|that|over)|alert me (if|when)|let me know (if|when) .{0,30}(down|up|offline|expires?|renews?)|check (it|that|this)? ?(every|each|daily|hourly|regularly)|probe)\b/i;
 export function monitorChangeAsked(lastUser: string): boolean {
@@ -2040,7 +2085,8 @@ function instantActionWrite(name: string, args: Record<string, unknown>, ctx: To
 }
 
 function cloudWorkWrite(args: Record<string, unknown>, ctx: ToolContext): string | null {
-  if (args.work === true || args.space === "work") return "work items are made and changed only by the local model; ask again with the cloud off";
+  // work=true the owner did not ask for is saved as personal (workSpace), so it is no reason to refuse.
+  if ((args.work === true && workAsked(ctx.ownerWords ?? ctx.lastUser, ctx.store)) || args.space === "work") return "work items are made and changed only by the local model; ask again with the cloud off";
   for (const k of ["id", "task_id", "item_id", "event_id"]) {
     const id = args[k];
     if (typeof id === "string" && ctx.store.get(id)?.space === "work") return "that item is in the work space, which a cloud model never changes";

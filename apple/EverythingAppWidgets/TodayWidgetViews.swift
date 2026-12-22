@@ -590,6 +590,20 @@ enum WidgetSamples {
                          machines: machines)
     }
 
+    /// Made-up machines with nas's check down and acknowledged, read by the widget's own rule (`TechBrief.make`): the
+    /// light gray, nothing named, nas's mark gray among the others.
+    static func ackedTech(now: Date = Date()) -> TechBrief? {
+        func ping(_ host: String, _ state: String) -> Entity {
+            Entity(id: "m-\(host)", kind: .monitor, fields: ["name": .string("\(host) ping"), "type": "ping", "target": .string(host),
+                                                             "host": .string(host), "state": .string(state)])
+        }
+        let monitors = [ping("nas", "down"), ping("server", "up"), ping("desktop", "up"), ping("router", "up"), ping("printer", "up")]
+        let at = ISO.string(now.addingTimeInterval(-3600))
+        let incident = Entity(id: "i-nas", kind: .incident, fields: ["monitor_id": "m-nas", "name": "nas ping", "opened_at": .string(at),
+                                                                     "acknowledged_at": .string(at)])
+        return TechBrief.make(things: Tech.localThings(monitors: monitors, sensors: []), monitors: monitors, incidents: [incident], sensors: [], now: now)
+    }
+
     static func today(at now: Date = Date(), word: Bool = true, unprocessed: Int = 2, options: TodayWidgetOptions = .standard,
                       weather: Bool = true, trouble: Bool = false) -> TodayEntry {
         let day = Calendar.current.startOfDay(for: now)

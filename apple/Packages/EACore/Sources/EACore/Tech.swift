@@ -235,6 +235,36 @@ public enum Tech {
         return known ? TechStatus(tone: .ok, label: t.kind == .place ? "fine" : "up") : TechStatus(tone: .muted, label: "not checked yet")
     }
 
+    // MARK: Today and the widget leave the acknowledged out (since 1.0.42)
+
+    /// What needs a look and is not acknowledged: what Today's Tech card opens to and what the Today widget lists.
+    /// Tech's Overview still lists the acknowledged ones under them.
+    public static func unacknowledged(_ looks: [TechLook]) -> [TechLook] { looks.filter { !$0.acknowledged } }
+
+    /// The checks an acknowledged open incident covers: its own check and those joined to it (a machine that stopped
+    /// answering takes its services with it).
+    public static func acknowledgedMonitors(monitors: [Entity], incidents: [Entity]) -> Set<String> {
+        var out = Set<String>()
+        for inc in incidents where (inc.string("closed_at") ?? "").isEmpty && !(inc.string("acknowledged_at") ?? "").isEmpty {
+            out.insert(inc.str("monitor_id"))
+            for m in monitors where m.string("joined_incident") == inc.id { out.insert(m.id) }
+        }
+        return out
+    }
+
+    /// A machine's light on the Today widget: as `status(of:)`, but gray with "acknowledged" when its only trouble is
+    /// checks that are down and acknowledged, so the widget names nothing you already saw. A reading out of bounds, the
+    /// hub's backup or a check down and not acknowledged keeps it red.
+    public static func quietStatus(of t: TechThing, monitors: [String: Entity], sensors: [String: Entity], acknowledged: Set<String>,
+                                   hubBackup: [HubBackupLine] = [], now: Date = Date()) -> TechStatus {
+        let s = status(of: t, monitors: monitors, sensors: sensors, hubBackup: hubBackup, now: now)
+        guard s.tone == .danger else { return s }
+        let down = t.monitors.filter { id in monitors[id].map { isOn($0) && isDown($0) } ?? false }
+        let alerts = t.sensors.contains { n in sensors[n].map { alerting($0, now: now) } ?? false }
+        let backup = t.hub && hubBackup.contains { !$0.ok }
+        return !down.isEmpty && !alerts && !backup && down.allSatisfy(acknowledged.contains) ? TechStatus(tone: .muted, label: "acknowledged") : s
+    }
+
     /// Remove at the bottom of a machine's or service's page (since 2026-12-21; the hub's removeThing): not for the
     /// hub's own machine or a place.
     public static func canRemove(_ t: TechThing) -> Bool { t.kind != .place && !t.hub }

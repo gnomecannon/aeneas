@@ -122,6 +122,51 @@ final class TodayWidgetTests: XCTestCase {
         XCTAssertEqual(b.machines.map(\.tone), [.danger])
     }
 
+    /// Since 1.0.42 the widget leaves out what was acknowledged: the light still counts it, gray, but no line names it,
+    /// and a machine whose only trouble is acknowledged gets the gray mark, not red.
+    func testAcknowledgedIssuesStayOffTheWidget() throws {
+        let monitors = [monitor("m1", "server ping", host: "server", state: "up"), monitor("m2", "nas ping", host: "nas", state: "down"),
+                        monitor("m3", "box ping", host: "box", state: "down")]
+        let acked = Entity(id: "i1", kind: .incident, fields: ["monitor_id": "m2", "name": "nas ping", "opened_at": "2026-12-08T16:00:00.000Z",
+                                                                "acknowledged_at": "2026-12-08T17:00:00.000Z"])
+        let things = Tech.localThings(monitors: monitors, sensors: [])
+        // Only the acknowledged one: gray light, no lines, nas gray among the machines.
+        let quiet = try XCTUnwrap(TechBrief.make(things: things, monitors: Array(monitors.prefix(2)), incidents: [acked], sensors: [], now: now))
+        XCTAssertEqual(quiet.tone, .muted)
+        XCTAssertEqual(quiet.label, "1 acknowledged")
+        XCTAssertTrue(quiet.looks.isEmpty)
+        XCTAssertEqual(quiet.machines.first { $0.text == "nas" }?.tone, .muted)
+        XCTAssertEqual(quiet.machines.first { $0.text == "server" }?.tone, .ok)
+        // One acknowledged and one not: only the one not acknowledged is named, and only its machine is red.
+        let open = Entity(id: "i2", kind: .incident, fields: ["monitor_id": "m3", "name": "box ping", "opened_at": "2026-12-08T18:00:00.000Z"])
+        let b = try XCTUnwrap(TechBrief.make(things: things, monitors: monitors, incidents: [acked, open], sensors: [], now: now))
+        XCTAssertEqual(b.tone, .danger)
+        XCTAssertEqual(b.looks.map(\.text), ["box ping down"])
+        XCTAssertEqual(b.lockedWords, "Tech: 1 needs a look")
+        XCTAssertEqual(b.machines.map(\.text), ["box", "server", "nas"])
+        XCTAssertEqual(b.machines.map(\.tone), [.danger, .ok, .muted])
+    }
+
+    /// Today's Tech card opens to what is not acknowledged; a machine's check joined to an acknowledged incident counts as
+    /// acknowledged, and a reading out of bounds keeps its machine red.
+    func testTodayAndTheWidgetSkipOnlyWhatWasAcknowledged() {
+        let monitors = [monitor("m1", "core ping", host: "core", state: "down"), monitor("m2", "core web", host: "core", state: "down")]
+        var web = monitors[1]; web.fields["joined_incident"] = "i1"
+        let inc = Entity(id: "i1", kind: .incident, fields: ["monitor_id": "m1", "name": "core ping", "acknowledged_at": "2026-12-08T17:00:00.000Z"])
+        let all = [monitors[0], web]
+        let acked = Tech.acknowledgedMonitors(monitors: all, incidents: [inc])
+        XCTAssertEqual(acked, ["m1", "m2"])
+        let t = TechThing(name: "core", kind: .machine, monitors: ["m1", "m2"], sensors: ["core.cpu.temp"])
+        let byId = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })
+        XCTAssertEqual(Tech.quietStatus(of: t, monitors: byId, sensors: [:], acknowledged: acked, now: now).tone, .muted)
+        let hot = Entity(id: "s1", kind: .sensor, fields: ["name": "core.cpu.temp", "unit": "C", "max": 80, "last_value": 95, "state": "high",
+                                                           "last_at": .string(ISO.string(now))])
+        XCTAssertEqual(Tech.quietStatus(of: t, monitors: byId, sensors: ["core.cpu.temp": hot], acknowledged: acked, now: now).tone, .danger)
+        let looks = Tech.needsALook(things: [t], monitors: all, incidents: [inc], sensors: [], now: now)
+        XCTAssertEqual(looks.count, 1)
+        XCTAssertTrue(Tech.unacknowledged(looks).isEmpty)
+    }
+
     // MARK: weather
 
     func testTemperaturesFollowTheDevicesUnit() {

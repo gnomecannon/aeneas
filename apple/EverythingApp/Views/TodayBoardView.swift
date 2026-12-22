@@ -253,8 +253,9 @@ struct TodayBoardView: View {
     private var showsTech: Bool { model.isOn(.homelab) && !(things.isEmpty && monitors.isEmpty) }
 
     /// Tech in one line: a dot in the light's color (green, yellow, red or gray), "Tech" and what the light says,
-    /// folded each time Today opens. A press on the line opens it: what needs a look, each with Propose a fix,
-    /// Acknowledge and Open as Needs you had them, then the acknowledged ones, then Open Tech and what is watched.
+    /// folded each time Today opens. A press on the line opens it: what needs a look and is not acknowledged, each with
+    /// Propose a fix, Acknowledge and Open as Needs you had them, then Open Tech and what is watched. An acknowledged one
+    /// stays in Tech (since 1.0.42); the light still counts it.
     private var techCard: some View {
         let things = self.things, monitors = self.monitors, sensors = self.sensors, looks = self.looks
         let light = Tech.light(looks: looks, things: things, monitors: monitors, sensors: sensors)
@@ -285,8 +286,7 @@ struct TodayBoardView: View {
             .accessibilityHint(techOpen ? "Folds it to one line" : "Shows what needs a look")
             .accessibilityAddTraits(.isHeader)
             if techOpen {
-                // Tech.needsALook lists the ones not yet acknowledged first.
-                ForEach(looks) { look in
+                ForEach(Tech.unacknowledged(looks)) { look in
                     Divider()
                     techRow(look)
                 }
@@ -300,22 +300,18 @@ struct TodayBoardView: View {
         }
     }
 
-    /// One thing that needs a look: a dot in its color (red when down, yellow for a reading, gray once acknowledged),
-    /// what it is, and the buttons that settle it here. An acknowledged one says when, and its note.
+    /// One thing that needs a look (never an acknowledged one): a dot in its color (red when down, yellow for a
+    /// reading), what it is, and the buttons that settle it here.
     private func techRow(_ look: TechLook) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Image(systemName: "circle.fill").font(.system(size: 8)).foregroundStyle(look.tone.status.fill(else: .gray))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text(StyleGuard.dashes(look.title))
-                    .font(look.acknowledged ? Font.body : Font.body.weight(.semibold))
-                    .foregroundStyle(look.acknowledged ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
+                    .font(Font.body.weight(.semibold))
                     .fixedSize(horizontal: false, vertical: true)
                 if let d = look.detail, !d.isEmpty {
                     Text(StyleGuard.dashes(d)).font(.caption).foregroundStyle(.secondary).lineLimit(3)
-                }
-                if look.acknowledged, let inc = look.incident, let line = MonitorText.acked(inc) {
-                    Text(line).font(.caption).foregroundStyle(.secondary)
                 }
                 FlowLayout(spacing: 8) { techActions(look) }
                     .controlSize(.small)
@@ -324,16 +320,15 @@ struct TodayBoardView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(look.acknowledged ? "\(look.title), acknowledged" : look.title)
+        .accessibilityLabel(look.title)
     }
 
-    /// The buttons Needs you had for a look: Propose a fix and Acknowledge while it is not acknowledged, and Open.
+    /// The buttons Needs you had for a look: Propose a fix, Acknowledge (an incident) and Open. Once acknowledged it
+    /// leaves Today.
     @ViewBuilder
     private func techActions(_ look: TechLook) -> some View {
-        if !look.acknowledged {
-            if look.monitorId != nil || look.sensor != nil || look.key == "hub-backup" { ProposeFixButton(monitorId: look.monitorId, sensor: look.sensor, hubBackup: look.key == "hub-backup") }
-            if let inc = look.incident { Button("Acknowledge") { acking = inc }.buttonStyle(.themedProminent) }
-        }
+        if look.monitorId != nil || look.sensor != nil || look.key == "hub-backup" { ProposeFixButton(monitorId: look.monitorId, sensor: look.sensor, hubBackup: look.key == "hub-backup") }
+        if let inc = look.incident { Button("Acknowledge") { acking = inc }.buttonStyle(.themedProminent) }
         if look.thing.isEmpty {
             Button("Open") { model.section = .ops }.buttonStyle(.borderless)
         } else {

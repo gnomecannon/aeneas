@@ -989,7 +989,7 @@ export class Gateway {
       if (newest >= 0) convo[newest] = { ...convo[newest], content: `${turnContext(memory, mode, new Date(), recentItems(history), req.session_id.startsWith("watch-") ? WATCH_NOTE : undefined)}\n\n${convo[newest].content}` };
       const messages: AiMessage[] = [{ role: "system", content: system }, ...convo];
       const ctx: ToolContext = {
-        sessionId: req.session_id, lastUser, topic, store: this.store, cfg: this.cfg, owner: this.owner(), hosts: this.cfg.hostActions && this.moduleOn("homelab") ? this.hosts : null,
+        sessionId: req.session_id, lastUser, ownerWords: req.store_as ?? lastUser, topic, store: this.store, cfg: this.cfg, owner: this.owner(), hosts: this.cfg.hostActions && this.moduleOn("homelab") ? this.hosts : null,
         turn: turnState,
         moduleOn: turnOn,
         filing: req.filing === true,

@@ -39,7 +39,8 @@ Today is the day as a status board, the same on every device. From the top, as i
 - **Tech** (with Machines on) is one line above Needs you: a green dot and "All good", a yellow dot and "2 things
   need a look" when only readings are out of bounds or silent, or a red dot when a check is down or the hub's backup
   needs a look. It is folded each time you open Today. Press it to see each one with Propose a fix, Acknowledge and
-  Open, then the ones you acknowledged, and Open Tech.
+  Open, and Open Tech. What you acknowledged stays in Tech only: Today and the widget leave it out, and while nothing
+  else needs a look the line is gray ("1 acknowledged").
 - **Needs you** lists only what waits on you, numbered in the order to take it, each with its buttons: reminders
   that have come due, renewals to renew, a medicine not logged today, and captures the assistant could not file. A charge on autopay is not on Today at all: it pays itself, and Renewals lists it.
 - **Schedule** names the all-day things first (events, and a plan rule for the whole day), then the day in time
@@ -95,8 +96,8 @@ opens Today. The line at the top of Today shows in these places too, with the sa
 ### More widgets (iPhone, iPad and Mac)
 
 - **Today** (small, medium, large; extra large on iPad and Mac; and on the iPhone's Lock Screen as a block or a line):
-  the date large with the weather beside it, what is next, Tech (all good, or what needs a look, with a mark for each
-  machine), today's events, your To do tasks with a circle to finish each one, the Word of the day, and Capture and
+  the date large with the weather beside it, what is next, Tech (all good, or what needs a look and is not
+  acknowledged, else a mark for each machine, gray for one whose only trouble you acknowledged), today's events, your To do tasks with a circle to finish each one, the Word of the day, and Capture and
   Ask. Hold it and choose **Edit Widget** to set each part to Always, Only when unlocked or Off. Each widget keeps its
   own choices, so a large one with a medium one under it can fill most of the Home Screen and split the parts. A part
   set to Only when unlocked shows a count instead of names while the phone is locked (Lock Screen, StandBy, Today
@@ -164,7 +165,9 @@ Week is your calendar, laid out the way Apple's Calendar app does it:
 - **Delete** is in a task's edit (on the iPhone also a swipe, on the Mac the right-click menu) and offers Undo. A task
   from Apple Reminders is deleted there too, except one from a work account, which stays in that account.
 - **Personal and Work**: Work holds tasks you add under Work, tasks from work Reminders accounts (Exchange, or one
-  named after your work email's domain) and captures that start with "work:". Everything else is Personal. Move to
+  named after your work email's domain), captures that start with "work:", and what the assistant files or adds when
+  your words say work, job or where you work (as it remembers your job: "at Northwind"). Everything else is Personal,
+  however work-like it sounds ("look up fans for the switches"). Move to
   Work or Move to Personal in a task's edit changes it; a task from a work Reminders account stays in Work. The ⓘ
   beside the switch says this too.
 - **Groups**: beside Personal and Work you can make your own groups, like School. New group, beside the selector at

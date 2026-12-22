@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { makeHub } from "./helpers.js";
 import { setBackendOverride, type AiMessage, type Backend } from "../src/ai/backends.js";
-import { availableTools, renderResult, runTool, type ToolContext } from "../src/ai/tools.js";
+import { availableTools, employerNames, renderResult, runTool, workAsked, type ToolContext } from "../src/ai/tools.js";
 import type { ChatOutput } from "../src/ai/index.js";
 
 function ctxFor(t: ReturnType<typeof makeHub>, sessionId = "s-test", lastUser = ""): ToolContext {
@@ -81,7 +81,7 @@ test("tools: bad calls come back to the model as errors, never as exceptions", a
     assert.match(badKind.text, /unknown kind/);
     const stringArgs = await runTool(api, { name: "create_reminder", arguments: JSON.stringify({ title: "call vet", at: "2026-11-01T10:00:00-04:00" }) as unknown as Record<string, unknown> }, ctxFor(t));
     assert.equal(stringArgs.ok, true, stringArgs.text);
-    const work = await runTool(api, { name: "create_task", arguments: { title: "Send the report", work: true } }, ctxFor(t));
+    const work = await runTool(api, { name: "create_task", arguments: { title: "Send the report", work: true } }, ctxFor(t, "s-test", "add send the report to my work list"));
     assert.equal(work.ok, true);
     assert.equal(t.hub.store.list({ kind: "task" }).find((x) => x.fields.title === "Send the report")!.space, "work");
     assert.ok(renderResult({ big: "x".repeat(20000) }).length < 6200, "results are capped");
@@ -157,5 +157,40 @@ test("tools: model wording for pet and health types is mapped to the allowed val
     assert.equal((await runTool(api, { name: "log_health", arguments: { type: "Blood Pressure", value: "120/80" } }, ctxFor(t))).ok, true);
     assert.equal(t.hub.store.list({ kind: "pet_event" })[0].fields.type, "med");
     assert.equal(t.hub.store.list({ kind: "log" })[0].fields.type, "bp");
+  } finally { t.cleanup(); }
+});
+
+test("tools: a task is personal unless the owner's own words say work, job or where they work", async () => {
+  const t = makeHub();
+  try {
+    const api = async (method: string, path: string, body?: unknown) => {
+      const res = await t.app.request(path, { method, headers: { authorization: `Bearer ${t.hub.cfg.token}`, "content-type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+      return { status: res.status, data: await res.json().catch(() => null) };
+    };
+    const space = (title: string) => t.hub.store.list({ kind: "task" }).find((x) => x.fields.title === title)?.space;
+    // A capture being filed: lastUser is the filing prompt (which may say "work" itself), ownerWords the capture.
+    const filing = (capture: string): ToolContext => ({ ...ctxFor(t, "capture-x", `File this capture. A work: prefix means the work space.\n${capture}`), filing: true, ownerWords: capture });
+    const fans = await runTool(api, { name: "create_task", arguments: { title: "Look up silent fans for the switches", work: true } },
+      filing("Add to my to-do list, I need to look up silent fans for the switches."));
+    assert.equal(fans.ok, true, fans.text);
+    assert.equal(space("Look up silent fans for the switches"), "personal");
+    assert.match(fans.text, /saved as personal/);
+    await runTool(api, { name: "create_task", arguments: { title: "Renew the badge", work: true } }, filing("At work: renew my badge before Friday"));
+    assert.equal(space("Renew the badge"), "work");
+    await runTool(api, { name: "create_task", arguments: { title: "Book the job interview room", work: true } }, ctxFor(t, "s-test", "for my job, book the interview room"));
+    assert.equal(space("Book the job interview room"), "work");
+    // The employer, from what the assistant remembers about the owner.
+    t.hub.store.create("fact", { category: "identity", key: "job", value: "IT administrator since 2026-03-02 at Northwind Traders, a company that sells tea. Hybrid schedule." });
+    t.hub.store.create("fact", { category: "relationship", key: "job", person: "Alex", value: "Nurse at Mercy General" });
+    assert.deepEqual(employerNames(t.hub.store), ["Northwind Traders"]);
+    assert.equal(workAsked("ask the Northwind Traders helpdesk about the VPN", t.hub.store), true);
+    assert.equal(workAsked("send flowers to Mercy General", t.hub.store), false);
+    assert.equal(workAsked("the networking switches need fans", t.hub.store), false);
+    await runTool(api, { name: "create_item", arguments: { kind: "event", work: true, fields: { title: "Northwind Traders all hands", start: "2026-12-23T10:00:00-05:00", end: "2026-12-23T11:00:00-05:00" } } },
+      filing("Northwind Traders all hands tomorrow at 10"));
+    assert.equal(t.hub.store.list({ kind: "event" }).find((x) => x.fields.title === "Northwind Traders all hands")?.space, "work");
+    await runTool(api, { name: "create_item", arguments: { kind: "event", work: true, fields: { title: "Fence repair", start: "2026-12-24T10:00:00-05:00", end: "2026-12-24T11:00:00-05:00" } } },
+      filing("Fence repair Thursday at 10"));
+    assert.equal(t.hub.store.list({ kind: "event" }).find((x) => x.fields.title === "Fence repair")?.space, "personal");
   } finally { t.cleanup(); }
 });

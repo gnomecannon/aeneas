@@ -38,7 +38,7 @@ test("P12 a work item the filer touched keeps its title in the personal capture,
   ]);
   setBackendOverride(b);
   try {
-    const r = (await (await t.api("/capture", { method: "POST", json: { text: "monday 3pm review with the vendor", source: "iphone", auto: true } })).json()) as any;
+    const r = (await (await t.api("/capture", { method: "POST", json: { text: "monday 3pm review with the vendor for work", source: "iphone", auto: true } })).json()) as any;
     await queueFiling(t.hub, "none");
     const cap = () => t.hub.store.get(r.capture.id)!;
     const ev = t.hub.store.list({ kind: "event", space: "work" })[0];

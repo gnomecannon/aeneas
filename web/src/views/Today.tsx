@@ -27,7 +27,7 @@ import {
 } from "../lib/todayBoard";
 import { useWorkOn } from "../lib/workSpace";
 import { dueReminders, hasReminder } from "../lib/reminders";
-import { TONE_DOT, lookTone, needsALook, techLight, watchedLine, type Look, type Tone } from "../lib/tech";
+import { TONE_DOT, lookTone, needsALook, techLight, unacknowledged, watchedLine, type Look, type Tone } from "../lib/tech";
 import type { OpsData } from "../lib/ops";
 import type { SensorRow } from "../sync/api";
 import { AckControl, ProposeFix } from "./Ops";
@@ -253,7 +253,7 @@ export function Today() {
   const sections: Record<TodaySection, ReactNode> = {
     // Tech is one line until pressed, at the top of the card after it (lib/todayBoard.ts `todaySlots`).
     tech: light && (
-      <TechCard light={light} looks={looks} watched={watched} open={techOpen} onToggle={() => setTechOpen((o) => !o)} onChanged={async () => { await ops.reload(); }} />
+      <TechCard light={light} looks={unacknowledged(looks)} watched={watched} open={techOpen} onToggle={() => setTechOpen((o) => !o)} onChanged={async () => { await ops.reload(); }} />
     ),
     needs: (
       <section className={`card tcard needs${needs.length ? " has" : ""}`} aria-label="Needs you">
@@ -456,8 +456,9 @@ export function Today() {
 
 /**
  * Tech on Today: one line with a dot in the light's color (green, yellow, red or grey), "Tech" and what the light
- * says. A press on the line opens it: what needs a look, each with Propose a fix, Acknowledge and Open as Needs you
- * had them, then the acknowledged ones, then Open Tech and what is watched.
+ * says. A press on the line opens it: what needs a look and is not acknowledged, each with Propose a fix, Acknowledge
+ * and Open as Needs you had them, then Open Tech and what is watched. An acknowledged one stays in Tech (since 1.0.42);
+ * the light still counts it.
  */
 function TechCard({ light, looks, watched, open, onToggle, onChanged }: {
   light: { tone: Tone; label: string; detail: string };
@@ -481,18 +482,15 @@ function TechCard({ light, looks, watched, open, onToggle, onChanged }: {
         <div id="today-tech">
           {looks.length > 0 && (
             <ul className="tech-looks">
-              {/* needsALook lists the ones not yet acknowledged first. */}
               {looks.map((l) => (
-                <li key={l.key} className={`tech-look${l.acknowledged ? " acked" : ""}`}>
+                <li key={l.key} className="tech-look">
                   <span className={`dot ${TONE_DOT[lookTone(l)]}`} aria-hidden="true" />
                   <div className="need-body">
                     <div className="need-title">{l.title}</div>
                     {l.detail && <div className="need-detail">{l.detail}</div>}
-                    {/* Acknowledged: when, and the note; the buttons that settle it are for the ones not acknowledged. */}
-                    {l.acknowledged && l.incident && <AckControl inc={l.incident} onChanged={onChanged} />}
                     <div className="need-actions">
-                      {!l.acknowledged && (l.monitorId || l.sensor || l.key === "hub-backup") && <ProposeFix monitorId={l.monitorId} sensor={l.sensor} hubBackup={l.key === "hub-backup"} />}
-                      {!l.acknowledged && l.incident && <AckControl inc={l.incident} onChanged={onChanged} />}
+                      {(l.monitorId || l.sensor || l.key === "hub-backup") && <ProposeFix monitorId={l.monitorId} sensor={l.sensor} hubBackup={l.key === "hub-backup"} />}
+                      {l.incident && <AckControl inc={l.incident} onChanged={onChanged} />}
                       <a className="small" href={l.thing ? `#/hosts/${encodeURIComponent(l.thing)}` : "#/ops"}>Open</a>
                     </div>
                   </div>

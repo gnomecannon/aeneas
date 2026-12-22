@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Entity } from "@everythingapp/shared";
 import type { SensorRow } from "../sync/api";
 import { ackLine, fixFailedLine, type OpsMonitor } from "./ops";
-import { TONE_DOT, canRemove, checksLine, identityLine, lookTone, machineBars, machineFromInput, machineSections, needsALook, readingLabel, readingValue, removeWords, targetHost, techLight, thingStatus, watchedLine, type Thing } from "./tech";
+import { TONE_DOT, canRemove, checksLine, identityLine, lookTone, machineBars, machineFromInput, machineSections, needsALook, readingLabel, readingValue, removeWords, targetHost, techLight, thingStatus, unacknowledged, watchedLine, type Thing } from "./tech";
 
 const now = new Date("2026-11-19T21:00:00Z");
 const ent = (id: string, kind: string, fields: Record<string, unknown>): Entity =>
@@ -163,6 +163,20 @@ describe("a fix by the assistant", () => {
     const looks = needsALook([], [], [inc], []);
     expect(String(looks[0].detail)).toBe("The assistant's fix did not hold; status 502");
     expect(looks[0].acknowledged).toBe(false);
+  });
+});
+
+describe("Today leaves the acknowledged out", () => {
+  it("opens to what is not acknowledged, while the light still counts both", () => {
+    const at = new Date().toISOString();
+    const inc = (id: string, monitor: string, name: string, acked: boolean) =>
+      ({ id, kind: "incident", fields: { monitor_id: monitor, name, opened_at: at, ...(acked ? { acknowledged_at: at } : {}) } }) as unknown as Entity;
+    const looks = needsALook([], [], [inc("i1", "m1", "nas ping", true), inc("i2", "m2", "box ping", false)], []);
+    expect(unacknowledged(looks).map((l) => l.title)).toEqual(["box ping down"]);
+    expect(techLight(looks, [], [], []).label).toBe("1 thing needs a look");
+    const quiet = needsALook([], [], [inc("i1", "m1", "nas ping", true)], []);
+    expect(unacknowledged(quiet)).toEqual([]);
+    expect(techLight(quiet, [], [], [])).toMatchObject({ tone: "muted", label: "1 acknowledged" });
   });
 });
 

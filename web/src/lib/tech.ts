@@ -225,6 +225,12 @@ export function needsALook(
   return out.map((l, i) => ({ l, i })).sort((a, b) => Number(!!a.l.acknowledged) - Number(!!b.l.acknowledged) || a.i - b.i).map((x) => x.l);
 }
 
+/**
+ * What needs a look and is not acknowledged: what Today's Tech card opens to (since 1.0.42). The Overview still lists
+ * the acknowledged ones under them, and the light still counts them.
+ */
+export const unacknowledged = (looks: Look[]): Look[] => looks.filter((l) => !l.acknowledged);
+
 /** A look's own color: red when major, yellow when minor, grey once acknowledged. */
 export const lookTone = (l: Look): Tone => (l.acknowledged ? "muted" : l.severity === "major" ? "danger" : "warn");
 

@@ -95,6 +95,11 @@ private struct WidgetGalleryPage: View {
             HomeWidget(size: s.large, scheme: .dark) {
                 TodayWidgetView(entry: trouble, family: .systemLarge, check: check).redacted(reason: .privacy)
             }
+        case "today-acked":
+            // Only an acknowledged check down: the widget names nothing and nas's mark is gray (since 1.0.42).
+            let acked: TodayEntry = { var e = WidgetSamples.today(); e.snapshot.tech = WidgetSamples.ackedTech(); return e }()
+            HomeWidget(size: s.large, scheme: .light) { TodayWidgetView(entry: acked, family: .systemLarge, check: check) }
+            HomeWidget(size: s.large, scheme: .dark) { TodayWidgetView(entry: acked, family: .systemLarge, check: check) }
         case "today-sizes":
             let split = WidgetSamples.today(options: TodayWidgetOptions(weather: .off, next: .off, events: .off, todo: .off, tech: .always, word: .always))
             HStack(spacing: 24) {

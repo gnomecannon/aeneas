@@ -207,9 +207,10 @@ public struct TechBrief: Codable, Equatable, Sendable {
     public var label: String
     /// What is watched: "5 machines, 12 checks, 3 readings".
     public var watched: String
-    /// What needs a look, the ones not acknowledged first, at most `keptLooks`.
+    /// What needs a look and is not acknowledged, at most `keptLooks` (since 1.0.42: an acknowledged one stays in Tech).
     public var looks: [Line]
-    /// Every machine (not services or places), those with a problem first, then by name.
+    /// Every machine (not services or places), those with a problem first, then by name. A machine whose only trouble
+    /// is acknowledged has the gray mark, as on Today, not red.
     public var machines: [Line]
 
     public init(tone: TechTone, label: String, watched: String, looks: [Line], machines: [Line]) {
@@ -238,13 +239,17 @@ public struct TechBrief: Codable, Equatable, Sendable {
         let light = Tech.light(looks: looks, things: things, monitors: monitors, sensors: sensors)
         let byMonitor = Dictionary(monitors.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let bySensor = Dictionary(sensors.map { ($0.str("name"), $0) }, uniquingKeysWith: { a, _ in a })
+        let acked = Tech.acknowledgedMonitors(monitors: monitors, incidents: open)
         let rank: [TechTone: Int] = [.danger: 0, .warn: 1, .ok: 2, .muted: 3]
         let machines = things.filter { $0.kind == .machine }
-            .map { t in Line(id: t.name, text: t.label, tone: Tech.status(of: t, monitors: byMonitor, sensors: bySensor, hubBackup: hubBackup, now: now).tone) }
+            .map { t in
+                Line(id: t.name, text: t.label,
+                     tone: Tech.quietStatus(of: t, monitors: byMonitor, sensors: bySensor, acknowledged: acked, hubBackup: hubBackup, now: now).tone)
+            }
             .sorted { (rank[$0.tone] ?? 3, $0.text.lowercased()) < (rank[$1.tone] ?? 3, $1.text.lowercased()) }
         return TechBrief(
             tone: light.tone, label: light.label, watched: Tech.watched(things: things, monitors: monitors, sensors: sensors),
-            looks: looks.prefix(keptLooks).map { Line(id: $0.key, text: StyleGuard.dashes($0.title), tone: $0.tone) },
+            looks: Tech.unacknowledged(looks).prefix(keptLooks).map { Line(id: $0.key, text: StyleGuard.dashes($0.title), tone: $0.tone) },
             machines: machines
         )
     }

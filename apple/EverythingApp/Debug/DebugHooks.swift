@@ -78,7 +78,8 @@ import EACore
 ///   -EAPlacesSample YES          Places on with Home, Gym and a capture made at the gym with its spot (PlacesDebug);
 ///                                -EAPlacesExact YES opens Capture with Location open and Use Phone Location on
 ///   -EAWidgetGallery <page>      the new widgets and the Word of the day card drawn at their real sizes, light and dark,
-///                                with made-up data: today, today-empty, xl, word, lock, card or card-dark (WidgetGallery)
+///                                with made-up data: today, today-empty, today-trouble, today-acked, xl, word, lock, card or
+///                                card-dark (WidgetGallery)
 @MainActor
 enum DebugHooks {
     /// The machine page `-EAMachine` asked for opens once, not again each time the Overview shows.
