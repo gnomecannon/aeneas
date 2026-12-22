@@ -10,7 +10,7 @@ import { backupWhere, parseBackupTarget } from "./backups.js";
 import { diaryDay } from "./diary.js";
 import { personalize } from "./profile.js";
 import { errCode } from "./logsafe.js";
-import { clearRemoved, foldMachineInfo, markRemoved, readMachineInfo, readTroubleLine, removedNames, type Category } from "./machineinfo.js";
+import { clearRemoved, foldMachineInfo, markRemoved, readMachineInfo, readMachineInfoFile, readTroubleLine, removedNames, type Category } from "./machineinfo.js";
 import { STORAGE_COPY_RECORD, type HubBackupLine } from "./backup.js";
 
 /**
@@ -69,8 +69,8 @@ export function targetHost(type: string, target: string): string {
   return t.replace(/:\d+$/, "").toLowerCase();
 }
 
-/** Every thing with its checks and readings, machines first. */
-export function techThings(hub: Hub): Thing[] {
+/** Every thing with its checks and readings, machines first. Needs only the config and store (the assistant's tools call it). */
+export function techThings(hub: Pick<Hub, "cfg" | "store">): Thing[] {
   const hosts = sensorHosts(loadHosts(hub.cfg));
   const things = new Map<string, Thing>();
   const known = (n: string): Host | null => findHost(hosts, n) ?? (n.endsWith("-wifi") ? findHost(hosts, n.slice(0, -5)) : null);
@@ -114,7 +114,7 @@ export function techThings(hub: Hub): Thing[] {
     const t = things.get(k) ?? thing(k, own || known(k) ? "machine" : "place", loc || "Home");
     t.sensors.push(name);
   }
-  const info = readMachineInfo(hub);
+  const info = readMachineInfoFile(hub.cfg.dataDir);
   // A computer its app reports is a machine even before its first reading (Sensors off shows it with its OS).
   for (const [n, i] of Object.entries(info)) if (i.reported_by && !things.has(n)) thing(n, "machine");
   const purposes = hostFacts(hub.store);
@@ -129,6 +129,21 @@ export function techThings(hub: Hub): Thing[] {
     if (i?.reported_by && !t.reachable) t.reports_itself = true;
   }
   return [...things.values()].sort((a, b) => RANK[a.kind] - RANK[b.kind] || a.name.localeCompare(b.name));
+}
+
+/**
+ * The machine in Tech a name means, known from more than its history: one the person added, or one with checks,
+ * readings, its own Aeneas app or a kind the hub identified; null otherwise. Capture filing writes a change only on such
+ * a machine (journal_entry, since 1.0.43): "oil change for the Nissan Sentra" made a machine called nissan sentra,
+ * because any name with a change in its history is a card in Tech.
+ */
+export function machineInTech(hub: Pick<Hub, "cfg" | "store">, raw: string): string | null {
+  const n = raw.trim().toLowerCase().replace(/\.local$/, "");
+  if (!n) return null;
+  const h = findHost(sensorHosts(loadHosts(hub.cfg)), n);
+  if (h) return h.name;
+  const t = techThings(hub).find((x) => x.name === n && x.kind === "machine");
+  return t && (t.reachable || t.monitors.length || t.sensors.length || t.reports_itself || t.category) ? t.name : null;
 }
 
 /**

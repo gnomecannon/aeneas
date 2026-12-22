@@ -20,6 +20,7 @@ import { cloudScrubber } from "./backends.js";
 import { listOf, matchList, sameOpenTask, taskLists, wordsOf } from "./lists.js";
 import { ensureRunbook, factKey, hostFacts, upsertSection } from "../memory.js";
 import { readMachineInfoFile, readTroubleLine } from "../machineinfo.js";
+import { machineInTech } from "../tech.js";
 import { detectDestructive } from "../preflight.js";
 import { openLedger } from "./ledger.js";
 import { AFFIRMATION, isReadOnly, unixReadBlocker, windowsReadBlocker, type HostActions } from "./hosts.js";
@@ -1249,9 +1250,14 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: "journal_entry", writes: true,
-    description: "Record a change {{owner}} made themself on a host (commands you ran are journaled automatically). risk: low|medium|high. outcome: done|failed|reverted|planned.",
+    description: "Record a change {{owner}} made themself on one of their computers or network devices (commands you ran are journaled automatically); never a car, an appliance or anything else that is not a computer. risk: low|medium|high. outcome: done|failed|reverted|planned.",
     parameters: { type: "object", properties: { host: { type: "string" }, what: { type: "string" }, command: { type: "string" }, risk: { type: "string", enum: ["low", "medium", "high"] }, rollback: { type: "string" }, outcome: { type: "string", enum: ["done", "failed", "reverted", "planned"] }, at: { type: "string", description: "when it happened, ISO 8601 with offset; only when it was not just now (a capture's time, \"last night\", \"Tuesday\"); leave out for now" } }, required: ["host", "what"] },
-    run: (api, a, ctx) => call(api, "POST", "/entities", { kind: "journal", fields: { host: str(a.host)?.toLowerCase(), at: pastTime(a.at) ?? nowIso(), what: str(a.what), risk: str(a.risk) ?? "medium", outcome: str(a.outcome) ?? "done", session_id: ctx.sessionId, ...(str(a.command) ? { command: str(a.command) } : {}), ...(str(a.rollback) ? { rollback: str(a.rollback) } : {}) } }),
+    run: async (api, a, ctx) => {
+      // While a capture is filed only a machine Tech already knows takes a change: any name with one becomes a machine
+      // card ("oil change for the Nissan Sentra" made a machine called nissan sentra).
+      if (ctx.filing && !machineInTech(ctx, str(a.host) ?? "")) return { error: `${str(a.host) ?? "that"} is not a computer or network device in Tech, so this is not a Tech change and nothing was saved there. The capture is in the diary; use another tool only if another rule fits` };
+      return call(api, "POST", "/entities", { kind: "journal", fields: { host: str(a.host)?.toLowerCase(), at: pastTime(a.at) ?? nowIso(), what: str(a.what), risk: str(a.risk) ?? "medium", outcome: str(a.outcome) ?? "done", session_id: ctx.sessionId, ...(str(a.command) ? { command: str(a.command) } : {}), ...(str(a.rollback) ? { rollback: str(a.rollback) } : {}) } });
+    },
   },
 
   // ---------- any kind ----------

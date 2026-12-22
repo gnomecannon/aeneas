@@ -4,6 +4,7 @@ import { makeHub } from "./helpers.js";
 import { setBackendOverride, type AiMessage, type Backend } from "../src/ai/backends.js";
 import { availableTools, employerNames, renderResult, runTool, workAsked, type ToolContext } from "../src/ai/tools.js";
 import type { ChatOutput } from "../src/ai/index.js";
+import { techThings } from "../src/tech.js";
 
 function ctxFor(t: ReturnType<typeof makeHub>, sessionId = "s-test", lastUser = ""): ToolContext {
   return { sessionId, lastUser, topic: "test", store: t.hub.store, cfg: t.hub.cfg, hosts: t.hub.ai.hosts };
@@ -192,5 +193,34 @@ test("tools: a task is personal unless the owner's own words say work, job or wh
     await runTool(api, { name: "create_item", arguments: { kind: "event", work: true, fields: { title: "Fence repair", start: "2026-12-24T10:00:00-05:00", end: "2026-12-24T11:00:00-05:00" } } },
       filing("Fence repair Thursday at 10"));
     assert.equal(t.hub.store.list({ kind: "event" }).find((x) => x.fields.title === "Fence repair")?.space, "personal");
+  } finally { t.cleanup(); }
+});
+
+test("tools: capture filing writes a change only on a machine Tech already knows, never on a car", async () => {
+  const t = makeHub();
+  try {
+    const api = async (method: string, path: string, body?: unknown) => {
+      const res = await t.app.request(path, { method, headers: { authorization: `Bearer ${t.hub.cfg.token}`, "content-type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+      return { status: res.status, data: await res.json().catch(() => null) };
+    };
+    const filing = (capture: string): ToolContext => ({ ...ctxFor(t, "capture-y", `File this capture.\n${capture}`), filing: true, ownerWords: capture });
+    const changes = (host: string) => t.hub.store.list({ kind: "journal" }).filter((j) => j.fields.host === host && !j.deleted_at).length;
+    const car = await runTool(api, { name: "journal_entry", arguments: { host: "Nissan Sentra", what: "Full synthetic oil change", risk: "low" } },
+      filing("Got full synthetic oil change for Nissan Sentra and replaced cabin air filter today."));
+    assert.equal(car.ok, false, car.text);
+    assert.match(car.text, /not a computer or network device in Tech/);
+    assert.equal(changes("nissan sentra"), 0);
+    assert.ok(!techThings(t.hub).some((x) => x.name === "nissan sentra"), "no card for the car");
+    // A machine with a check is one Tech knows, by any case.
+    t.hub.store.create("monitor", { name: "nas ping", type: "ping", target: "nas", enabled: true });
+    const fan = await runTool(api, { name: "journal_entry", arguments: { host: "NAS", what: "Replaced the fan", risk: "low" } }, filing("replaced the fan on the NAS"));
+    assert.equal(fan.ok, true, fan.text);
+    assert.equal(changes("nas"), 1);
+    // In a chat the owner is there to see it: a machine Tech does not know yet takes a change, and gets its card.
+    await runTool(api, { name: "journal_entry", arguments: { host: "sw3", what: "New fan", risk: "low" } }, ctxFor(t, "s-chat", "log that I put a new fan in sw3"));
+    assert.equal(changes("sw3"), 1);
+    // History alone does not make a machine Tech knows for filing.
+    const again = await runTool(api, { name: "journal_entry", arguments: { host: "sw3", what: "Moved it", risk: "low" } }, filing("moved sw3 to the shelf"));
+    assert.equal(again.ok, false, again.text);
   } finally { t.cleanup(); }
 });

@@ -178,6 +178,24 @@ final class RelayTests: XCTestCase {
         XCTAssertNil(HTTPTransport.make(urlString: "", token: "x"))
     }
 
+    /// Remove on "testy baggins' computer" sent %2520 for each space, and the hub found nothing of that name.
+    func testEveryPartOfAPathIsEncodedOnce() {
+        let t = HTTPTransport(baseURL: URL(string: "http://127.0.0.1:8787")!, token: "t")
+        let encoded = "testy baggins' computer".addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/")))!
+        let r = t.request(method: "POST", path: "tech/things/\(encoded)/remove")
+        XCTAssertEqual(r.url?.absoluteString, "http://127.0.0.1:8787/tech/things/testy%20baggins'%20computer/remove")
+        XCTAssertEqual(r.url.map { URLComponents(url: $0, resolvingAgainstBaseURL: false)!.path }, "/tech/things/testy baggins' computer/remove")
+        // Not encoded by the caller: encoded here, once.
+        XCTAssertEqual(t.request(method: "GET", path: "tech/things/nissan sentra").url?.absoluteString, "http://127.0.0.1:8787/tech/things/nissan%20sentra")
+        // A "/" inside a name stays inside it; a "%" of its own is encoded; plain paths are unchanged.
+        XCTAssertEqual(t.request(method: "GET", path: "sensors/a%2Fb").url?.absoluteString, "http://127.0.0.1:8787/sensors/a%2Fb")
+        XCTAssertEqual(t.request(method: "GET", path: "sensors/100%").url?.absoluteString, "http://127.0.0.1:8787/sensors/100%25")
+        XCTAssertEqual(t.request(method: "GET", path: "/sync/changes").url?.absoluteString, "http://127.0.0.1:8787/sync/changes")
+        // A hub behind a path keeps it.
+        let sub = HTTPTransport(baseURL: URL(string: "https://example.test/aeneas/")!, token: "t")
+        XCTAssertEqual(sub.request(method: "GET", path: "health").url?.absoluteString, "https://example.test/aeneas/health")
+    }
+
     func testAnAnsweredWatchChatGivesItsQuestionAndAnswer() throws {
         let body = try JSONEncoder().encode(ChatRequest(session_id: "watch-2026-11-05-ab12cd34", message: "what's on tonight?"))
         let req = RelayRequest(method: "POST", path: "ai/chat", query: [:], body: body)

@@ -649,7 +649,8 @@ good.
 - **History** is what happened on that machine, newest first: changes the assistant made with your approval (with
   the command and how to undo it), checks that went down and came back, readings that went out of bounds and back, and
   changes you note in one line ("What did you change?"), tell the assistant or say in a Capture ("I replaced the fan on
-  the NAS"). A
+  the NAS"). A Capture adds a change only to a machine that is already in Tech, so a car's oil change stays in your
+  diary and never becomes a machine. A
   step you planned waits at the top with Done and Didn't do it. Lookups that needed approval but changed nothing stay out.
 - **Instant actions** (Tech, Instant actions) are buttons that run a command you wrote on one of your machines: stop
   a service, start a backup, check a disk. Choose the machine and the shell (the machine's own, Bash or Python; on

@@ -118,8 +118,23 @@ public struct HTTPTransport: HubTransport {
         make(urlString: config.hubURL, token: config.credential, pin: config.hubPin)
     }
 
+    /// A path as the hub reads it: each part between slashes percent-encoded exactly once, whether the caller encoded
+    /// it (a name with a space, or a "/" in a name as %2F) or not. appendingPathComponent encoded a caller's %20 again,
+    /// so Remove sent "testy%2520baggins'%2520computer" and the hub found nothing of that name (2026-12-22).
+    public static func encodedPath(_ path: String) -> String {
+        let part = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/;"))
+        let trimmed = path.hasPrefix("/") ? String(path.drop { $0 == "/" }) : path
+        return trimmed.split(separator: "/", omittingEmptySubsequences: false).map { s -> String in
+            let raw = String(s)
+            let plain = raw.removingPercentEncoding ?? raw
+            return plain.addingPercentEncoding(withAllowedCharacters: part) ?? raw
+        }.joined(separator: "/")
+    }
+
     public func request(method: String, path: String, query: [String: String] = [:], body: Data? = nil, timeout: TimeInterval? = nil) -> URLRequest {
-        var comps = URLComponents(url: baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
+        var comps = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)!
+        let base = comps.percentEncodedPath.hasSuffix("/") ? String(comps.percentEncodedPath.dropLast()) : comps.percentEncodedPath
+        comps.percentEncodedPath = base + "/" + Self.encodedPath(path)
         let items = query.keys.sorted().map { URLQueryItem(name: $0, value: query[$0]) }
         if !items.isEmpty {
             comps.queryItems = items
