@@ -33,6 +33,11 @@ export interface Thing {
   purpose?: string;
   /** A computer its own Aeneas app reports: the hub reads it through the app and does not sign in to it. */
   reports_itself?: boolean;
+  /** The hub keeps the password it was added with, sealed, to sign in by itself when it forgets the hub's key (since 1.0.44). */
+  saved_sign_in?: boolean;
+  /** Why the hub cannot sign in to it now, and what fixes it, in a sentence; since when. */
+  sign_in_trouble?: string;
+  sign_in_trouble_since?: string;
 }
 
 export type Category = "computer" | "network" | "printer" | "camera" | "other";
@@ -94,13 +99,28 @@ export function thingStatus(t: Thing, monitors: Map<string, OpsMonitor>, sensors
   const down = ms.filter((m) => monitorState(m.fields as MonitorF) === "down").length;
   const alerts = ss.filter(alerting).length;
   const backup = !!t.hub && hubBackup.some((l) => !l.ok);
-  if (down || alerts || backup) {
-    const parts = [down ? `${down} down` : "", alerts ? `${alerts} alert${alerts === 1 ? "" : "s"}` : "", backup ? "backup needs a look" : ""].filter(Boolean);
+  // The hub cannot sign in to it, so its readings stopped coming (a NAS that forgot the hub's key).
+  const signIn = !!t.sign_in_trouble;
+  if (down || alerts || backup || signIn) {
+    const parts = [signIn ? "can't sign in" : "", down ? `${down} down` : "", alerts ? `${alerts} alert${alerts === 1 ? "" : "s"}` : "", backup ? "backup needs a look" : ""].filter(Boolean);
     return { tone: "danger", label: parts.join(", ") };
   }
   if (!ms.length && !ss.length) return { tone: "muted", label: t.reachable ? "no readings yet" : "nothing checked" };
   const known = ms.some((m) => monitorState(m.fields as MonitorF) === "up") || ss.some((s) => s.last_value != null);
   return known ? { tone: "ok", label: t.kind === "place" ? "fine" : "up" } : { tone: "muted", label: "not checked yet" };
+}
+
+/**
+ * The line on a machine's page about the password the hub keeps for it (since 1.0.44), or null for a machine the hub
+ * does not sign in to with a password. Said where the owner looks at the machine, so keeping it is never a surprise.
+ */
+export function signInLine(t: Pick<Thing, "label" | "kind" | "reachable" | "hub" | "saved_sign_in" | "sign_in_trouble">): string | null {
+  if (t.kind !== "machine" || !t.reachable || t.hub) return null;
+  // The trouble line above it already says no password is kept, and how to fix that.
+  if (t.sign_in_trouble && !t.saved_sign_in) return null;
+  return t.saved_sign_in
+    ? `The hub keeps the password you added ${t.label} with, sealed on the hub. If ${t.label} forgets the hub's key (some NAS boxes do after a restart), the hub signs in with it, puts the key back and tells you.`
+    : `The hub keeps no password for ${t.label}. If ${t.label} forgets the hub's key, the hub tells you, and adding it again in Add machine fixes it.`;
 }
 
 /** "3 checks up", "1 of 3 down", "backup ok": a card's one line about its checks. */
@@ -172,8 +192,8 @@ export interface Look {
 
 /**
  * Everything that needs a look now, worst first: checks that are down (one row per incident: a machine that stopped
- * answering takes its services with it), readings out of bounds or silent, and the hub's own backup. A check that is
- * down and the hub's backup are major, a reading is minor.
+ * answering takes its services with it), readings out of bounds or silent, a machine the hub cannot sign in to, and the
+ * hub's own backup. A check that is down, a sign in and the hub's backup are major, a reading is minor.
  */
 export function needsALook(
   things: Thing[],
@@ -215,6 +235,10 @@ export function needsALook(
       : `${label}${where} at ${readingValue(s)}`;
     const bound = state === "high" && s.max != null ? `alerts above ${s.max}${s.unit === "%" ? "%" : ` ${s.unit}`}` : state === "low" && s.min != null ? `alerts below ${s.min}${s.unit === "%" ? "%" : ` ${s.unit}`}` : "";
     out.push({ key: `sensor-${s.name}`, thing: t?.name ?? "", title, detail: bound, severity: "minor", sensor: s.name });
+  }
+  // A machine the hub cannot sign in to (since 1.0.44): its readings stopped, and the sentence says what fixes it.
+  for (const t of things) {
+    if (t.sign_in_trouble) out.push({ key: `signin-${t.name}`, thing: t.name, title: `Can't sign in to ${t.label}`, detail: t.sign_in_trouble, severity: "major" });
   }
   const bad = hubBackup.filter((l) => !l.ok);
   if (bad.length) {
@@ -282,12 +306,12 @@ export function machineFromInput(text: string): { name: string; ssh: string } | 
  */
 export const canRemove = (t: Pick<Thing, "kind" | "hub">): boolean => t.kind !== "place" && !t.hub;
 
-export function removeWords(t: Pick<Thing, "label" | "reachable" | "reports_itself">, checks: number, readings: number): { button: string; question: string; detail: string; note: string } {
+export function removeWords(t: Pick<Thing, "label" | "reachable" | "reports_itself" | "saved_sign_in">, checks: number, readings: number): { button: string; question: string; detail: string; note: string } {
   // "Its check", but "Its 3 checks and 1 reading".
   const count = (n: number, one: string) => (n === 1 && !(checks && readings) ? one : `${n} ${one}${n === 1 ? "" : "s"}`);
   const parts = [checks ? count(checks, "check") : "", readings ? count(readings, "reading") : ""].filter(Boolean);
   const goes = parts.length ? `Its ${parts.join(" and ")} ${checks + readings === 1 ? "is" : "are"} deleted.` : "";
-  const stops = t.reachable ? "The hub stops reading it, and the assistant can no longer run commands there."
+  const stops = t.reachable ? `The hub stops reading it, and the assistant can no longer run commands there.${t.saved_sign_in ? " The password the hub keeps for it is forgotten." : ""}`
     : t.reports_itself ? "Its Aeneas app stops sending readings until you turn that on again there." : "";
   const stays = "Its history, fix notes and snippets stay, and show again if you add it back.";
   return {

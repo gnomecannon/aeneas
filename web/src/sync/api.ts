@@ -1509,6 +1509,10 @@ export class HubClient {
   removeThing(name: string) {
     return this.req<{ name: string; checks: number; readings: number; machine: boolean }>("POST", `/tech/things/${encodeURIComponent(name)}/remove`);
   }
+  /** Forget password on a machine's page: the hub no longer keeps the password the machine was added with. */
+  forgetMachinePassword(name: string) {
+    return this.req<{ name: string; forgotten: boolean }>("POST", `/tech/things/${encodeURIComponent(name)}/forget-password`);
+  }
   /** After this app put the hub's key on its computer: the hub checks it signs in, trusting only these host keys. */
   computerAccess(v: { name: string; user: string; os: "windows" | "macos" | "linux"; host_keys: string[]; addresses?: string[] }) {
     return this.req<{ machine: HubMachine; created: boolean }>("POST", "/devices/me/computer/access", v);

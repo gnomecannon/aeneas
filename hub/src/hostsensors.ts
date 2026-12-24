@@ -7,6 +7,7 @@ import { recordReading, sensorByName, stateFor } from "./sensors.js";
 import { feedStdin } from "./child.js";
 import { errCode } from "./logsafe.js";
 import { clearRemoved, readMachineInfo, removedNames, setMachineOs, updateMachineInfo } from "./machineinfo.js";
+import { repairSignIn, signInError, signInWorks, type RepairOutcome } from "./machinesignin.js";
 import { StoreError } from "./store.js";
 import { HOST_SCRIPTS } from "@everythingapp/shared";
 
@@ -300,37 +301,63 @@ export function markMissing(hub: Hub, host: string, values: HostValue[], now: Da
   return out;
 }
 
-export async function hostSensorTick(hub: Hub, run: SshRunner = sshRunner, now: Date = new Date()): Promise<{ host: string; values: number; kept: number; error?: string }[]> {
+/**
+ * The readings of every machine the hub signs in to. A machine that turns the hub's key away gets the hub's own sign
+ * in with the password it keeps (machinesignin.ts) and, when that put the key back, is read again at once.
+ */
+export async function hostSensorTick(hub: Hub, run: SshRunner = sshRunner, now: Date = new Date(), repair: (hub: Hub, h: Host, error: string, now: Date) => Promise<RepairOutcome> = repairSignIn): Promise<{ host: string; values: number; kept: number; error?: string; sign_in?: RepairOutcome }[]> {
   const hosts = sensorHosts(loadHosts(hub.cfg));
   return Promise.all(hosts.map(async (h) => {
     const { remote, stdin } = hostScript(h.os);
-    const r = await (h.local ? localRunner : run)(h.target, remote, stdin, TIMEOUT_MS);
-    const report = parseHostReport(h.name, r.stdout);
-    const own = report.values;
-    // Guests the hub also reads directly (added as machines) keep their own readings, not a second set from the host.
-    const known = new Set(hosts.flatMap((x) => x.aliases.concat(x.name)));
-    // ...and guests removed from Tech stay away.
-    const removed = removedNames(hub.cfg.dataDir);
-    const { guests, values: guestValues } = parseGuests(r.stdout);
-    for (const g of guests) {
-      if (known.has(g.name) || removed.has(g.name)) continue;
-      try { updateMachineInfo(hub, g.name, { vm_of: h.name, vm_state: g.state, ...(g.os ? { os: g.os } : {}) }); } catch (e) { console.error(`[hostsensors] a guest was not kept: ${errCode(e)}`); }
+    let r = await (h.local ? localRunner : run)(h.target, remote, stdin, TIMEOUT_MS);
+    let signIn: RepairOutcome | undefined;
+    if (!h.local && !parseHostReport(h.name, r.stdout).values.length) {
+      const said = lastLine(r);
+      if (signInError(said)) {
+        try { signIn = await repair(hub, h, said, now); } catch (e) { console.error(`[hostsensors] the hub's own sign in failed: ${errCode(e)}`); }
+        if (signIn === "repaired") r = await run(h.target, remote, stdin, TIMEOUT_MS);
+      }
     }
-    const values = own.concat(guestValues.filter((v) => !known.has(String(v.location)) && !removed.has(String(v.location))));
-    const os = parseHostOs(r.stdout);
-    if (os) { try { setMachineOs(hub, h.name, os, now.toISOString()); } catch (e) { console.error(`[hostsensors] a machine's OS was not kept: ${errCode(e)}`); } }
-    const before = readMachineInfo(hub)[h.name.toLowerCase()];
-    if (!values.length) {
-      const error = (r.stderr.trim().split("\n").at(-1) || `exit ${r.code}`).slice(0, 200);
-      try { updateMachineInfo(hub, h.name, { read_error: error, read_error_since: before?.read_error_since ?? now.toISOString() }); } catch (e) { console.error(`[hostsensors] a read error was not kept: ${errCode(e)}`); }
-      return { host: h.name, values: 0, kept: 0, error };
-    }
-    if (before?.read_error) { try { updateMachineInfo(hub, h.name, { read_error: null, read_error_since: null }); } catch { /* kept next time */ } }
-    const kept = storeHostValues(hub, h.name, values, now);
-    try { dropSmallDisks(hub, h.name, report.small); } catch (e) { console.error(`[hostsensors] a small disk's sensor was not removed: ${errCode(e)}`); }
-    markMissing(hub, h.name, values, now);
-    return { host: h.name, values: values.length, kept };
+    const result = readOne(hub, hosts, h, r, now);
+    return signIn ? { ...result, sign_in: signIn } : result;
   }));
+}
+
+/** ssh's own last line, or the exit code when it said nothing. */
+const lastLine = (r: { code: number | null; stderr: string }) => (r.stderr.trim().split("\n").at(-1) || `exit ${r.code}`).slice(0, 200);
+
+function noteReadError(hub: Hub, name: string, error: string, now: Date): void {
+  const before = readMachineInfo(hub)[name.toLowerCase()];
+  try { updateMachineInfo(hub, name, { read_error: error, read_error_since: before?.read_error_since ?? now.toISOString() }); } catch (e) { console.error(`[hostsensors] a read error was not kept: ${errCode(e)}`); }
+}
+
+function readOne(hub: Hub, hosts: Host[], h: Host, r: { code: number | null; stdout: string; stderr: string }, now: Date): { host: string; values: number; kept: number; error?: string } {
+  const report = parseHostReport(h.name, r.stdout);
+  const own = report.values;
+  // Guests the hub also reads directly (added as machines) keep their own readings, not a second set from the host.
+  const known = new Set(hosts.flatMap((x) => x.aliases.concat(x.name)));
+  // ...and guests removed from Tech stay away.
+  const removed = removedNames(hub.cfg.dataDir);
+  const { guests, values: guestValues } = parseGuests(r.stdout);
+  for (const g of guests) {
+    if (known.has(g.name) || removed.has(g.name)) continue;
+    try { updateMachineInfo(hub, g.name, { vm_of: h.name, vm_state: g.state, ...(g.os ? { os: g.os } : {}) }); } catch (e) { console.error(`[hostsensors] a guest was not kept: ${errCode(e)}`); }
+  }
+  const values = own.concat(guestValues.filter((v) => !known.has(String(v.location)) && !removed.has(String(v.location))));
+  const os = parseHostOs(r.stdout);
+  if (os) { try { setMachineOs(hub, h.name, os, now.toISOString()); } catch (e) { console.error(`[hostsensors] a machine's OS was not kept: ${errCode(e)}`); } }
+  const before = readMachineInfo(hub)[h.name.toLowerCase()];
+  if (!values.length) {
+    const error = lastLine(r);
+    noteReadError(hub, h.name, error, now);
+    return { host: h.name, values: 0, kept: 0, error };
+  }
+  if (before?.read_error) { try { updateMachineInfo(hub, h.name, { read_error: null, read_error_since: null }); } catch { /* kept next time */ } }
+  try { signInWorks(hub, h.name, before); } catch { /* cleared next time */ }
+  const kept = storeHostValues(hub, h.name, values, now);
+  try { dropSmallDisks(hub, h.name, report.small); } catch (e) { console.error(`[hostsensors] a small disk's sensor was not removed: ${errCode(e)}`); }
+  markMissing(hub, h.name, values, now);
+  return { host: h.name, values: values.length, kept };
 }
 
 /**

@@ -9,7 +9,7 @@ import { type RunbookCommand, type RunbookF, type SnippetF } from "../lib/memory
 import { Markdown } from "../components/Markdown";
 import { go, replace } from "../lib/router";
 import { usePoll } from "../lib/usePoll";
-import { canRemove, identityLine, kindName, removeWords, targetHost, thingStatus, type Thing } from "../lib/tech";
+import { canRemove, identityLine, kindName, removeWords, signInLine, targetHost, thingStatus, type Thing } from "../lib/tech";
 import { monitorState, type MonitorF, type OpsMonitor } from "../lib/ops";
 import { HubBackupCard, MonitorCard, MonitorEditor } from "./Ops";
 import { ReadingCard } from "./Sensors";
@@ -318,6 +318,9 @@ function ThingStatus({ host, focus }: { host: string; focus?: string }) {
       </div>
 
 
+      {self.sign_in_trouble && <div className="error small" role="status" style={{ marginTop: 6 }}>{self.sign_in_trouble}</div>}
+      <SignIn thing={self} onChanged={reload} />
+
       {self.kind === "machine" && <Purpose name={key} />}
 
       {(monitors.length > 0 || hubBackup.length > 0 || self.kind !== "place") && (
@@ -454,6 +457,43 @@ function readingOrder(name: string): number {
   if (/\.(disk\..+\.used|zfs\..+)$/.test(name)) return 2;
   if (/\.gpu\d+\.vram$/.test(name)) return 3;
   return 4;
+}
+
+/**
+ * What the hub does with the password a machine was added with (since 1.0.44): it keeps it sealed and signs in with it
+ * when the machine forgets the hub's key. Forget password asks first, then the hub forgets it.
+ */
+function SignIn({ thing, onChanged }: { thing: Thing; onChanged: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const line = signInLine(thing);
+  if (!line) return null;
+  const forget = async () => {
+    const c = engine.client;
+    if (!c || !confirm(`Forget the password the hub keeps for ${thing.label}?\n\nIf ${thing.label} forgets the hub's key, the hub can no longer put it back by itself: it tells you, and you add ${thing.label} again in Add machine.`)) return;
+    setBusy(true);
+    setErr("");
+    try {
+      await c.forgetMachinePassword(thing.name);
+      await onChanged();
+    } catch (e) {
+      setErr(plainError(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="muted small" style={{ marginTop: 6 }}>
+      {line}
+      {thing.saved_sign_in && (
+        <>
+          {" "}
+          <button type="button" className="link small" disabled={busy || !engine.client} onClick={() => void forget()}>{busy ? "Forgetting" : "Forget password"}</button>
+        </>
+      )}
+      {err && <div className="error">{err}</div>}
+    </div>
+  );
 }
 
 /**

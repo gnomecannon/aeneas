@@ -205,8 +205,9 @@ export function createHub(cfg: Config): Hub {
   ai.hosts.runner = (host, command, timeoutS, meta) => (host.helper ? runOnHelped(hub, host, command, timeoutS, meta) : sshOrLocal(host, command, timeoutS, meta));
   // An approved command that names a password manager item gets its value only when it runs.
   ai.hosts.fillSecrets = (command, host, quote) => fillSecrets(hub, command, host.os, quote);
-  // A machine the assistant was approved to add: the password is read from the item now, in the hub, and used once.
-  ai.hosts.setupMachine = async (req) => setupMachineAccess(hub, { address: req.address, user: req.user, password: await secretValue(hub, req.secret), ...(req.name ? { name: req.name } : {}) });
+  // A machine the assistant was approved to add: the password is read from the item now, in the hub, and kept sealed
+  // for the hub's own sign in when the machine forgets its key (machinesignin.ts).
+  ai.hosts.setupMachine = async (req) => setupMachineAccess(hub, { address: req.address, user: req.user, password: await secretValue(hub, req.secret), item: req.secret, ...(req.name ? { name: req.name } : {}) });
   // No command shows the hub's own secrets: reads of its folders wait for approval, and its values are cut from output.
   ai.hosts.hiddenValues = () => hubSecretValues(hub);
   for (const p of [cfg.dataDir, path.dirname(cfg.workKeyFile), path.dirname(cfg.backupKeyFile)]) addSensitivePath(path.resolve(p));

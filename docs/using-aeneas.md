@@ -635,10 +635,19 @@ good.
   Device) and what it runs or its model when the device says. The hub works this out from what each device reports
   about itself and answers when asked, and names a kind only when it is fairly sure; otherwise it says Not identified.
 - **Add machine** needs the computer's address, a user name and its password once: the hub signs in with it, adds
-  its own key there, checks that signing in with the key works, and forgets the password. The computer needs SSH on:
+  its own key there and checks that signing in with the key works. Since 1.0.44 it keeps the password, sealed on the
+  hub with its other sign-ins and never in a backup, because some machines forget the hub's key: a QNAP NAS does after
+  every restart, until someone signs in with a password. When a machine turns the hub's key away, the hub signs in with
+  the password it keeps (at most once an hour, and only to the machine whose identity it saw when you added it), puts
+  its key back, writes a line in the machine's History and tells you. If it cannot (no password kept, the password
+  changed, or the machine no longer looks like the one you added), the machine reads "can't sign in" in Tech and
+  Today, with one notification saying what fixes it. The machine's page says whether the hub keeps its password, and
+  Forget password there takes it away; Remove forgets it too. The Machine sign-ins switch in Settings, Notifications
+  turns those notifications off. The computer needs SSH on:
   on a Mac, System Settings, General, Sharing, Remote Login; on Windows, Settings, System, Optional features, OpenSSH
   Server; on Linux, the openssh-server package. The assistant can add one too when the password is in your password
-  manager ("add the NAS at 192.168.1.20 as admin, the password is the NAS item"); it waits for your Run.
+  manager ("add the NAS at 192.168.1.20 as admin, the password is the NAS item"); it waits for your Run. The hub then
+  keeps that item's name with the password, and reads the item afresh when it signs in again by itself.
 - **A computer with the Aeneas app** can show up by itself: on Windows, Settings, This computer, Show this computer
   in Tech sends its CPU, memory and disks every 10 minutes while the app runs, and Let the hub sign in turns on
   Windows' SSH server (one administrator prompt) and adds the hub's key, so the assistant can run commands there too.

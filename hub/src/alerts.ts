@@ -36,6 +36,7 @@ export const ALERT_KINDS: AlertKind[] = [
   { id: "activity", title: "Activity check-ins", summary: "You have been on one activity for a long stretch: still on it?", module: null },
   { id: "mail", title: "New mail", summary: "New mail on the Mail screen. Whose mail alerts you, and how much an alert says, is set on the Mail screen.", module: "mail_inbox" },
   { id: "monitor", title: "Machines and services", summary: "A machine, service or backup went down, or came back.", module: "homelab" },
+  { id: "machine", title: "Machine sign-ins", summary: "The hub signed in to a machine by itself with the password it keeps, because the machine forgot the hub's key, or it cannot sign in to one.", module: "homelab" },
   { id: "sensor", title: "Sensor readings", summary: "A reading went out of its bounds, stopped coming, or came back.", module: "sensors" },
   { id: "disk", title: "Hub disk space", summary: "The disk with the hub's data is almost full.", module: null },
   { id: "connection", title: "Accounts and connections", summary: "An account or service stopped signing in or syncing, once when it happens.", module: null },

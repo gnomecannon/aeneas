@@ -10,11 +10,14 @@ export interface ChangeEvent { seq: number; id: string; kind: string }
  * `disk` says the disk with the hub's data is almost full (diskspace.ts), its whole message in `title`;
  * `mail` is new mail on the Mail screen (mail-inbox.ts, notifyNewMail), its sender and subject or a count in `title`;
  * `connection` says an account or service stopped signing in or syncing (connection-problems.ts), once when it breaks,
- * its whole message in `title`, the service in `name`, and where the fix is in `fix`, `account` and `button`.
+ * its whole message in `title`, the service in `name`, and where the fix is in `fix`, `account` and `button`;
+ * `machine` is the hub's own sign in to a machine that turned its key away (machinesignin.ts): `state` `repaired` when
+ * it signed in with the password it keeps and put its key back, `trouble` once when it cannot; the machine in `name`,
+ * the whole message in `title`.
  */
 export interface NotifyEvent {
   id: string;
-  kind: "reminder" | "digest" | "activity" | "sensor" | "quiz" | "monitor" | "disk" | "mail" | "connection";
+  kind: "reminder" | "digest" | "activity" | "sensor" | "quiz" | "monitor" | "disk" | "mail" | "connection" | "machine";
   title: string;
   at: string;
   friction?: string;

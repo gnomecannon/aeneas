@@ -1,4 +1,5 @@
 import { adoptComputer, hubPublicKey, setupMachineAccess } from "../machinesetup.js";
+import { forgetStaleSignIns } from "../machinesignin.js";
 import { reportComputer } from "../hostsensors.js";
 import { secretValue } from "../secrets.js";
 import { Hono } from "hono";
@@ -142,7 +143,8 @@ export function aiRoutes() {
     return c.json({ machines: readMachines(hub.cfg) ?? [], ssh_config: sshConfigNames(hub.cfg) });
   });
   // Add machine with a one-time password (or a password manager item): the hub puts its own key on the machine,
-  // checks that signing in with it works, then adds it (machinesetup.ts). The password is never stored or logged.
+  // checks that signing in with it works, then adds it (machinesetup.ts). The password is never logged; it is kept sealed
+  // for the hub's own sign in when the machine forgets the key (machinesignin.ts), and Forget password takes it away.
   r.post("/machines/setup", async (c) => {
     const hub = c.get("hub");
     const body = await readJsonObject(c);
@@ -152,7 +154,7 @@ export function aiRoutes() {
     if (!password && secret) {
       try { password = await secretValue(hub, secret); } catch (e) { throw new StoreError(409, `the password manager did not give a password for that item: ${(e as Error).message}`); }
     }
-    return c.json(await setupMachineAccess(hub, { address: str(body.address), user: str(body.user), password, ...(str(body.name) ? { name: str(body.name) } : {}) }));
+    return c.json(await setupMachineAccess(hub, { address: str(body.address), user: str(body.user), password, ...(secret && !str(body.password) ? { item: secret } : {}), ...(str(body.name) ? { name: str(body.name) } : {}) }));
   });
   /** The hub's public SSH key, for an app setting up the hub's access to its own computer. */
   r.get("/machines/hub-key", async (c) => c.json({ public_key: await hubPublicKey() }));
@@ -193,6 +195,8 @@ export function aiRoutes() {
       list.push({ name, ...(ssh ? { ssh } : {}), ...(os ? { os } : {}), ...(o.local === true ? { local: true } : {}), ...(aliases.length ? { aliases } : {}) });
     }
     writeMachines(hub.cfg, list);
+    // The password kept for a machine that left the list, or now has another address, goes with it.
+    forgetStaleSignIns(hub, list);
     // A machine removed from Tech and listed again is back.
     clearRemoved(hub.cfg.dataDir, list.map((m) => m.name));
     hub.ai.hosts.forget();

@@ -7,8 +7,11 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import ssh2 from "ssh2";
 import { deviceKey, makeHub } from "./helpers.js";
-import { adoptComputer, hostKeysOf, hubPublicKey, knownHostsLine, parseInstall, posixInstall, setupMachineAccess, windowsInstall } from "../src/machinesetup.js";
-import { techThings } from "../src/tech.js";
+import { IDENTITY_CHANGED, adoptComputer, hostKeyAlgorithms, hostKeysOf, hubPublicKey, knownHostsLine, parseInstall, posixInstall, setupMachineAccess, windowsInstall } from "../src/machinesetup.js";
+import { removeThing, techThings, thingsWithSignIns } from "../src/tech.js";
+import { forgetSignIn, keepSignIn, keptSignIn, repairSignIn, signInTrouble } from "../src/machinesignin.js";
+import { readMachineInfo } from "../src/machineinfo.js";
+import type { NotifyEvent } from "../src/bus.js";
 import { readMachines } from "../src/ai/hosts.js";
 
 const { Server, utils } = ssh2;
@@ -28,16 +31,20 @@ test("the install steps and their answers", () => {
 });
 
 /** An SSH server that takes one password, then only the keys put in its authorized list, and acts as a Linux shell. */
-function fakeMachine(dir: string, opts: { keysOnly?: boolean; keyboard?: boolean } = {}) {
+function fakeMachine(dir: string, opts: { keysOnly?: boolean; keyboard?: boolean; password?: string; rsa?: boolean } = {}) {
   execFileSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", path.join(dir, "hostkey")]);
+  // A second host key, as a NAS has: ssh may have kept this one.
+  if (opts.rsa) execFileSync("ssh-keygen", ["-q", "-t", "rsa", "-b", "2048", "-m", "PEM", "-N", "", "-f", path.join(dir, "hostkey-rsa")]);
   const authorized: string[] = [];
-  const seen = { password: 0, key: 0 };
-  const server = new Server({ hostKeys: [fs.readFileSync(path.join(dir, "hostkey"))] }, (client) => {
+  /** `password`: the one it takes (changed by a test); `attempts`: every password it was sent, right or wrong. */
+  const seen = { password: 0, key: 0, attempts: 0, accepts: opts.password ?? "right" };
+  const server = new Server({ hostKeys: [fs.readFileSync(path.join(dir, "hostkey")), ...(opts.rsa ? [fs.readFileSync(path.join(dir, "hostkey-rsa"))] : [])] }, (client) => {
     // A client that drops the connection (a host key it does not trust) is not the fake machine's failure.
     client.on("error", () => {});
     client.on("authentication", (ctx) => {
       const methods: ssh2.AuthenticationType[] = opts.keysOnly ? ["publickey"] : opts.keyboard ? ["publickey", "keyboard-interactive"] : ["password", "publickey"];
-      if (ctx.method === "password" && !opts.keysOnly && !opts.keyboard && ctx.username === "me" && ctx.password === "right") { seen.password++; return ctx.accept(); }
+      if (ctx.method === "password") seen.attempts++;
+      if (ctx.method === "password" && !opts.keysOnly && !opts.keyboard && ctx.username === "me" && ctx.password === seen.accepts) { seen.password++; return ctx.accept(); }
       if (ctx.method === "keyboard-interactive" && opts.keyboard && ctx.username === "me") {
         return ctx.prompt([{ prompt: "Password: ", echo: false }], (answers) => { if (answers[0] === "right") { seen.password++; ctx.accept(); } else ctx.reject(methods); });
       }
@@ -89,7 +96,7 @@ test("Add machine signs in once with the password, puts the hub's key there, che
     const again = await setupMachineAccess(t.hub, { address: "127.0.0.1", port: m.port, user: "me", password: "right", name: "Other Name" });
     assert.equal(again.created, false, "the same account again updates it, no second machine");
     assert.equal(m.authorized.length, 1, "and the key is not added twice");
-    assert.ok(!JSON.stringify(readMachines(t.hub.cfg)).includes("right"), "the password is not kept");
+    assert.ok(!JSON.stringify(readMachines(t.hub.cfg)).includes("right"), "the password is not in the machines list");
   } finally {
     m.close();
     if (before === undefined) delete process.env.EA_SSH_DIR; else process.env.EA_SSH_DIR = before;
@@ -226,4 +233,152 @@ test("Add machine tells a machine that takes only keys from a wrong password, an
     fs.rmSync(dir, { recursive: true, force: true });
     t.cleanup();
   }
+});
+
+/** What ssh says when a machine turns the hub's key away (a QNAP after a restart). */
+const REFUSED = "me@127.0.0.1: Permission denied (publickey,password,keyboard-interactive).";
+
+test("Add machine keeps the password sealed, and the hub signs in with it by itself when the machine forgets its key", { skip: process.platform === "win32" }, async () => {
+  const t = makeHub();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ea-signin-"));
+  const before = process.env.EA_SSH_DIR;
+  process.env.EA_SSH_DIR = path.join(dir, "ssh");
+  const m = await fakeMachine(dir);
+  const told: NotifyEvent[] = [];
+  t.hub.bus.on("notify", (e: NotifyEvent) => told.push(e));
+  const host = { name: "testbox", target: "me@127.0.0.1", local: false };
+  const at = (iso: string) => new Date(iso);
+  try {
+    await setupMachineAccess(t.hub, { address: "127.0.0.1", port: m.port, user: "me", password: "right", item: "Tech/Test box" });
+    assert.deepEqual({ ...keptSignIn(t.hub, "testbox"), saved_at: "" }, { ssh: "me@127.0.0.1", password: "right", item: "Tech/Test box", saved_at: "" });
+    const sealed = fs.readFileSync(path.join(t.hub.cfg.dataDir, "connections.json"), "utf8");
+    assert.ok(sealed.startsWith("sb1:") && !sealed.includes("right"), "sealed on disk with the hub's other sign-ins");
+    assert.equal(thingsWithSignIns(t.hub).find((x) => x.name === "testbox")?.saved_sign_in, true, "the machine's page says the hub keeps it");
+
+    // The machine restarts and forgets the hub's key.
+    m.authorized.length = 0;
+    const attempts = m.seen.attempts;
+    const readItem = async () => { throw new Error("signed out"); };
+    assert.equal(await repairSignIn(t.hub, host, REFUSED, at("2026-12-20T10:00:00Z"), { port: m.port, readItem }), "repaired", "the kept copy serves while the password manager is signed out");
+    assert.equal(m.authorized.length, 1, "the key is back");
+    assert.equal(m.seen.attempts, attempts + 1, "one sign in with the password");
+    const history = t.hub.store.list({ kind: "journal" }).filter((j) => j.fields.host === "testbox");
+    assert.match(String(history.at(-1)?.fields.what), /^testbox turned the hub's key away, as some NAS boxes do after a restart\. The hub signed in with the password it keeps for testbox and put its key back\.$/);
+    assert.deepEqual(told.map((e) => [e.kind, e.state, e.name]), [["machine", "repaired", "testbox"]], "one alert says what it did");
+    assert.equal(readMachineInfo(t.hub).testbox.sign_in_repaired_at, "2026-12-20T10:00:00.000Z");
+
+    // At most once an hour, whatever the machine does.
+    m.authorized.length = 0;
+    assert.equal(await repairSignIn(t.hub, host, REFUSED, at("2026-12-20T10:30:00Z"), { port: m.port }), "waiting");
+    assert.equal(m.seen.attempts, attempts + 1, "no password sent inside the hour");
+
+    // Its password was changed: turned away once, then never tried again until a password is saved.
+    m.seen.accepts = "changed";
+    assert.equal(await repairSignIn(t.hub, host, REFUSED, at("2026-12-20T11:01:00Z"), { port: m.port }), "refused");
+    assert.equal(m.seen.attempts, attempts + 2);
+    assert.equal(await repairSignIn(t.hub, host, REFUSED, at("2026-12-20T14:00:00Z"), { port: m.port }), "refused");
+    assert.equal(m.seen.attempts, attempts + 2, "a machine that locks out an address after failed sign ins is not pushed there");
+    assert.equal(told.length, 2, "the trouble is told once");
+    assert.equal(told[1].title, "The hub can't sign in to testbox: it turns away the hub's key and the password the hub keeps for it. Add it again in Tech, Add machine, with its new password.");
+    const thing = thingsWithSignIns(t.hub).find((x) => x.name === "testbox")!;
+    assert.equal(thing.sign_in_trouble, told[1].title, "Tech says the same until a reading comes");
+
+    // Added again with the new password: kept, and the hub tries again next time.
+    await setupMachineAccess(t.hub, { address: "127.0.0.1", port: m.port, user: "me", password: "changed" });
+    assert.equal(keptSignIn(t.hub, "testbox")?.password, "changed");
+    assert.equal(keptSignIn(t.hub, "testbox")?.item, undefined, "a typed password has no item");
+    assert.equal(readMachineInfo(t.hub).testbox.sign_in_refused_at, null);
+
+    // Forget password, then Remove (which forgets too).
+    assert.equal((await t.api("/tech/things/testbox/forget-password", { method: "POST", json: {} })).status, 200);
+    assert.equal(keptSignIn(t.hub, "testbox"), null);
+    assert.equal(thingsWithSignIns(t.hub).find((x) => x.name === "testbox")?.saved_sign_in, undefined);
+    assert.equal(await repairSignIn(t.hub, host, REFUSED, at("2026-12-21T10:00:00Z"), { port: m.port }), "no_password");
+    assert.equal(told.at(-1)!.title, "The hub can't sign in to testbox: it turns the hub's key away. Add it again in Tech, Add machine, with its password. The hub then keeps the password sealed and fixes this by itself next time.");
+    await setupMachineAccess(t.hub, { address: "127.0.0.1", port: m.port, user: "me", password: "changed" });
+    removeThing(t.hub, "testbox");
+    assert.equal(keptSignIn(t.hub, "testbox"), null, "Remove forgets the password");
+    assert.equal(forgetSignIn(t.hub, "testbox"), false);
+  } finally {
+    m.close();
+    if (before === undefined) delete process.env.EA_SSH_DIR; else process.env.EA_SSH_DIR = before;
+    fs.rmSync(dir, { recursive: true, force: true });
+    t.cleanup();
+  }
+});
+
+test("the hub sends its kept password only to the machine it added, never to one with another identity", { skip: process.platform === "win32" }, async () => {
+  const t = makeHub();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ea-signin-id-"));
+  const before = process.env.EA_SSH_DIR;
+  process.env.EA_SSH_DIR = path.join(dir, "ssh");
+  const m = await fakeMachine(dir);
+  const told: NotifyEvent[] = [];
+  t.hub.bus.on("notify", (e: NotifyEvent) => told.push(e));
+  const host = { name: "testbox", target: "me@127.0.0.1", local: false };
+  try {
+    await setupMachineAccess(t.hub, { address: "127.0.0.1", port: m.port, user: "me", password: "right" });
+    // Another machine answers at that address now: known_hosts holds the first one's key.
+    const other = path.join(dir, "other");
+    execFileSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", other]);
+    fs.writeFileSync(path.join(dir, "ssh", "known_hosts"), `[127.0.0.1]:${m.port} ${fs.readFileSync(`${other}.pub`, "utf8").split(" ").slice(0, 2).join(" ")}\n`);
+    m.authorized.length = 0;
+    const attempts = m.seen.attempts;
+    assert.equal(await repairSignIn(t.hub, host, REFUSED, new Date("2026-12-20T10:00:00Z"), { port: m.port }), "failed");
+    assert.equal(m.seen.attempts, attempts, "the password never left the hub");
+    assert.equal(m.authorized.length, 0);
+    assert.equal(readMachineInfo(t.hub).testbox.sign_in_failed, IDENTITY_CHANGED);
+    assert.match(told[0].title, /no longer shows the identity \(SSH host key\) it had when it was added, so the hub did not send it the password\. If you reinstalled it, add it again in Tech, Add machine\.$/);
+    // ssh itself saying the identity changed is never answered with the password either.
+    assert.equal(await repairSignIn(t.hub, host, "Host key verification failed.", new Date("2026-12-20T12:00:00Z"), { port: m.port }), "failed");
+    assert.equal(m.seen.attempts, attempts);
+    // No dashes in what people read.
+    for (const info of [{ read_error: REFUSED }, { read_error: REFUSED, sign_in_failed: "timed out" }, { read_error: "Host key verification failed." }]) {
+      for (const kept of [true, false]) assert.doesNotMatch(signInTrouble("box", info, kept), /[\u2013\u2014]| - /);
+    }
+    assert.equal(signInTrouble("box", { read_error: "ssh: connect to host box port 22: Operation timed out" }, true), "", "a machine that is off is not a sign in trouble");
+  } finally {
+    m.close();
+    if (before === undefined) delete process.env.EA_SSH_DIR; else process.env.EA_SSH_DIR = before;
+    fs.rmSync(dir, { recursive: true, force: true });
+    t.cleanup();
+  }
+});
+
+test("the hub's own sign in asks for the kind of host key ssh kept, so a NAS with several is still the same machine", { skip: process.platform === "win32" }, async () => {
+  const t = makeHub();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ea-signin-rsa-"));
+  const before = process.env.EA_SSH_DIR;
+  process.env.EA_SSH_DIR = path.join(dir, "ssh");
+  const m = await fakeMachine(dir, { rsa: true });
+  try {
+    await setupMachineAccess(t.hub, { address: "127.0.0.1", port: m.port, user: "me", password: "right" });
+    // ssh itself kept the RSA key (an older machine, or ssh's own order), not the one ssh2 saw first.
+    fs.writeFileSync(path.join(dir, "ssh", "known_hosts"), `[127.0.0.1]:${m.port} ${fs.readFileSync(path.join(dir, "hostkey-rsa.pub"), "utf8").split(" ").slice(0, 2).join(" ")}\n`);
+    m.authorized.length = 0;
+    assert.equal(await repairSignIn(t.hub, { name: "testbox", target: "me@127.0.0.1", local: false }, REFUSED, new Date("2026-12-20T10:00:00Z"), { port: m.port }), "repaired");
+    assert.equal(m.authorized.length, 1);
+    assert.deepEqual(hostKeyAlgorithms(["ssh-rsa AAAA", "ssh-ed25519 AAAA", "ecdsa-sha2-nistp256 AAAA", "ssh-dss AAAA"]), ["rsa-sha2-512", "rsa-sha2-256", "ssh-rsa", "ssh-ed25519", "ecdsa-sha2-nistp256"]);
+  } finally {
+    m.close();
+    if (before === undefined) delete process.env.EA_SSH_DIR; else process.env.EA_SSH_DIR = before;
+    fs.rmSync(dir, { recursive: true, force: true });
+    t.cleanup();
+  }
+});
+
+test("saving the machines list forgets the password of a machine that left it or got another address", async () => {
+  const t = makeHub();
+  try {
+    fs.writeFileSync(path.join(t.dir, "hosts.json"), JSON.stringify([{ name: "nas", ssh: "jamie@10.0.0.6" }, { name: "box", ssh: "jamie@10.0.0.7" }, { name: "pi", ssh: "jamie@10.0.0.8" }]));
+    t.hub.cfg.hostsFile = path.join(t.dir, "hosts.json");
+    keepSignIn(t.hub, "nas", "jamie@10.0.0.6", "one");
+    keepSignIn(t.hub, "box", "jamie@10.0.0.7", "two");
+    keepSignIn(t.hub, "pi", "jamie@10.0.0.8", "three");
+    const res = await t.api("/machines", { method: "PUT", json: { machines: [{ name: "nas", ssh: "jamie@10.0.0.6" }, { name: "pi", ssh: "jamie@10.0.0.99" }] } });
+    assert.equal(res.status, 200);
+    assert.equal(keptSignIn(t.hub, "nas")?.password, "one", "unchanged, kept");
+    assert.equal(keptSignIn(t.hub, "box"), null, "left the list");
+    assert.equal(keptSignIn(t.hub, "pi"), null, "another address: never sent there");
+  } finally { t.cleanup(); }
 });

@@ -119,7 +119,7 @@ public struct AlertNotice: Equatable, Sendable {
     public init(_ n: NotifyEvent) {
         thread = n.kind
         incidentId = n.kind == "monitor" ? n.incident_id : nil
-        url = n.kind == "monitor" ? Self.opsURL : n.kind == "mail" ? Self.mailURL : n.kind == "connection" ? Self.todayURL : nil
+        url = n.kind == "monitor" || n.kind == "machine" ? Self.opsURL : n.kind == "mail" ? Self.mailURL : n.kind == "connection" ? Self.todayURL : nil
         let name = Self.trimmed(n.name), state = Self.trimmed(n.state), error = Self.trimmed(n.error)
         if n.kind == "monitor" {
             let key = Self.monitorId(fromNotifyId: n.id) ?? (name.isEmpty ? UUID().uuidString.lowercased() : "name:" + name)
@@ -140,6 +140,11 @@ public struct AlertNotice: Equatable, Sendable {
         } else if n.kind == "connection", !name.isEmpty {
             // A connection that broke: the service over what broke and what to do ("iCloud", then "iCloud stopped
             // signing in for you@icloud.com. Replace its app-specific password.").
+            title = StyleGuard.dashes(name)
+            body = StyleGuard.dashes(n.title)
+        } else if n.kind == "machine", !name.isEmpty {
+            // The hub's own sign in to a machine (since 1.0.44): the machine over what the hub did, or why it can't
+            // ("nas", then "nas turned the hub's key away, as some NAS boxes do after a restart. The hub signed in...").
             title = StyleGuard.dashes(name)
             body = StyleGuard.dashes(n.title)
         } else {

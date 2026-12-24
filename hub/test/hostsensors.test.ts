@@ -127,3 +127,23 @@ test("the Linux or Mac script runs and reports CPU and memory use", { skip: proc
   }
   assert.ok([...v.keys()].some((k) => k.startsWith("here.disk.")), `a disk from:\n${out}`);
 });
+
+test("a machine that turns the hub's key away gets the hub's own sign in, then is read again at once", async () => {
+  const t = makeHub();
+  try {
+    fs.writeFileSync(path.join(t.dir, "hosts.json"), JSON.stringify([{ name: "nas", ssh: "jamie@10.0.0.6" }, { name: "laptop", ssh: "jamie@10.0.0.7" }]));
+    let nasKey = false;
+    const run = async (target: string) => {
+      if (target === "jamie@10.0.0.7") return { code: 255, stdout: "", stderr: "ssh: connect to host 10.0.0.7 port 22: Operation timed out" };
+      return nasKey ? { code: 0, stdout: "cpu 3\nmem 40\n", stderr: "" } : { code: 255, stdout: "", stderr: "jamie@10.0.0.6: Permission denied (publickey,password,keyboard-interactive)." };
+    };
+    const asked: string[] = [];
+    const repair = async (_hub: unknown, h: Host, error: string) => { asked.push(`${h.name}: ${error}`); nasKey = true; return "repaired" as const; };
+    const out = await hostSensorTick(t.hub, run as never, new Date("2026-12-20T10:00:00Z"), repair as never);
+    assert.deepEqual(asked, ["nas: jamie@10.0.0.6: Permission denied (publickey,password,keyboard-interactive)."], "only the key refusal, not a machine that is off");
+    const nas = out.find((x) => x.host === "nas")!;
+    assert.equal(nas.sign_in, "repaired");
+    assert.ok(nas.values > 0, "read again right after the key went back");
+    assert.equal(out.find((x) => x.host === "laptop")!.sign_in, undefined);
+  } finally { t.cleanup(); }
+});

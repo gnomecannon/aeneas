@@ -45,6 +45,7 @@ import { dualServer, guardedServer, isLoopback, isLoopbackHost, loadTls, type Tl
 import { errCode, logHost } from "./logsafe.js";
 import { startDiskWatch } from "./diskspace.js";
 import { startConnectionWatch } from "./connection-problems.js";
+import { startPasswordManagerWatch } from "./secrets.js";
 import { startReference } from "./reference/index.js";
 
 const USAGE = "usage: tsx src/main.ts <serve | seed | backup | restore <backup.age> <new path> | backup-key | encrypt-backups [dir] | sweep | watches | compact | purge-chat-backups [dir] | seal-work-backups [dir]>";
@@ -269,6 +270,7 @@ async function main(): Promise<void> {
   const stopCheckPrune = startCheckPruneJob(hub);
   const stopDiskWatch = startDiskWatch(hub);
   const stopConnectionWatch = startConnectionWatch(hub);
+  const stopPasswordManagerWatch = startPasswordManagerWatch(hub);
   const stopReference = startReference(hub);
   const stopImports = startImportJob(hub);
   const stopMail = startMailJob(hub);
@@ -319,6 +321,7 @@ async function main(): Promise<void> {
     stopCheckPrune();
     stopDiskWatch();
     stopConnectionWatch();
+    stopPasswordManagerWatch();
     stopReference();
     stopImports();
     stopCalendars();

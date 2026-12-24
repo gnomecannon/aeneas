@@ -291,4 +291,33 @@ final class TechTests: XCTestCase {
         XCTAssertFalse(Tech.canRemove(TechThing(name: "garage", label: "Garage", kind: .place, monitors: [], sensors: [], reachable: false)))
         XCTAssertTrue(Tech.canRemove(TechThing(name: "nas", label: "nas", kind: .machine, monitors: [], sensors: [], reachable: true)))
     }
+
+    func testAMachineTheHubCannotSignInToIsRedAndNeedsALook() throws {
+        let trouble = "The hub can't sign in to nas: it turns the hub's key away. Add it again in Tech, Add machine, with its password. The hub then keeps the password sealed and fixes this by itself next time."
+        let json = #"{"name":"nas","label":"nas","kind":"machine","monitors":[],"sensors":[],"reachable":true,"saved_sign_in":true,"sign_in_trouble":"\#(trouble)","sign_in_trouble_since":"2026-12-18T16:11:41Z"}"#
+        let t = try JSONDecoder().decode(TechThing.self, from: Data(json.utf8))
+        XCTAssertTrue(t.saved_sign_in)
+        XCTAssertEqual(t.sign_in_trouble, trouble)
+        XCTAssertEqual(t.sign_in_trouble_since, "2026-12-18T16:11:41Z")
+        let older = try JSONDecoder().decode(TechThing.self, from: Data(#"{"name":"nas","kind":"machine","reachable":true}"#.utf8))
+        XCTAssertFalse(older.saved_sign_in, "a hub before 1.0.44 says nothing, and nothing is assumed")
+        XCTAssertNil(older.sign_in_trouble)
+
+        XCTAssertEqual(Tech.status(of: t, monitors: [:], sensors: [:]), TechStatus(tone: .danger, label: "can't sign in"))
+        XCTAssertEqual(Tech.quietStatus(of: t, monitors: [:], sensors: [:], acknowledged: []).tone, .danger)
+        let looks = Tech.needsALook(things: [t], monitors: [], incidents: [], sensors: [])
+        XCTAssertEqual(looks.map(\.key), ["signin-nas"])
+        XCTAssertEqual(looks.first?.title, "Can't sign in to nas")
+        XCTAssertEqual(looks.first?.detail, trouble)
+        XCTAssertEqual(looks.first?.severity, .major)
+    }
+
+    func testTheMachinesPageSaysWhetherTheHubKeepsItsPassword() {
+        let nas = TechThing(name: "nas", label: "nas", kind: .machine, reachable: true, saved_sign_in: true)
+        XCTAssertEqual(Tech.signInLine(nas), "The hub keeps the password you added nas with, sealed on the hub. If nas forgets the hub's key (some NAS boxes do after a restart), the hub signs in with it, puts the key back and tells you.")
+        XCTAssertEqual(Tech.signInLine(TechThing(name: "nas", label: "nas", kind: .machine, reachable: true)), "The hub keeps no password for nas. If nas forgets the hub's key, the hub tells you, and adding it again in Add machine fixes it.")
+        XCTAssertNil(Tech.signInLine(TechThing(name: "core", label: "core", kind: .machine, reachable: true, hub: true)))
+        XCTAssertNil(Tech.signInLine(TechThing(name: "nas", label: "nas", kind: .machine, reachable: true, sign_in_trouble: "x")), "the trouble line says it already")
+        XCTAssertTrue(Tech.removeWords(label: "nas", reachable: true, reportsItself: false, checks: 0, readings: 0, savedSignIn: true).detail.contains("The password the hub keeps for it is forgotten."))
+    }
 }

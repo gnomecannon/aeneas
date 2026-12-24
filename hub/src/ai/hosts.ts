@@ -1581,8 +1581,8 @@ export class HostActions {
   proposeSetup(sessionId: string, req: SetupRequest, purpose: string): ActionRow {
     this.db.prepare("UPDATE ai_actions SET status = 'cancelled' WHERE session_id = ? AND status = 'pending'").run(sessionId);
     const id = crypto.randomUUID();
-    const command = `add the hub's SSH key to ${req.user}@${req.address} (password from {{secret:${req.secret}}}), then add it as a machine`;
-    this.insert({ id, session_id: sessionId, host: req.address, command, purpose, rollback: "remove the hub's key from that account's authorized keys, and the machine from Add machine", kind: "setup", status: "pending", created_at: nowIso(), payload: JSON.stringify(req) });
+    const command = `add the hub's SSH key to ${req.user}@${req.address} (password from {{secret:${req.secret}}}), then add it as a machine; the hub keeps the password sealed, to sign in again by itself and put its key back if the machine forgets it`;
+    this.insert({ id, session_id: sessionId, host: req.address, command, purpose, rollback: "remove the machine in Tech (which forgets the kept password too), and the hub's key from that account's authorized keys", kind: "setup", status: "pending", created_at: nowIso(), payload: JSON.stringify(req) });
     return this.get(id)!;
   }
 

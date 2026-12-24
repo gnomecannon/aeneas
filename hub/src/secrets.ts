@@ -7,6 +7,7 @@ import { commandArgv, type Host, type HostOs, type SecretQuote } from "./ai/host
 import { KeePassVault, generatePassword, keepassPath } from "./keepass.js";
 import { readAiSettings } from "./setup.js";
 import { feedStdin } from "./child.js";
+import { errCode } from "./logsafe.js";
 
 /**
  * Password manager link. The hub reads secrets through the LastPass CLI (`lpass`) on the hub's own machine or another
@@ -179,6 +180,43 @@ export async function passwordManagerStatus(hub: Hub, provider?: Provider, hostN
   return { host: host.name, provider: p, installed, signed_in: signedIn, account, install_hint: hint };
 }
 
+/**
+ * A password manager that signs out (LastPass and Bitwarden when the hub's machine restarts, 1Password when its token
+ * is revoked) is looked at every 5 minutes (since 1.0.44): commands and instant actions that use one of its items, and
+ * the torrent server's password, wait while it is signed out, and the owner used to find out only when one of those
+ * failed, days later. Signed out, it is one of Today's Needs you (connection-problems.ts), with one alert when it is
+ * found. The built-in vault never signs out. Kept in memory, by the hub's sign-ins store: a restart looks again.
+ */
+const signedOut = new WeakMap<object, string>();
+
+/** Since when the hub's password manager has been found signed out; null while it is signed in, or none is linked. */
+export function passwordManagerSignedOutSince(connections: object): string | null {
+  return signedOut.get(connections) ?? null;
+}
+
+/** The password manager's name as people say it ("LastPass"). */
+export function passwordManagerName(p: Provider): string { return NAMES[p]; }
+
+/** One look: signed in, or since when it is not. */
+export async function lookAtPasswordManager(hub: Hub, now = new Date()): Promise<void> {
+  const c = conn(hub);
+  if (!c || c.provider === "keepass") { signedOut.delete(hub.connections); return; }
+  const s = await passwordManagerStatus(hub);
+  // Not installed (any more) is said on its Settings page; only a sign in that ended is a problem here.
+  if (s.signed_in || !s.installed[c.provider]) { signedOut.delete(hub.connections); return; }
+  if (!signedOut.has(hub.connections)) signedOut.set(hub.connections, now.toISOString());
+}
+
+/** Every 5 minutes, the first look 45 seconds after start (before the connection watch's first, at 90). */
+export function startPasswordManagerWatch(hub: Hub, everyMs = 5 * 60_000, firstMs = 45_000): () => void {
+  const look = () => { lookAtPasswordManager(hub).catch((e) => console.error(`[secrets] the password manager was not looked at: ${errCode(e)}`)); };
+  const first = setTimeout(look, firstMs);
+  first.unref();
+  const timer = setInterval(look, everyMs);
+  timer.unref();
+  return () => { clearTimeout(first); clearInterval(timer); };
+}
+
 /** Choose the password manager and where its CLI runs. Allowed items stay when only the host changes. */
 export async function linkPasswordManager(hub: Hub, provider: Provider, hostName: string) {
   if (!PROVIDERS.includes(provider)) throw new StoreError(422, `provider must be one of ${PROVIDERS.join(", ")}`);
@@ -233,6 +271,7 @@ export async function signInPasswordManager(hub: Hub, body: { email?: string; pa
     if (r.code !== 0) throw new StoreError(422, "1Password did not accept that token");
     hub.connections.update((x) => { if (x.password_manager) x.password_manager.op_token = token; });
   }
+  signedOut.delete(hub.connections);
   return passwordManagerStatus(hub);
 }
 

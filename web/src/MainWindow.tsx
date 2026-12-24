@@ -3,7 +3,7 @@ import type { Route } from "./lib/router";
 import { ScreenStart, Shell, screenOf } from "./components/Shell";
 import { ReminderBanner } from "./components/ReminderBanner";
 import { PairAgainBanner } from "./components/PairAgainBanner";
-import { ActivityBanner, ConnectionBanner, DigestToast, DiskBanner, AppUpdateBanner, MailToast, MonitorBanner, QuizToast, SensorBanner } from "./components/NotifyBanners";
+import { ActivityBanner, ConnectionBanner, DigestToast, DiskBanner, AppUpdateBanner, MachineBanner, MailToast, MonitorBanner, QuizToast, SensorBanner } from "./components/NotifyBanners";
 import { UpdateToast } from "./components/UpdateToast";
 import { JoinedToast } from "./components/JoinedToast";
 import { IfModule, ModuleGate } from "./components/ModuleGate";
@@ -30,6 +30,7 @@ export function MainWindow({ route, view }: { route: Route; view: ReactNode }) {
         <AppUpdateBanner />
         <IfModule id="sensors"><SensorBanner /></IfModule>
         <IfModule id="homelab"><MonitorBanner /></IfModule>
+        <IfModule id="homelab"><MachineBanner /></IfModule>
       </div>
       <ModuleGate path={route.path}>
         <Suspense fallback={null}>

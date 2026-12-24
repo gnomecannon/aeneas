@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Entity } from "@everythingapp/shared";
 import type { SensorRow } from "../sync/api";
 import { ackLine, fixFailedLine, type OpsMonitor } from "./ops";
-import { TONE_DOT, canRemove, checksLine, identityLine, lookTone, machineBars, machineFromInput, machineSections, needsALook, readingLabel, readingValue, removeWords, targetHost, techLight, thingStatus, unacknowledged, watchedLine, type Thing } from "./tech";
+import { TONE_DOT, canRemove, checksLine, identityLine, lookTone, machineBars, machineFromInput, machineSections, needsALook, readingLabel, readingValue, removeWords, signInLine, targetHost, techLight, thingStatus, unacknowledged, watchedLine, type Thing } from "./tech";
 
 const now = new Date("2026-11-19T21:00:00Z");
 const ent = (id: string, kind: string, fields: Record<string, unknown>): Entity =>
@@ -195,5 +195,28 @@ describe("Remove at the bottom of a machine's page", () => {
     expect(canRemove({ kind: "place" })).toBe(false);
     expect(canRemove({ kind: "machine" })).toBe(true);
     expect(canRemove({ kind: "service" })).toBe(true);
+  });
+});
+
+describe("the hub's own sign in to a machine (1.0.44)", () => {
+  const nas: Thing = { name: "nas", label: "nas", kind: "machine", monitors: [], sensors: [], reachable: true, os: "linux" };
+  const trouble = "The hub can't sign in to nas: it turns the hub's key away. Add it again in Tech, Add machine, with its password. The hub then keeps the password sealed and fixes this by itself next time.";
+  it("a machine the hub cannot sign in to is red, needs a look and turns Today's Tech line red", () => {
+    const t = { ...nas, sign_in_trouble: trouble };
+    expect(thingStatus(t, new Map(), new Map())).toEqual({ tone: "danger", label: "can't sign in" });
+    const looks = needsALook([t], [], [], []);
+    expect(looks).toEqual([{ key: "signin-nas", thing: "nas", title: "Can't sign in to nas", detail: trouble, severity: "major" }]);
+    expect(techLight(looks, [t], [], []).tone).toBe("danger");
+  });
+  it("the machine's page says whether the hub keeps its password, and Remove says it is forgotten", () => {
+    expect(signInLine({ ...nas, saved_sign_in: true })).toBe("The hub keeps the password you added nas with, sealed on the hub. If nas forgets the hub's key (some NAS boxes do after a restart), the hub signs in with it, puts the key back and tells you.");
+    expect(signInLine(nas)).toBe("The hub keeps no password for nas. If nas forgets the hub's key, the hub tells you, and adding it again in Add machine fixes it.");
+    expect(signInLine({ ...nas, hub: true })).toBeNull();
+    expect(signInLine({ ...nas, reachable: false })).toBeNull();
+    expect(signInLine({ ...nas, sign_in_trouble: trouble }), "the trouble line says it already").toBeNull();
+    expect(signInLine({ ...nas, saved_sign_in: true, sign_in_trouble: "x" })).toMatch(/^The hub keeps the password/);
+    expect(removeWords({ ...nas, saved_sign_in: true }, 0, 0).detail).toContain("The password the hub keeps for it is forgotten.");
+    expect(removeWords(nas, 0, 0).detail).not.toContain("password");
+    for (const l of [signInLine({ ...nas, saved_sign_in: true })!, signInLine(nas)!, trouble]) expect(l).not.toMatch(/[\u2013\u2014]| - /);
   });
 });

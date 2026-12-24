@@ -192,6 +192,10 @@ struct HostDetailView: View {
     @State private var removingThing: TechThing?
     @State private var removing = false
     @State private var removeError: String?
+    /// Forget password (since 1.0.44): asked first, then the hub forgets the password it keeps for this machine.
+    @State private var confirmForget = false
+    @State private var forgetting = false
+    @State private var forgetError: String?
     @Environment(\.dismiss) private var dismiss
 
     /// The name as the hub keys it.
@@ -277,9 +281,24 @@ struct HostDetailView: View {
                     TechStatusPill(status: status)
                     let words = about(me)
                     if !words.isEmpty { Text(words).font(.subheadline).foregroundStyle(.secondary) }
+                    if let trouble = me.sign_in_trouble { Text(trouble).font(.subheadline).foregroundStyle(.dangerText) }
                 }
                 .padding(.vertical, 2)
                 .accessibilityElement(children: .combine)
+            }
+
+            // What the hub does with the password this machine was added with, said where you look at the machine.
+            if let line = Tech.signInLine(me) {
+                SwiftUI.Section {
+                    Text(line).font(.subheadline).foregroundStyle(.secondary)
+                    if me.saved_sign_in {
+                        Button(forgetting ? "Forgetting" : "Forget password", role: .destructive) { confirmForget = true }
+                            .disabled(forgetting || engine.client == nil)
+                    }
+                    if let forgetError { Text(forgetError).font(.caption).foregroundStyle(.dangerText) }
+                } header: {
+                    Text("Sign in")
+                }
             }
 
             if me.kind == .machine {
@@ -449,6 +468,12 @@ struct HostDetailView: View {
         } message: { t in
             Text(removeWords(t).detail)
         }
+        .confirmationDialog("Forget the password the hub keeps for \(hubThing?.label ?? host)?", isPresented: $confirmForget, titleVisibility: .visible) {
+            Button("Forget password", role: .destructive) { Task { await forgetPassword() } }
+        } message: {
+            let label = hubThing?.label ?? host
+            Text("If \(label) forgets the hub's key, the hub can no longer put it back by itself: it tells you, and you add \(label) again in Add machine.")
+        }
         .confirmationDialog("Delete this line from the history?", isPresented: Binding(get: { deletingLine != nil }, set: { if !$0 { deletingLine = nil } }),
                             titleVisibility: .visible, presenting: deletingLine) { e in
             Button("Delete", role: .destructive) { Task { await engine.softDelete(e.id) } }
@@ -522,7 +547,22 @@ struct HostDetailView: View {
     }
 
     private func removeWords(_ t: TechThing) -> Tech.RemoveWords {
-        Tech.removeWords(label: t.label, reachable: t.reachable, reportsItself: t.reports_itself, checks: t.monitors.count, readings: t.sensors.count)
+        Tech.removeWords(label: t.label, reachable: t.reachable, reportsItself: t.reports_itself, checks: t.monitors.count, readings: t.sensors.count,
+                         savedSignIn: t.saved_sign_in)
+    }
+
+    /// Forget password: the hub no longer keeps it, and the page says so once the board is in again.
+    private func forgetPassword() async {
+        guard let c = engine.client else { return }
+        forgetting = true
+        forgetError = nil
+        do {
+            try await c.forgetMachinePassword(name: key)
+            await feed.load(engine, maxAge: 0)
+        } catch {
+            forgetError = "Not forgotten: \(Homelab.errorText(error))"
+        }
+        forgetting = false
     }
 
     /// Remove: the hub takes it off Tech; its deleted checks and readings come in, and the Overview shows again.

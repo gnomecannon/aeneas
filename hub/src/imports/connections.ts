@@ -5,6 +5,7 @@ import type { GoogleAccount } from "./gmail.js";
 import type { ICloudAccount, ImapAccount } from "./icloud.js";
 import { sendingServer } from "./smtp.js";
 import type { PasswordManagerConn } from "../secrets.js";
+import type { MachineSignIn } from "../machinesignin.js";
 import type { SecretBox } from "../secretbox.js";
 
 /**
@@ -27,6 +28,8 @@ export interface Connections { steam_key?: string; steam?: SteamConn; letterboxd
   helper_vault?: { password: string; created_at: string };
   /** People this hub's owner helps with their devices (helping.ts): each one's hub on this machine and the key to it. */
   helping?: HelpingEntry[];
+  /** The password each machine was added with (Add machine), by machine name, for the hub's own sign in when it forgets the hub's key (machinesignin.ts). */
+  machine_sign_ins?: Record<string, MachineSignIn>;
 }
 export interface HelpingEntry { account: string; name: string; port: number; key: string; offered_at: string; request_id?: string }
 

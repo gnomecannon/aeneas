@@ -3,8 +3,9 @@ import EACore
 
 /// Add machine (since 2026-11-20; web/src/views/settings/MachinesSetup.tsx, AddMachineForm): an address, a user and the
 /// password once, or a password manager item. The hub signs in with it, puts its own key there, checks that signing in
-/// with the key works and keeps nothing but the key (POST /machines/setup). The password is in this view's state only
-/// until the request is sent, is cleared after it whatever the answer, and is never logged. Rows for a Form section.
+/// with the key works (POST /machines/setup), and since 1.0.44 keeps the password sealed on the hub to put its key back
+/// by itself when the machine forgets it, which the note under the form says before Add. The password is in this view's
+/// state only until the request is sent, is cleared after it whatever the answer, and is never logged. Rows for a Form section.
 struct AddMachineRows: View {
     @EnvironmentObject var engine: SyncEngine
     var onAdded: (HubMachine) async -> Void
@@ -63,7 +64,7 @@ struct AddMachineRows: View {
         }
         if let done { Text(done).font(.callout).foregroundStyle(.okText) }
         if let error { Text(error).font(.callout).foregroundStyle(.dangerText) }
-        Text("The password is used once, to put the hub's key there, and is not kept. The computer needs SSH on: on a Mac, System Settings, General, Sharing, Remote Login; on Windows, Settings, System, Optional features, OpenSSH Server; on Linux, the openssh-server package.")
+        Text("The hub signs in once with the password to put its key there, then keeps the password sealed on the hub: if this machine ever forgets the hub's key (some NAS boxes do after a restart), the hub signs in with it again, puts the key back and tells you. You can forget it on the machine's page in Tech. The computer needs SSH on: on a Mac, System Settings, General, Sharing, Remote Login; on Windows, Settings, System, Optional features, OpenSSH Server; on Linux, the openssh-server package.")
             .font(.footnote).foregroundStyle(.secondary)
     }
 

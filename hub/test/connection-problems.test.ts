@@ -8,6 +8,7 @@ import { signInEnded } from "../src/imports/gmail.js";
 import { KEY_REFUSED, syncSteam } from "../src/imports/steam.js";
 import { syncLetterboxd } from "../src/imports/letterboxd.js";
 import { makeHub, type TestHub } from "./helpers.js";
+import { cli, lookAtPasswordManager, signInPasswordManager } from "../src/secrets.js";
 
 const HOUR = 3600_000;
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
@@ -153,4 +154,36 @@ test("connections: Today, Week, Settings and Mail get the problems with what the
   assert.deepEqual(ids(conns.problems), ["account:icloud:jamie@icloud.com"]);
   const mail = (await (await t.api("/mail")).json()) as { mailboxes: { email: string; signin_refused: boolean }[] };
   assert.deepEqual(mail.mailboxes.map((m) => [m.email, m.signin_refused]), [["jamie@icloud.com", true]]);
+}));
+
+test("connections: the hub's LastPass signed out (as on every restart) is one of Needs you until it is signed in again", withHub(async (t) => {
+  const orig = cli.run;
+  let signedIn = false;
+  cli.run = async (_host, command, input) => {
+    if (/command -v lpass/.test(command)) return { code: 0, out: "/usr/bin/lpass" };
+    if (/command -v/.test(command)) return { code: 1, out: "" };
+    if (/lpass status/.test(command)) return signedIn ? { code: 0, out: "Logged in as jamie@example.com." } : { code: 1, out: "Not logged in." };
+    if (/lpass login/.test(command)) { signedIn = input === "hunter22\n"; return { code: signedIn ? 0 : 1, out: "" }; }
+    return { code: 1, out: "unknown" };
+  };
+  try {
+    fs.writeFileSync(path.join(t.dir, "hosts.json"), JSON.stringify([{ name: "core", local: true }]));
+    t.hub.cfg.hostsFile = path.join(t.dir, "hosts.json");
+    t.hub.connections.update((c) => { c.password_manager = { provider: "lastpass", host: "core", allowed: [], linked_at: ago(30 * 24 * HOUR) }; });
+    assert.deepEqual(ids(connectionProblems(t.hub)), [], "not looked at yet");
+    await lookAtPasswordManager(t.hub, new Date("2026-12-20T10:00:00Z"));
+    await lookAtPasswordManager(t.hub, new Date("2026-12-20T10:05:00Z"));
+    const p = connectionProblems(t.hub).find((x) => x.id === "password-manager")!;
+    assert.deepEqual(
+      { service: p.service, title: p.title, detail: p.detail, fix: p.fix, button: p.button, since: p.since },
+      { service: "LastPass", title: "The hub's LastPass is signed out", detail: "Commands and instant actions that use a saved password wait until you sign in again.", fix: "connections", button: "Sign in", since: "2026-12-20T10:00:00.000Z" },
+    );
+    await signInPasswordManager(t.hub, { email: "jamie@example.com", password: "hunter22" });
+    assert.deepEqual(ids(connectionProblems(t.hub)), [], "gone as soon as it is signed in");
+    // The built-in vault never signs out.
+    t.hub.connections.update((c) => { c.password_manager = { provider: "keepass", host: "core", allowed: [], linked_at: ago(HOUR) }; });
+    signedIn = false;
+    await lookAtPasswordManager(t.hub);
+    assert.deepEqual(ids(connectionProblems(t.hub)), []);
+  } finally { cli.run = orig; }
 }));

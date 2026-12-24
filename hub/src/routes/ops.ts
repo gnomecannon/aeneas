@@ -3,7 +3,8 @@ import type { Hub } from "../hub.js";
 import { StoreError } from "../store.js";
 import { ackIncident, history, opsView, runCheck } from "../monitors.js";
 import { hubBackupLines, type HubBackupLine } from "../backup.js";
-import { proposeHubBackupFix, proposeMonitorFix, removeThing, techThings } from "../tech.js";
+import { proposeHubBackupFix, proposeMonitorFix, removeThing, thingsWithSignIns } from "../tech.js";
+import { forgetSignIn } from "../machinesignin.js";
 
 /** The hub's own backup lines, read at most once a minute: every open Ops screen asks every 30 s. */
 const hubBackupCache = new WeakMap<Hub, { at: number; lines: Promise<HubBackupLine[]> }>();
@@ -19,7 +20,7 @@ function hubBackup(hub: Hub, now = Date.now()): Promise<HubBackupLine[]> {
 export function opsRoutes() {
   const r = new Hono<{ Variables: { hub: Hub } }>();
 
-  r.get("/ops", async (c) => c.json({ ...opsView(c.get("hub")), things: techThings(c.get("hub")), hub_backup: await hubBackup(c.get("hub")) }));
+  r.get("/ops", async (c) => c.json({ ...opsView(c.get("hub")), things: thingsWithSignIns(c.get("hub")), hub_backup: await hubBackup(c.get("hub")) }));
 
   /** This hub's own backup needs a look: the same kind of chat, read fresh rather than from the minute's cache. */
   r.post("/ops/hub-backup/propose", async (c) => {
@@ -31,6 +32,12 @@ export function opsRoutes() {
 
   /** Remove at the bottom of a machine's or service's page: its checks, readings and Machines entry go (tech.ts). */
   r.post("/tech/things/:name/remove", (c) => c.json(removeThing(c.get("hub"), c.req.param("name"))));
+
+  /** Forget password on a machine's page: the hub no longer keeps the password it was added with (machinesignin.ts). */
+  r.post("/tech/things/:name/forget-password", (c) => {
+    const name = c.req.param("name").trim().toLowerCase();
+    return c.json({ name, forgotten: forgetSignIn(c.get("hub"), name) });
+  });
 
   r.post("/monitors/:id/check", async (c) => c.json(await runCheck(c.get("hub"), c.req.param("id"))));
 

@@ -10,7 +10,8 @@ const OS_NAME: Record<string, string> = { linux: "Linux", macos: "macOS", window
 
 /**
  * Add machine (since 2026-11-20): an address, a user and the password once (or a password manager item). The hub signs
- * in with it, adds its own key there, checks that signing in with the key works, and keeps nothing but the key.
+ * in with it, adds its own key there, checks that signing in with the key works, and (since 1.0.44) keeps the password
+ * sealed, to put its key back by itself when the machine forgets it; the note under the form says so before Add.
  */
 export function AddMachineForm({ onAdded }: { onAdded?: (m: HubMachine) => void }) {
   const [address, setAddress] = useState("");
@@ -56,7 +57,7 @@ export function AddMachineForm({ onAdded }: { onAdded?: (m: HubMachine) => void 
         </button>
       )}
       <div className="muted small">
-        The password is used once, to put the hub's key there, and is not kept. The computer needs SSH on: on a Mac, System Settings, General, Sharing, Remote Login; on Windows, Settings, System, Optional features, OpenSSH Server; on Linux, the openssh-server package.
+        The hub signs in once with the password to put its key there, then keeps the password sealed on the hub: if this machine ever forgets the hub's key (some NAS boxes do after a restart), the hub signs in with it again, puts the key back and tells you. You can forget it on the machine's page in Tech. The computer needs SSH on: on a Mac, System Settings, General, Sharing, Remote Login; on Windows, Settings, System, Optional features, OpenSSH Server; on Linux, the openssh-server package.
       </div>
       {busy && <div className="muted small">Signing in and adding the hub's key. This takes a few seconds.</div>}
       {done && <div className="ok small" role="status">{done}</div>}

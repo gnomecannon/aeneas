@@ -5,6 +5,7 @@ import type { Connections } from "./imports/connections.js";
 import { inboxOn, receiptsOn } from "./imports/icloud.js";
 import { signInEnded } from "./imports/gmail.js";
 import { errCode } from "./logsafe.js";
+import { passwordManagerName, passwordManagerSignedOutSince } from "./secrets.js";
 
 /**
  * Connections that broke after setup (since 2026-11-27). A mailbox whose password was revoked, an Atlassian sign-in
@@ -16,9 +17,9 @@ import { errCode } from "./logsafe.js";
  * `FAILING_MS` (one network blip, or a service down for an hour, is not listed: the hub tries again by itself).
  */
 export interface ConnectionProblem {
-  /** Stable per connection: `account:<key>`, `calendar:<address>`, `google:<address>`, `atlassian`, `steam`, `letterboxd`. */
+  /** Stable per connection: `account:<key>`, `calendar:<address>`, `google:<address>`, `atlassian`, `steam`, `letterboxd`, `password-manager`. */
   id: string;
-  /** The service as people say it: iCloud, Gmail, the mail server's name, Google, Confluence, Steam, Letterboxd. */
+  /** The service as people say it: iCloud, Gmail, the mail server's name, Google, Confluence, Steam, Letterboxd, LastPass. */
   service: string;
   /** What broke, in a short line ("iCloud stopped signing in for you@icloud.com"). */
   title: string;
@@ -102,6 +103,18 @@ export function connectionProblems(hub: Pick<Hub, "connections" | "modules">, no
     } else if (failing(s.last_error, s.failing_since, now)) {
       out.push({ id: "steam", service: "Steam", title: "Steam stopped updating your games", detail: s.last_error!, fix: "connections", button: "Open", affects: ["games"], since: s.failing_since ?? null });
     }
+  }
+  // The hub's password manager signed out (LastPass on every restart of the hub's machine): commands and instant
+  // actions that use one of its items wait until the owner signs in again (secrets.ts, since 1.0.44).
+  const pm = c.password_manager;
+  const pmSince = pm && pm.provider !== "keepass" ? passwordManagerSignedOutSince(hub.connections) : null;
+  if (pm && pmSince) {
+    const pmName = passwordManagerName(pm.provider);
+    out.push({
+      id: "password-manager", service: pmName, title: `The hub's ${pmName} is signed out`,
+      detail: "Commands and instant actions that use a saved password wait until you sign in again.",
+      fix: "connections", button: "Sign in", affects: [], since: pmSince,
+    });
   }
   const l = c.letterboxd;
   if (on("films") && l?.username && failing(l.last_error, l.failing_since, now)) {

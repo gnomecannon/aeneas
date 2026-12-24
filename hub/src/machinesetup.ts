@@ -8,20 +8,32 @@ import type { Hub } from "./hub.js";
 import { StoreError } from "./store.js";
 import { readMachines, writeMachines, type HostFileEntry, type HostOs } from "./ai/hosts.js";
 import { clearRemoved } from "./machineinfo.js";
+import { keepSignIn } from "./machinesignin.js";
+import { errCode } from "./logsafe.js";
 
 /**
  * Add machine sets up the hub's access itself (Tech, since 2026-11-20), so nobody has to copy SSH keys by hand:
  * 1. the hub's own key: the hub machine's default SSH key, made (ed25519, no passphrase) when there is none;
- * 2. one sign-in with the password the owner typed (or a password manager item), never written anywhere: it puts the
+ * 2. one sign-in with the password the owner typed (or a password manager item), never logged: it puts the
  *    hub's key in the account's authorized keys (Linux, Mac, a NAS, or Windows' OpenSSH, administrators' file for an
  *    administrator) and reads what the machine is called;
  * 3. the machine's host key is kept in known_hosts as it was seen at that sign-in;
  * 4. a sign-in with the key alone, as every later reading and command signs in; only then is the machine added.
+ * 5. since 1.0.44, the password is kept sealed with the hub's other sign-ins (machinesignin.ts), so the hub can sign in
+ *    again by itself and put its key back when the machine forgets it (a QNAP does after every restart); the apps say
+ *    so beside the password, and Forget password on the machine's page takes it away.
  * Only port 22. Nothing is changed on the machine except the one line in its authorized keys.
  */
 
-/** `port` is for tests; the apps and the assistant always use 22. */
-export interface SetupInput { address: string; user: string; password: string; name?: string; port?: number }
+/**
+ * `port` is for tests; the apps and the assistant always use 22. `item`: the password manager item the password came
+ * from, kept with it. `trusted`: the host keys (`type base64`) the machine must show before the password is sent,
+ * for the hub's own sign in with a kept password; none: the first sign in, which keeps the key it is shown.
+ */
+export interface SetupInput { address: string; user: string; password: string; name?: string; port?: number; item?: string; trusted?: string[] }
+
+/** The machine showed a host key other than the one kept when it was added, so the password was not sent. */
+export const IDENTITY_CHANGED = "it no longer shows the identity (SSH host key) it had when it was added, so the hub did not send it the password";
 export interface SetupResult { machine: HostFileEntry; created: boolean }
 
 const ADDRESS = /^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,62}[A-Za-z0-9])?)(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,62}[A-Za-z0-9])?)*$|^\d{1,3}(?:\.\d{1,3}){3}$/;
@@ -102,6 +114,30 @@ function hubKeyFile(): string | null {
   return null;
 }
 
+/** The host keys known_hosts holds for an address, as `type base64` (hashed entries too: ssh-keygen finds them). */
+export async function knownHostKeys(address: string, port = 22, file = path.join(SSH_DIR(), "known_hosts")): Promise<string[]> {
+  if (!fs.existsSync(file)) return [];
+  const r = await run("ssh-keygen", ["-F", port === 22 ? address : `[${address}]:${port}`, "-f", file]);
+  if (r.code !== 0) return [];
+  return [...new Set(r.out.split(/\r?\n/).filter((l) => l.trim() && !l.startsWith("#")).map((l) => l.trim().split(/\s+/)).filter((f) => f.length >= 3).map((f) => `${f[1]} ${f[2]}`))];
+}
+
+/** The host key algorithms that show these keys (`type base64`): an RSA key is signed with SHA-2 or, on old machines, SHA-1. */
+export function hostKeyAlgorithms(keys: string[]): string[] {
+  const out = new Set<string>();
+  for (const k of keys) {
+    const type = k.split(" ")[0];
+    if (type === "ssh-rsa") { out.add("rsa-sha2-512"); out.add("rsa-sha2-256"); out.add("ssh-rsa"); }
+    else if (/^(ssh-ed25519|ecdsa-sha2-nistp(256|384|521))$/.test(type)) out.add(type);
+  }
+  return [...out];
+}
+
+/** A key blob as `type base64`, the form `knownHostKeys` gives. */
+export function hostKeyId(blob: Buffer): string {
+  return knownHostsLine("x", blob).split(" ").slice(1).join(" ");
+}
+
 /** Keep the host key as seen, unless known_hosts already has one for that address (then ssh checks it as usual). */
 async function rememberHostKey(address: string, blob: Buffer, port: number): Promise<void> {
   const file = path.join(SSH_DIR(), "known_hosts");
@@ -113,11 +149,16 @@ async function rememberHostKey(address: string, blob: Buffer, port: number): Pro
   fs.appendFileSync(file, `${knownHostsLine(address, blob, port)}\n`, { mode: 0o600 });
 }
 
-/** One sign-in with a password: runs the command and returns its output. The password is only in this call. */
-function withPassword(address: string, port: number, user: string, password: string, command: (exec: (cmd: string) => Promise<string>) => Promise<void>): Promise<Buffer> {
+/**
+ * One sign-in with a password: runs the command and returns its output. The password is only in this call. With
+ * `trusted`, a machine showing any other host key is left before any sign-in method is tried, so the password never
+ * reaches it.
+ */
+function withPassword(address: string, port: number, user: string, password: string, command: (exec: (cmd: string) => Promise<string>) => Promise<void>, trusted?: string[]): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const c = new Client();
     let hostKey: Buffer | null = null;
+    let denied = false;
     let settled = false;
     const finish = (e?: Error) => { if (settled) return; settled = true; c.end(); if (e) reject(e); else resolve(hostKey!); };
     const exec = (cmd: string) => new Promise<string>((res, rej) => {
@@ -145,11 +186,20 @@ function withPassword(address: string, port: number, user: string, password: str
     };
     c.on("ready", () => { command(exec).then(() => finish(), (e: Error) => finish(e)); });
     c.on("error", (e: Error & { level?: string }) => finish(
-      e.level !== "client-authentication" ? new StoreError(502, `could not sign in to ${address}: ${e.message.slice(0, 120)}`)
+      denied ? new StoreError(409, `${address}: ${IDENTITY_CHANGED}`)
+        : e.level !== "client-authentication" ? new StoreError(502, `could not sign in to ${address}: ${e.message.slice(0, 120)}`)
         : keysOnly ? new StoreError(409, `${address} takes no passwords for SSH sign-in, only keys. Put the hub's key in that account's authorized keys yourself, then add it under "The hub can already sign in to it", which shows the key.`)
           : new StoreError(401, `${address} did not accept that user name and password`),
     ));
-    c.connect({ host: address, port, username: user, authHandler: authHandler as never, readyTimeout: TIMEOUT_MS, hostVerifier: (key: Buffer) => { hostKey = Buffer.from(key); return true; } });
+    const hostVerifier = (key: Buffer) => {
+      hostKey = Buffer.from(key);
+      if (trusted && !trusted.includes(hostKeyId(hostKey))) { denied = true; return false; }
+      return true;
+    };
+    // Ask only for the kinds of host key on record: ssh2 prefers ed25519, and a machine whose RSA or ECDSA key is the one
+    // known_hosts holds (what ssh itself kept) would otherwise show another key and read as a different machine.
+    const serverHostKey = trusted ? hostKeyAlgorithms(trusted) : undefined;
+    c.connect({ host: address, port, username: user, authHandler: authHandler as never, readyTimeout: TIMEOUT_MS, hostVerifier, ...(serverHostKey?.length ? { algorithms: { serverHostKey: serverHostKey as never } } : {}) });
   });
 }
 
@@ -177,7 +227,7 @@ export async function setupMachineAccess(hub: Hub, input: SetupInput): Promise<S
     const probe = (await exec("echo %OS%")).trim();
     const windows = probe === "Windows_NT";
     installed = parseInstall(await exec(windows ? windowsInstall(pub) : posixInstall(pub)));
-  });
+  }, input.trusted);
   if (!installed.ok) throw new StoreError(502, `signed in to ${address}, but the hub's key could not be added to that account`);
   await rememberHostKey(address, hostKey, port);
   const dest = `${user}@${address}`;
@@ -185,7 +235,10 @@ export async function setupMachineAccess(hub: Hub, input: SetupInput): Promise<S
     throw new StoreError(502, `the hub's key was added on ${address}, but signing in with it did not work (the SSH server may not allow keys for this account)`);
   }
   const wanted = (input.name ?? "").trim().toLowerCase();
-  return addMachine(hub, dest, /^[a-z0-9][a-z0-9._-]{0,62}$/.test(wanted) ? wanted : installed.host || address.split(".")[0].replace(/[^a-z0-9-]/g, "") || "machine", installed.os);
+  const out = addMachine(hub, dest, /^[a-z0-9][a-z0-9._-]{0,62}$/.test(wanted) ? wanted : installed.host || address.split(".")[0].replace(/[^a-z0-9-]/g, "") || "machine", installed.os);
+  // Kept for the hub's own sign in when this machine forgets its key; a failure to keep it is not a failed setup.
+  try { keepSignIn(hub, out.machine.name, dest, input.password, input.item); } catch (e) { console.error(`[machines] a machine's password was not kept: ${errCode(e)}`); }
+  return out;
 }
 
 /** Add the machine once signing in with the key worked: the same account again updates it, a taken name gets -2. */

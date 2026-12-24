@@ -13,6 +13,11 @@ import type { Hub } from "./hub.js";
  * - `read_error`, `read_error_since`: why the hub's last reading of a machine it signs in to got nothing (ssh's own last
  *   line), and since when it has failed; null again once a reading comes. Readings that stop otherwise only go stale,
  *   and nobody could tell a machine that was away from one that refused the hub's key (a NAS, 2026-11-26).
+ * - `sign_in_tried_at`, `sign_in_repaired_at`, `sign_in_refused_at`, `sign_in_failed`, `sign_in_told_at`: the hub's
+ *   own sign in with the password it keeps for a machine that turned its key away (machinesignin.ts, since 1.0.44):
+ *   when it last tried (once an hour at most), when it last put its key back, when that password was turned away too
+ *   (no more tries until a password is saved again), why the last try did not work, and when the owner was told
+ *   about the trouble now going on (once per spell; cleared when a reading comes).
  * - `removed_at`: the owner removed it from Tech (tech.ts removeThing, since 2026-12-21); the entry holds only this.
  *   Its history, fix notes and snippets stay but bring no card back, a Proxmox host's list of guests and its own app's
  *   reports are dropped, and the mark goes once it is added again (hosts.json, a new check, or its app turned on).
@@ -40,6 +45,11 @@ export interface MachineInfo {
   reported_at?: string;
   read_error?: string | null;
   read_error_since?: string | null;
+  sign_in_tried_at?: string | null;
+  sign_in_repaired_at?: string | null;
+  sign_in_refused_at?: string | null;
+  sign_in_failed?: string | null;
+  sign_in_told_at?: string | null;
   removed_at?: string;
 }
 
@@ -138,7 +148,9 @@ export function readTroubleLine(info: MachineInfo | undefined, host: string): st
   const since = info.read_error_since ? ` since ${new Date(info.read_error_since).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}` : "";
   const said = `"${info.read_error.slice(0, 160)}"`;
   if (KEY_REFUSED.test(info.read_error)) {
-    return `The hub has not been able to sign in to ${host}${since}: it refuses the hub's SSH key (${said}). Commands on ${host} fail the same way, so do not send any. ` +
+    const own = info.sign_in_refused_at ? ` The password the hub keeps for ${host} was turned away too, so the hub stopped trying it.`
+      : info.sign_in_failed ? ` The hub's own sign in with the password it keeps for ${host} did not work: ${info.sign_in_failed}.` : "";
+    return `The hub has not been able to sign in to ${host}${since}: it refuses the hub's SSH key (${said}). Commands on ${host} fail the same way, so do not send any.${own} ` +
       `This is the fix: add_machine with ${host}'s address and user (list_hosts) and the password manager item for that account (list_secrets); after {{owner}} approves, the hub signs in once with that password and puts its key back. ` +
       "If no item holds it, {{owner}} opens Tech, Add machine and types the password there once. A NAS (QNAP, Synology) can refuse a key that is still in place, when the link to its home folders goes missing; a password sign in brings it back, and add_machine does one.";
   }

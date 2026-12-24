@@ -192,6 +192,42 @@ export function ConnectionBanner() {
   );
 }
 
+/**
+ * The hub's own sign in to a machine (`notify` of kind `machine`, since 1.0.44): it put its key back on a machine that
+ * forgot it, with the password it keeps, or it cannot sign in there. The whole message, and the machine's page.
+ */
+export function MachineBanner() {
+  const [n, setN] = useState<NotifyEvent | null>(null);
+  useEffect(
+    () =>
+      engine.onNotify((ev: NotifyEvent) => {
+        if (ev.kind !== "machine" || !ev.name) return;
+        setN(ev);
+        void notify(ev.name, ev.title, `/hosts/${encodeURIComponent(ev.name)}`);
+      }),
+    [],
+  );
+  useEscape(useCallback(() => setN(null), []));
+  if (!n) return null;
+  const open = () => {
+    setN(null);
+    go(`/hosts/${encodeURIComponent(n.name!)}`);
+  };
+  return (
+    <div className={`banner ${n.state === "repaired" ? "" : "sensor"}`} role="status">
+      <div className="grow">
+        <strong>{n.title}</strong>
+      </div>
+      <button className="small primary" onClick={open}>
+        Open {n.name}
+      </button>
+      <button className="small" onClick={() => setN(null)} aria-label="Dismiss the machine alert">
+        Dismiss
+      </button>
+    </div>
+  );
+}
+
 /** Digest toast: the first digest line and a link to Today; a native notification under Tauri. */
 export function DigestToast() {
   const [line, setLine] = useState<string | null>(null);

@@ -12,6 +12,7 @@ import { personalize } from "./profile.js";
 import { errCode } from "./logsafe.js";
 import { clearRemoved, foldMachineInfo, markRemoved, readMachineInfo, readMachineInfoFile, readTroubleLine, removedNames, type Category } from "./machineinfo.js";
 import { STORAGE_COPY_RECORD, type HubBackupLine } from "./backup.js";
+import { forgetSignIn, keptSignInNames, signInTrouble } from "./machinesignin.js";
 
 /**
  * Tech (Module 4 and 6, since 2026-11-19): every check and reading belongs to one thing, so the apps show one card
@@ -53,6 +54,11 @@ export interface Thing {
   purpose?: string;
   /** A computer its own Aeneas app reports (PUT /devices/me/computer), which the hub does not sign in to. */
   reports_itself?: boolean;
+  /** The hub keeps the password it was added with, sealed, to sign in by itself when it forgets the hub's key (machinesignin.ts). Only in `GET /ops`. */
+  saved_sign_in?: boolean;
+  /** Why the hub cannot sign in to it now, and what fixes it, in a sentence; since when. Only in `GET /ops`. */
+  sign_in_trouble?: string;
+  sign_in_trouble_since?: string;
 }
 
 const IPV4 = /^\d{1,3}(\.\d{1,3}){3}$/;
@@ -180,7 +186,25 @@ export function removeThing(hub: Hub, raw: string, now: Date = new Date()): { na
     if (own.has(String(s.fields.name)) && !s.deleted_at) { hub.store.patch(s.id, { deleted_at: at }); readings++; }
   }
   markRemoved(hub, name, at);
+  // The password kept for the hub's own sign in goes with it.
+  try { forgetSignIn(hub, name); } catch (e) { console.error(`[tech] a kept password was not forgotten: ${errCode(e)}`); }
   return { name, checks, readings, machine };
+}
+
+/** The things as `GET /ops` gives them: with whether the hub keeps each machine's password, and why it cannot sign in. */
+export function thingsWithSignIns(hub: Pick<Hub, "cfg" | "store" | "connections">, things: Thing[] = techThings(hub)): Thing[] {
+  const kept = keptSignInNames(hub);
+  const info = readMachineInfoFile(hub.cfg.dataDir);
+  return things.map((t) => {
+    if (t.kind !== "machine" || !t.reachable) return t;
+    const i = info[t.name];
+    const trouble = t.hub ? "" : signInTrouble(t.label, i, kept.has(t.name));
+    return {
+      ...t,
+      ...(kept.has(t.name) ? { saved_sign_in: true } : {}),
+      ...(trouble ? { sign_in_trouble: trouble, ...(i?.read_error_since ? { sign_in_trouble_since: i.read_error_since } : {}) } : {}),
+    };
+  });
 }
 
 /** A check made (or brought back) for a machine removed from Tech adds it again. */

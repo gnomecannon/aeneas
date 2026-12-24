@@ -96,4 +96,14 @@ final class AlertNoticeTests: XCTestCase {
         XCTAssertEqual(s.state, "high")
         XCTAssertEqual(s.title, "7 high")
     }
+
+    func testTheHubsOwnSignInToAMachineNamesTheMachineOverWhatItDid() {
+        let what = "nas turned the hub's key away, as some NAS boxes do after a restart. The hub signed in with the password it keeps for nas and put its key back."
+        let a = AlertNotice(NotifyEvent(kind: "machine", id: "machine:nas:repaired:2026-12-20T10:00:00.000Z", title: what, at: "2026-12-20T10:00:00.000Z", name: "nas", state: "repaired"))
+        XCTAssertEqual(a.title, "nas")
+        XCTAssertEqual(a.body, what)
+        XCTAssertEqual(a.url, AlertNotice.opsURL)
+        XCTAssertEqual(a.thread, "machine")
+        XCTAssertEqual(a.id, "alert|machine|machine:nas:repaired:2026-12-20T10:00:00.000Z")
+    }
 }

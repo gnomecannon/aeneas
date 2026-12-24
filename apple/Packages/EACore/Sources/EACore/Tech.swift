@@ -70,20 +70,28 @@ public struct TechThing: Codable, Equatable, Hashable, Identifiable, Sendable {
     /// A computer its own Aeneas app reports (PUT /devices/me/computer): the hub has its readings through the app and
     /// does not sign in to it.
     public var reports_itself: Bool
+    /// The hub keeps the password it was added with, sealed, to sign in by itself when the machine forgets the hub's key
+    /// (since 1.0.44).
+    public var saved_sign_in: Bool
+    /// Why the hub cannot sign in to it now, and what fixes it, in a sentence; since when.
+    public var sign_in_trouble: String?
+    public var sign_in_trouble_since: String?
     public var id: String { name }
 
     public init(name: String, label: String? = nil, kind: ThingKind, monitors: [String] = [], sensors: [String] = [],
                 reachable: Bool = false, os: String? = nil, hub: Bool = false, os_name: String? = nil,
                 category: DeviceCategory? = nil, model: String? = nil, vm_of: String? = nil, vm_state: String? = nil, purpose: String? = nil,
-                reports_itself: Bool = false) {
+                reports_itself: Bool = false, saved_sign_in: Bool = false, sign_in_trouble: String? = nil, sign_in_trouble_since: String? = nil) {
         self.name = name; self.label = label ?? name; self.kind = kind; self.monitors = monitors; self.sensors = sensors
         self.reachable = reachable; self.os = os; self.hub = hub; self.os_name = os_name
         self.category = category; self.model = model; self.vm_of = vm_of; self.vm_state = vm_state; self.purpose = purpose
         self.reports_itself = reports_itself
+        self.saved_sign_in = saved_sign_in; self.sign_in_trouble = sign_in_trouble; self.sign_in_trouble_since = sign_in_trouble_since
     }
 
     enum CodingKeys: String, CodingKey {
         case name, label, kind, monitors, sensors, reachable, os, hub, os_name, category, model, vm_of, vm_state, purpose, reports_itself
+        case saved_sign_in, sign_in_trouble, sign_in_trouble_since
     }
 
     public init(from decoder: Decoder) throws {
@@ -106,6 +114,9 @@ public struct TechThing: Codable, Equatable, Hashable, Identifiable, Sendable {
         vm_state = vm_of == nil ? nil : text(.vm_state)
         purpose = text(.purpose)
         reports_itself = (try? c.decodeIfPresent(Bool.self, forKey: .reports_itself)) ?? false
+        saved_sign_in = (try? c.decodeIfPresent(Bool.self, forKey: .saved_sign_in)) ?? false
+        sign_in_trouble = text(.sign_in_trouble)
+        sign_in_trouble_since = text(.sign_in_trouble_since)
     }
 }
 
@@ -226,8 +237,10 @@ public enum Tech {
         let down = ms.filter(isDown).count
         let alerts = ss.filter { alerting($0, now: now) }.count
         let backup = t.hub && hubBackup.contains { !$0.ok }
-        if down > 0 || alerts > 0 || backup {
-            let parts = [down > 0 ? "\(down) down" : "", alerts > 0 ? "\(alerts) alert\(alerts == 1 ? "" : "s")" : "", backup ? "backup needs a look" : ""].filter { !$0.isEmpty }
+        // The hub cannot sign in to it, so its readings stopped coming (a NAS that forgot the hub's key).
+        let signIn = t.sign_in_trouble != nil
+        if down > 0 || alerts > 0 || backup || signIn {
+            let parts = [signIn ? "can't sign in" : "", down > 0 ? "\(down) down" : "", alerts > 0 ? "\(alerts) alert\(alerts == 1 ? "" : "s")" : "", backup ? "backup needs a look" : ""].filter { !$0.isEmpty }
             return TechStatus(tone: .danger, label: parts.joined(separator: ", "))
         }
         if ms.isEmpty && ss.isEmpty { return TechStatus(tone: .muted, label: t.reachable ? "no readings yet" : "nothing checked") }
@@ -262,7 +275,7 @@ public enum Tech {
         let down = t.monitors.filter { id in monitors[id].map { isOn($0) && isDown($0) } ?? false }
         let alerts = t.sensors.contains { n in sensors[n].map { alerting($0, now: now) } ?? false }
         let backup = t.hub && hubBackup.contains { !$0.ok }
-        return !down.isEmpty && !alerts && !backup && down.allSatisfy(acknowledged.contains) ? TechStatus(tone: .muted, label: "acknowledged") : s
+        return !down.isEmpty && !alerts && !backup && t.sign_in_trouble == nil && down.allSatisfy(acknowledged.contains) ? TechStatus(tone: .muted, label: "acknowledged") : s
     }
 
     /// Remove at the bottom of a machine's or service's page (since 2026-12-21; the hub's removeThing): not for the
@@ -277,17 +290,28 @@ public enum Tech {
         public var note: String
     }
 
-    public static func removeWords(label: String, reachable: Bool, reportsItself: Bool, checks: Int, readings: Int) -> RemoveWords {
+    public static func removeWords(label: String, reachable: Bool, reportsItself: Bool, checks: Int, readings: Int, savedSignIn: Bool = false) -> RemoveWords {
         // "Its check", but "Its 3 checks and 1 reading".
         func count(_ n: Int, _ one: String) -> String { n == 1 && !(checks > 0 && readings > 0) ? one : "\(n) \(one)\(n == 1 ? "" : "s")" }
         let parts = [checks > 0 ? count(checks, "check") : "", readings > 0 ? count(readings, "reading") : ""].filter { !$0.isEmpty }
         let goes = parts.isEmpty ? "" : "Its \(parts.joined(separator: " and ")) \(checks + readings == 1 ? "is" : "are") deleted."
-        let stops = reachable ? "The hub stops reading it, and the assistant can no longer run commands there."
+        let stops = reachable ? "The hub stops reading it, and the assistant can no longer run commands there.\(savedSignIn ? " The password the hub keeps for it is forgotten." : "")"
             : reportsItself ? "Its Aeneas app stops sending readings until you turn that on again there." : ""
         let stays = "Its history, fix notes and snippets stay, and show again if you add it back."
         return RemoveWords(button: "Remove \(label)", question: "Remove \(label) from Tech?",
                            detail: [goes, stops, stays].filter { !$0.isEmpty }.joined(separator: " "),
                            note: "Takes \(label) off Tech with its checks and readings. Its history, fix notes and snippets stay.")
+    }
+
+    /// The line on a machine's page about the password the hub keeps for it (since 1.0.44; the web's signInLine, word for
+    /// word), or nil for a machine the hub does not sign in to with a password.
+    public static func signInLine(_ t: TechThing) -> String? {
+        guard t.kind == .machine, t.reachable, !t.hub else { return nil }
+        // The trouble line above it already says no password is kept, and how to fix that.
+        if t.sign_in_trouble != nil && !t.saved_sign_in { return nil }
+        return t.saved_sign_in
+            ? "The hub keeps the password you added \(t.label) with, sealed on the hub. If \(t.label) forgets the hub's key (some NAS boxes do after a restart), the hub signs in with it, puts the key back and tells you."
+            : "The hub keeps no password for \(t.label). If \(t.label) forgets the hub's key, the hub tells you, and adding it again in Add machine fixes it."
     }
 
     /// "3 checks", "1 of 3 checks down", "backup ok": a card's one line about its checks.
@@ -453,6 +477,12 @@ public enum Tech {
                 : state == .low ? s.number("min").map { "alerts below \(number($0))\(unitText)" } : nil
             out.append(TechLook(key: "sensor-\(name)", thing: t?.name ?? "", title: title, detail: bound, monitorId: nil, incident: nil,
                                 sensor: name, acknowledged: false, severity: .minor))
+        }
+        // A machine the hub cannot sign in to (since 1.0.44): its readings stopped, and the sentence says what fixes it.
+        for t in things {
+            guard let trouble = t.sign_in_trouble else { continue }
+            out.append(TechLook(key: "signin-\(t.name)", thing: t.name, title: "Can't sign in to \(t.label)", detail: trouble,
+                                monitorId: nil, incident: nil, sensor: nil, acknowledged: false, severity: .major))
         }
         let bad = hubBackup.filter { !$0.ok }
         if !bad.isEmpty {

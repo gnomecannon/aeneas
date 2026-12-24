@@ -294,6 +294,14 @@ extension HubClient {
         return try await post("tech/things/\(n)/remove", [String: String](), as: RemovedThing.self)
     }
 
+    /// `POST /tech/things/:name/forget-password` (since 1.0.44): Forget password on a machine's page. The hub no longer
+    /// keeps the password the machine was added with, so it cannot put its key back by itself. 404 from an older hub.
+    public func forgetMachinePassword(name: String) async throws {
+        struct R: Decodable { var forgotten: Bool? }
+        let n = name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? name
+        _ = try await post("tech/things/\(n)/forget-password", [String: String](), as: R.self)
+    }
+
     /// `GET /setup` `password_manager`: whether a password manager is linked, so Add machine can offer an item instead
     /// of a password.
     public func passwordManagerLinked() async throws -> Bool {
