@@ -159,13 +159,18 @@ test("connections: Today, Week, Settings and Mail get the problems with what the
 test("connections: the hub's LastPass signed out (as on every restart) is one of Needs you until it is signed in again", withHub(async (t) => {
   const orig = cli.run;
   let signedIn = false;
+  // The sign-in is matched first: a hub run by systemd wraps it in a `command -v systemd-run` test (lpassLogin).
   cli.run = async (_host, command, input) => {
+    if (/lpass login/.test(command)) { signedIn = input === "hunter22\n"; return { code: signedIn ? 0 : 1, out: "" }; }
+    if (/lpass status/.test(command)) return signedIn ? { code: 0, out: "Logged in as jamie@example.com." } : { code: 1, out: "Not logged in." };
     if (/command -v lpass/.test(command)) return { code: 0, out: "/usr/bin/lpass" };
     if (/command -v/.test(command)) return { code: 1, out: "" };
-    if (/lpass status/.test(command)) return signedIn ? { code: 0, out: "Logged in as jamie@example.com." } : { code: 1, out: "Not logged in." };
-    if (/lpass login/.test(command)) { signedIn = input === "hunter22\n"; return { code: signedIn ? 0 : 1, out: "" }; }
     return { code: 1, out: "unknown" };
   };
+  // Run as a systemd service, like a Linux hub (and GitHub's test machine), wherever the test runs.
+  const env = { INVOCATION_ID: process.env.INVOCATION_ID, XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR };
+  process.env.INVOCATION_ID = "test";
+  process.env.XDG_RUNTIME_DIR = t.dir;
   try {
     fs.writeFileSync(path.join(t.dir, "hosts.json"), JSON.stringify([{ name: "core", local: true }]));
     t.hub.cfg.hostsFile = path.join(t.dir, "hosts.json");
@@ -185,5 +190,8 @@ test("connections: the hub's LastPass signed out (as on every restart) is one of
     signedIn = false;
     await lookAtPasswordManager(t.hub);
     assert.deepEqual(ids(connectionProblems(t.hub)), []);
-  } finally { cli.run = orig; }
+  } finally {
+    cli.run = orig;
+    for (const [k, v] of Object.entries(env)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  }
 }));
