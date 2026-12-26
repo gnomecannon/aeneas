@@ -20,6 +20,8 @@ export type BackupJobState = {
   last_run?: string;
   max_hours: number;
   error?: string;
+  /** About the latest run and no failure: links in the backed-up folders that lead outside the backup. */
+  note?: string;
 };
 
 export type MonitorF = {
@@ -247,8 +249,16 @@ export function agoWords(iso: string, now: Date = new Date()): string {
   return h < 48 ? `${Math.round(h)} h ago` : `${Math.round(h / 24)} days ago`;
 }
 
-/** A backup job's line on its machine's card: the job, a tone, what to say, and the exact time it is about. */
-export function jobLine(job: BackupJobState, now: Date = new Date()): { label: string; tone: Tone; text: string; at?: string } {
+/**
+ * A backup job's line on its machine's card: the job, a tone, what to say, the exact time it is about, and the hub's
+ * note on the latest run (links that lead outside the backup), shown under it whatever the tone.
+ */
+export function jobLine(job: BackupJobState, now: Date = new Date()): { label: string; tone: Tone; text: string; at?: string; note?: string } {
+  const line = jobLineText(job, now);
+  return job.note ? { ...line, note: job.note } : line;
+}
+
+function jobLineText(job: BackupJobState, now: Date): { label: string; tone: Tone; text: string; at?: string } {
   // A machine away keeps its last read: a job fine then can be past its limit now.
   const over = job.state === "ok" && !!job.last_good && now.getTime() - Date.parse(job.last_good) > job.max_hours * 3600_000;
   const j: BackupJobState = over ? { ...job, state: "stale" } : job;

@@ -210,7 +210,7 @@ describe("the hub's own sign in to a machine (1.0.44)", () => {
   });
   it("the machine's page says whether the hub keeps its password, and Remove says it is forgotten", () => {
     expect(signInLine({ ...nas, saved_sign_in: true })).toBe("The hub keeps the password you added nas with, sealed on the hub. If nas forgets the hub's key (some NAS boxes do after a restart), the hub signs in with it, puts the key back and tells you.");
-    expect(signInLine(nas)).toBe("The hub keeps no password for nas. If nas forgets the hub's key, the hub tells you, and adding it again in Add machine fixes it.");
+    expect(signInLine(nas)).toBe("The hub keeps no password for nas. If nas forgets the hub's key, the hub tells you what puts it back.");
     expect(signInLine({ ...nas, hub: true })).toBeNull();
     expect(signInLine({ ...nas, reachable: false })).toBeNull();
     expect(signInLine({ ...nas, sign_in_trouble: trouble }), "the trouble line says it already").toBeNull();

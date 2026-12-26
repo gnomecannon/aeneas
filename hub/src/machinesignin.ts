@@ -1,7 +1,7 @@
 import type { Hub } from "./hub.js";
 import type { Host } from "./ai/hosts.js";
 import { StoreError } from "./store.js";
-import { KEY_REFUSED, readMachineInfo, updateMachineInfo, type MachineInfo } from "./machineinfo.js";
+import { KEY_REFUSED, readMachineInfo, takesKeysOnly, updateMachineInfo, type MachineInfo } from "./machineinfo.js";
 import { IDENTITY_CHANGED, knownHostKeys, setupMachineAccess, type SetupInput, type SetupResult } from "./machinesetup.js";
 import { secretValue } from "./secrets.js";
 import { errCode } from "./logsafe.js";
@@ -85,6 +85,19 @@ export function signInError(error: string | null | undefined): boolean {
   return !!error && (KEY_REFUSED.test(error) || HOST_KEY_CHANGED.test(error));
 }
 
+export { takesKeysOnly };
+
+/**
+ * What puts the hub's key back on a machine that takes keys only: on Windows, the Aeneas app's own button (it adds the
+ * key from that computer, with no password); anywhere, the key by hand, which Add machine shows.
+ */
+function keysOnlyFix(name: string, os: string | undefined): string {
+  const byHand = "put the hub's key back in that account's authorized keys by hand: Add machine shows it under The hub can already sign in to it.";
+  return os === "windows"
+    ? `On ${name}, open Aeneas, Settings, This computer, and press Let the hub sign in to this computer. Without Aeneas there, ${byHand}`
+    : `${byHand.charAt(0).toUpperCase()}${byHand.slice(1)}`;
+}
+
 /**
  * The line Tech shows for a machine the hub cannot sign in to, and the alert's words: what is wrong and what fixes it.
  * Empty while the hub signs in (or the machine is only away).
@@ -93,6 +106,9 @@ export function signInTrouble(name: string, info: MachineInfo | undefined, kept:
   if (!info || !signInError(info.read_error)) return "";
   if (HOST_KEY_CHANGED.test(info.read_error!)) {
     return `The hub can't sign in to ${name}: it no longer shows the identity (SSH host key) it had when it was added, so the hub stopped signing in. If you reinstalled it, add it again in Tech, Add machine.`;
+  }
+  if (takesKeysOnly(info.read_error)) {
+    return `The hub can't sign in to ${name}: it turns the hub's key away and takes no passwords, so the hub can't put its key back by itself. ${keysOnlyFix(name, info.os)}`;
   }
   if (!kept) return `The hub can't sign in to ${name}: it turns the hub's key away. Add it again in Tech, Add machine, with its password. The hub then keeps the password sealed and fixes this by itself next time.`;
   if (info.sign_in_refused_at) return `The hub can't sign in to ${name}: it turns away the hub's key and the password the hub keeps for it. Add it again in Tech, Add machine, with its new password.`;
@@ -104,7 +120,7 @@ export function signInTrouble(name: string, info: MachineInfo | undefined, kept:
 }
 
 /** What the hub did when a machine turned its key away. */
-export type RepairOutcome = "repaired" | "no_password" | "refused" | "failed" | "waiting" | "not_needed";
+export type RepairOutcome = "repaired" | "no_password" | "keys_only" | "refused" | "failed" | "waiting" | "not_needed";
 
 type Setup = (hub: Hub, input: SetupInput) => Promise<SetupResult>;
 type ReadItem = (hub: Hub, item: string) => Promise<string>;
@@ -143,6 +159,8 @@ export async function repairSignIn(hub: Hub, host: Pick<Host, "name" | "target" 
   const kept = keptSignIn(hub, name);
   // A changed identity is never answered with the password.
   if (HOST_KEY_CHANGED.test(error)) { tellTrouble(hub, name, !!kept, at); return "failed"; }
+  // Nor is a machine that takes keys only: no password would be accepted, so none is sent.
+  if (takesKeysOnly(error)) { tellTrouble(hub, name, !!kept, at); return "keys_only"; }
   if (!kept) { tellTrouble(hub, name, false, at); return "no_password"; }
   const info = readMachineInfo(hub)[key(name)];
   if (info?.sign_in_refused_at) { tellTrouble(hub, name, true, at); return "refused"; }

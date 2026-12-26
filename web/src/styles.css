@@ -1099,7 +1099,8 @@ details.music-project h3 { margin-top: 6px; }
 .mon-stats { display: flex; gap: 4px 12px; flex-wrap: wrap; font-size: 13px; color: var(--text-2); margin-top: 6px; }
 .job-lines { margin: 8px 0 0; display: grid; gap: 4px; font-size: 13px; }
 .job-lines li { display: grid; grid-template-columns: auto 92px 1fr; gap: 8px; align-items: baseline; min-width: 0; }
-.job-lines li > span:last-child { overflow-wrap: anywhere; }
+.job-lines li > span:last-of-type { overflow-wrap: anywhere; }
+.job-lines .job-note { grid-column: 3; }
 .job-lines .dot { align-self: center; }
 .job-label { color: var(--text-2); }
 .inc-strip { margin-top: 10px; border-left: 4px solid var(--danger); background: var(--surface-2); border-radius: var(--radius); padding: 8px 10px; }

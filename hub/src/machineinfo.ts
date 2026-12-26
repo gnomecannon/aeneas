@@ -112,6 +112,22 @@ export function markRemoved(hub: Hub, name: string, at: string): void {
   write(hub, all);
 }
 
+/**
+ * A guest its Proxmox host no longer lists (destroyed or moved away): what the host said of it goes (`vm_of`,
+ * `vm_state` and the OS its guest agent gave); anything learned elsewhere stays. Returns whether it had an entry.
+ */
+export function forgetGuest(hub: Hub, name: string): boolean {
+  const all = readMachineInfo(hub);
+  const k = key(name);
+  const was = all[k];
+  if (!was?.vm_of) return false;
+  const { vm_of: _of, vm_state: _state, os: _os, os_at: _at, ...rest } = was;
+  if (Object.keys(rest).length) all[k] = rest;
+  else delete all[k];
+  write(hub, all);
+  return true;
+}
+
 /** The names removed from Tech. */
 export function removedNames(dataDir: string): Set<string> {
   return new Set(Object.entries(readMachineInfoFile(dataDir)).filter(([, i]) => !!i.removed_at).map(([n]) => n));
@@ -140,6 +156,18 @@ export function setMachineOs(hub: Hub, name: string, os: string, at: string): vo
 export const KEY_REFUSED = /permission denied \((?:publickey|[^)]*publickey)|too many authentication failures|no supported authentication methods/i;
 
 /**
+ * ssh's refusal names the sign in methods the machine still offers: "Permission denied (publickey)" alone is a machine
+ * that takes keys only (password sign in turned off, as on a Windows computer set to keys only), so no password, kept
+ * or new, can put the hub's key back there (since 1.0.45).
+ */
+export function takesKeysOnly(error: string | null | undefined): boolean {
+  const m = /permission denied \(([^)]*)\)/i.exec(error ?? "");
+  if (!m) return false;
+  const methods = m[1].split(",").map((x) => x.trim().toLowerCase());
+  return methods.includes("publickey") && !methods.includes("password") && !methods.includes("keyboard-interactive");
+}
+
+/**
  * For the assistant: why the hub cannot read `host` now, with what fixes it when that is a refused key. Empty while
  * the hub reads it.
  */
@@ -147,6 +175,12 @@ export function readTroubleLine(info: MachineInfo | undefined, host: string): st
   if (!info?.read_error) return "";
   const since = info.read_error_since ? ` since ${new Date(info.read_error_since).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}` : "";
   const said = `"${info.read_error.slice(0, 160)}"`;
+  if (takesKeysOnly(info.read_error)) {
+    const fix = info.os === "windows"
+      ? `{{owner}} opens Aeneas on ${host}, Settings, This computer, and presses Let the hub sign in to this computer (it adds the hub's key from there, no password); without Aeneas there, the hub's key goes back into that account's authorized keys by hand (Tech, Add machine shows it under The hub can already sign in to it).`
+      : `the hub's key goes back into that account's authorized keys by hand ({{owner}} finds it in Tech, Add machine, under The hub can already sign in to it).`;
+    return `The hub has not been able to sign in to ${host}${since}: it refuses the hub's SSH key (${said}) and takes keys only, so no password helps and add_machine cannot fix it. Commands on ${host} fail the same way, so do not send any. This is the fix: ${fix}`;
+  }
   if (KEY_REFUSED.test(info.read_error)) {
     const own = info.sign_in_refused_at ? ` The password the hub keeps for ${host} was turned away too, so the hub stopped trying it.`
       : info.sign_in_failed ? ` The hub's own sign in with the password it keeps for ${host} did not work: ${info.sign_in_failed}.` : "";

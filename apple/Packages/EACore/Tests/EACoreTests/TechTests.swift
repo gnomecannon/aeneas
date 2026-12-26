@@ -315,7 +315,7 @@ final class TechTests: XCTestCase {
     func testTheMachinesPageSaysWhetherTheHubKeepsItsPassword() {
         let nas = TechThing(name: "nas", label: "nas", kind: .machine, reachable: true, saved_sign_in: true)
         XCTAssertEqual(Tech.signInLine(nas), "The hub keeps the password you added nas with, sealed on the hub. If nas forgets the hub's key (some NAS boxes do after a restart), the hub signs in with it, puts the key back and tells you.")
-        XCTAssertEqual(Tech.signInLine(TechThing(name: "nas", label: "nas", kind: .machine, reachable: true)), "The hub keeps no password for nas. If nas forgets the hub's key, the hub tells you, and adding it again in Add machine fixes it.")
+        XCTAssertEqual(Tech.signInLine(TechThing(name: "nas", label: "nas", kind: .machine, reachable: true)), "The hub keeps no password for nas. If nas forgets the hub's key, the hub tells you what puts it back.")
         XCTAssertNil(Tech.signInLine(TechThing(name: "core", label: "core", kind: .machine, reachable: true, hub: true)))
         XCTAssertNil(Tech.signInLine(TechThing(name: "nas", label: "nas", kind: .machine, reachable: true, sign_in_trouble: "x")), "the trouble line says it already")
         XCTAssertTrue(Tech.removeWords(label: "nas", reachable: true, reportsItself: false, checks: 0, readings: 0, savedSignIn: true).detail.contains("The password the hub keeps for it is forgotten."))

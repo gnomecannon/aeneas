@@ -6,7 +6,7 @@ import { sshRunner, type SshRunner } from "./backups.js";
 import { recordReading, sensorByName, stateFor } from "./sensors.js";
 import { feedStdin } from "./child.js";
 import { errCode } from "./logsafe.js";
-import { clearRemoved, readMachineInfo, removedNames, setMachineOs, updateMachineInfo } from "./machineinfo.js";
+import { clearRemoved, forgetGuest, readMachineInfo, removedNames, setMachineOs, updateMachineInfo } from "./machineinfo.js";
 import { repairSignIn, signInError, signInWorks, type RepairOutcome } from "./machinesignin.js";
 import { StoreError } from "./store.js";
 import { HOST_SCRIPTS } from "@everythingapp/shared";
@@ -274,6 +274,13 @@ export function sensorHosts(hosts: Host[]): Host[] {
 const missing = new WeakMap<Hub, Map<string, number>>();
 /** Three ticks (30 minutes): one failed `nvidia-smi` is not a missing GPU. */
 export const MISSING_TICKS = 3;
+/**
+ * A disk first seen less than this before it went missing was a mount for a while (a volume mounted for a copy, a
+ * USB stick, an ISO): its sensor goes without an alert. 2026-12-26: a volume mounted for one minute on a Proxmox host to
+ * copy an archive made a sensor at the reading that minute, which then stayed "stale" in Today and Tech.
+ */
+export const TEMPORARY_DISK_MS = 24 * 3600_000;
+const isDisk = (name: string) => /\.disk\.[^.]+\.used$/.test(name);
 
 /**
  * A machine that answers but no longer reports one of its values (a pool not imported after a reboot, a data disk
@@ -293,9 +300,49 @@ export function markMissing(hub: Hub, host: string, values: HostValue[], now: Da
     const n = (m.get(name) ?? 0) + 1;
     m.set(name, n);
     if (n < MISSING_TICKS) continue;
+    m.delete(name);
+    if (isDisk(name) && now.getTime() - Date.parse(s.created_at) < TEMPORARY_DISK_MS) {
+      hub.store.patch(s.id, { deleted_at: now.toISOString() });
+      continue;
+    }
     hub.store.patch(s.id, { state: "stale" });
     if (s.fields.alert !== false) hub.bus.emit("notify", { id: `sensor:${name}:stale:${now.toISOString()}`, kind: "sensor", title: `${name} stale: ${host} no longer reports it`, at: now.toISOString(), name, value: null, unit: String(s.fields.unit ?? ""), state: "stale" });
-    m.delete(name);
+    out.push(name);
+  }
+  return out;
+}
+
+/** Ticks in a row a guest was missing from its Proxmox host's list while the host listed others. */
+const goneGuests = new WeakMap<Hub, Map<string, number>>();
+
+/**
+ * Guests a Proxmox host no longer lists (destroyed, or moved to another host) for MISSING_TICKS in a row are
+ * forgotten with their readings, without an alert: they stayed in Tech as stopped machines whose readings went stale a
+ * week later (2026-12-26, a recovery VM destroyed after a domain was retired). Only while the host lists at least one
+ * guest: an empty list can be a listing that failed. Only the readings the host made for it go (`<guest>.cpu.used`,
+ * `.memory.used`, `.disk.<mount>.used`), and none of a machine in `keep` (one the hub reads itself). Returns the names
+ * forgotten.
+ */
+export function forgetGoneGuests(hub: Hub, host: string, guests: Guest[], keep: Set<string> = new Set()): string[] {
+  if (!guests.length) return [];
+  let m = goneGuests.get(hub);
+  if (!m) { m = new Map(); goneGuests.set(hub, m); }
+  const listed = new Set(guests.map((g) => g.name));
+  const out: string[] = [];
+  for (const [name, info] of Object.entries(readMachineInfo(hub))) {
+    const k = `${host}/${name}`;
+    if (info.vm_of !== host || listed.has(name)) { m.delete(k); continue; }
+    const n = (m.get(k) ?? 0) + 1;
+    m.set(k, n);
+    if (n < MISSING_TICKS) continue;
+    m.delete(k);
+    forgetGuest(hub, name);
+    if (!keep.has(name)) {
+      const made = (n: string) => n.startsWith(`${name}.`) && /^(?:cpu\.used|memory\.used|disk\.[^.]+\.used)$/.test(n.slice(name.length + 1));
+      for (const s of hub.store.list({ kind: "sensor", limit: 10000 })) {
+        if (s.fields.location === name && made(String(s.fields.name))) hub.store.patch(s.id, { deleted_at: new Date().toISOString() });
+      }
+    }
     out.push(name);
   }
   return out;
@@ -343,6 +390,7 @@ function readOne(hub: Hub, hosts: Host[], h: Host, r: { code: number | null; std
     if (known.has(g.name) || removed.has(g.name)) continue;
     try { updateMachineInfo(hub, g.name, { vm_of: h.name, vm_state: g.state, ...(g.os ? { os: g.os } : {}) }); } catch (e) { console.error(`[hostsensors] a guest was not kept: ${errCode(e)}`); }
   }
+  try { forgetGoneGuests(hub, h.name, guests, known); } catch (e) { console.error(`[hostsensors] a guest no longer listed was not forgotten: ${errCode(e)}`); }
   const values = own.concat(guestValues.filter((v) => !known.has(String(v.location)) && !removed.has(String(v.location))));
   const os = parseHostOs(r.stdout);
   if (os) { try { setMachineOs(hub, h.name, os, now.toISOString()); } catch (e) { console.error(`[hostsensors] a machine's OS was not kept: ${errCode(e)}`); } }

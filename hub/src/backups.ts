@@ -21,7 +21,8 @@ export interface BackupTarget { os: BackupOs; dest: string; jobs: BackupJob[]; s
 /** `cause`: the run's first specific error line from the backup tool (which file or folder), when the log has one. */
 export interface BackupEvent { at: number; kind: "start" | "ok" | "fail"; detail?: string; cause?: string }
 /** One job as read. `installed`: the machine has the job (its launchd job, scheduled task or unit, or a log of it). */
-export interface BackupReport { running: boolean; events: BackupEvent[]; exit?: string; failure?: string; installed?: boolean }
+/** `note`: something about the latest run that is no failure, for the job's line (links that lead outside the backup). */
+export interface BackupReport { running: boolean; events: BackupEvent[]; exit?: string; failure?: string; installed?: boolean; note?: string }
 /**
  * One job's result, kept on the monitor as `jobs` so the apps show each job on a line of its own: `ok`, `failed`
  * (the latest run failed), `stale` (the last good run is older than `max_hours`), `never` (no good run on record) or
@@ -35,6 +36,8 @@ export interface BackupJobState {
   last_run?: string;
   max_hours: number;
   error?: string;
+  /** About the latest run, whatever its state, and no failure: links in the backed-up folders that lead outside the backup. */
+  note?: string;
 }
 
 export const DEFAULT_MAX_HOURS = 28;
@@ -242,6 +245,25 @@ function byJob(out: string): Map<BackupJob, string> {
   return parts;
 }
 
+/**
+ * Links in the backed-up folders that lead outside every source, from the Windows wrapper's link check
+ * (`linksOutsideBackup`, `linkCheckError` in backup-status.json, since 2026-12-26). Kopia never follows a link and skips
+ * junctions without a word, so their targets are not in the backup. The data inside the sources is saved all the same:
+ * a note on the job's line, not a failure. Each new junction or socket used to fail its whole source for days.
+ */
+export function linksNote(links: unknown, checkError?: unknown): string | undefined {
+  const list = (Array.isArray(links) ? links : [])
+    .filter((l): l is { path: string; target?: unknown } => !!l && typeof l === "object" && typeof (l as { path?: unknown }).path === "string" && !!(l as { path: string }).path)
+    .map((l) => ({ path: l.path, target: typeof l.target === "string" && l.target ? l.target : "another folder" }));
+  if (list.length === 1) return `${list[0].path} links to ${list[0].target}, outside the backup, so that folder is not backed up`.slice(0, 300);
+  if (list.length > 1) {
+    const shown = list.slice(0, 2).map((l) => `${l.path} (to ${l.target})`).join(", ");
+    return `${list.length} links lead outside the backup, so their folders are not backed up: ${shown}${list.length > 2 ? `, and ${list.length - 2} more` : ""}`.slice(0, 300);
+  }
+  if (typeof checkError === "string" && checkError.trim()) return `the check for links that lead outside the backup could not run: ${checkError.trim()}`.slice(0, 300);
+  return undefined;
+}
+
 /** One job's output (its `@@job` part, or the whole output of a one-job read) as a report. */
 export function parseJobOutput(os: BackupOs, job: BackupJob, out: string, now: Date = new Date()): BackupReport {
   if (os === "mac") {
@@ -256,10 +278,13 @@ export function parseJobOutput(os: BackupOs, job: BackupJob, out: string, now: D
     const events = wrapperEvents(section(out, "log"), job);
     let running = task?.[1] === "Running";
     let failure: string | undefined;
+    let note: string | undefined;
     const raw = section(out, "status").trim();
     if (raw) {
       try {
-        const s = JSON.parse(raw) as { state?: string; success?: boolean; startedUtc?: string; completedUtc?: string; error?: string | null; unavailableSources?: string[]; missingRequiredProjectMarkers?: string[]; sources?: { path: string; success: boolean }[] };
+        const s = JSON.parse(raw) as { state?: string; success?: boolean; startedUtc?: string; completedUtc?: string; error?: string | null; unavailableSources?: string[]; missingRequiredProjectMarkers?: string[]; sources?: { path: string; success: boolean }[]; linksOutsideBackup?: unknown; linkCheckError?: unknown };
+        // A finished run's links outside the backup; a run in progress has not looked yet.
+        if (s.state !== "running") note = linksNote(s.linksOutsideBackup, s.linkCheckError);
         if (s.state === "running") {
           // The wrapper writes "running" with success false when a run starts, and the result when it ends: a run in
           // progress is not a failure (it opened false incidents). Still "running" while the task is not, and not just
@@ -291,7 +316,7 @@ export function parseJobOutput(os: BackupOs, job: BackupJob, out: string, now: D
         }
       } catch { /* a half-written file: the log still counts */ }
     }
-    return { running, events: events.sort((a, b) => a.at - b.at), exit: task?.[2], failure, installed: !!task || events.length > 0 || !!raw };
+    return { running, events: events.sort((a, b) => a.at - b.at), exit: task?.[2], failure, installed: !!task || events.length > 0 || !!raw, ...(note ? { note } : {}) };
   }
   const load = /^LoadState=(\S+)/m.exec(out)?.[1];
   const state = /^ActiveState=(\S+)/m.exec(out)?.[1];
@@ -349,7 +374,7 @@ export function backupOutcome(job: BackupJob, r: BackupReport, maxHours: number,
   const lastRun = r.events.length ? Math.max(...r.events.map((e) => e.at)) : NaN;
   const fresh = !!lastOk && now.getTime() - lastOk.at <= maxHours * 3600_000;
   const good = lastOk ? `last good ${what} ${fmt(lastOk.at)} (${ago(now.getTime() - lastOk.at)})` : `no good ${what} on record`;
-  const base = { job, max_hours: maxHours, ...(r.running ? { running: true } : {}), ...(lastOk ? { last_good: iso(lastOk.at) } : {}), ...(Number.isFinite(lastRun) ? { last_run: iso(lastRun) } : {}) };
+  const base = { job, max_hours: maxHours, ...(r.running ? { running: true } : {}), ...(lastOk ? { last_good: iso(lastOk.at) } : {}), ...(Number.isFinite(lastRun) ? { last_run: iso(lastRun) } : {}), ...(r.note ? { note: r.note } : {}) };
   const notFresh = lastOk ? "stale" as const : "never" as const;
   if (r.running) {
     const since = lastStart ? `running since ${fmt(lastStart.at)}` : "running";
@@ -376,7 +401,7 @@ export function backupOutcome(job: BackupJob, r: BackupReport, maxHours: number,
     const error = lastOk ? `${good}, older than ${maxHours} h` : good;
     return { ok: false, error, detail: good, state: { ...base, state: notFresh, error } };
   }
-  return { ok: true, detail: good, state: { ...base, state: "ok" } };
+  return { ok: true, detail: r.note ? `${good}; ${r.note}` : good, state: { ...base, state: "ok" } };
 }
 
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);

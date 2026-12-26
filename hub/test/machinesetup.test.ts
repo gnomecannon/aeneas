@@ -10,7 +10,7 @@ import { deviceKey, makeHub } from "./helpers.js";
 import { IDENTITY_CHANGED, adoptComputer, hostKeyAlgorithms, hostKeysOf, hubPublicKey, knownHostsLine, parseInstall, posixInstall, setupMachineAccess, windowsInstall } from "../src/machinesetup.js";
 import { removeThing, techThings, thingsWithSignIns } from "../src/tech.js";
 import { forgetSignIn, keepSignIn, keptSignIn, repairSignIn, signInTrouble } from "../src/machinesignin.js";
-import { readMachineInfo } from "../src/machineinfo.js";
+import { readMachineInfo, readTroubleLine, takesKeysOnly } from "../src/machineinfo.js";
 import type { NotifyEvent } from "../src/bus.js";
 import { readMachines } from "../src/ai/hosts.js";
 
@@ -380,5 +380,39 @@ test("saving the machines list forgets the password of a machine that left it or
     assert.equal(keptSignIn(t.hub, "nas")?.password, "one", "unchanged, kept");
     assert.equal(keptSignIn(t.hub, "box"), null, "left the list");
     assert.equal(keptSignIn(t.hub, "pi"), null, "another address: never sent there");
+  } finally { t.cleanup(); }
+});
+
+test("a machine that takes keys only gets the fix that works there, and the hub sends it no password", async () => {
+  const t = makeHub();
+  const told: NotifyEvent[] = [];
+  t.hub.bus.on("notify", (e: NotifyEvent) => told.push(e));
+  const KEYS_ONLY = "me@laptop.local: Permission denied (publickey).";
+  try {
+    assert.equal(takesKeysOnly(KEYS_ONLY), true);
+    assert.equal(takesKeysOnly(REFUSED), false, "a machine that offers passwords too");
+    assert.equal(takesKeysOnly("me@nas: Permission denied (publickey,keyboard-interactive)."), false);
+    assert.equal(takesKeysOnly("ssh: connect to host laptop port 22: Connection timed out"), false);
+
+    // Kept from before the machine was set to keys only: still never sent.
+    keepSignIn(t.hub, "laptop", "me@laptop.local", "made-up-password");
+    let setupCalled = false;
+    const host = { name: "laptop", target: "me@laptop.local", local: false };
+    const setup = async () => { setupCalled = true; throw new Error("not called"); };
+    assert.equal(await repairSignIn(t.hub, host, KEYS_ONLY, new Date("2026-12-24T10:00:00Z"), { setup }), "keys_only");
+    assert.equal(setupCalled, false, "no password goes to a machine that takes keys only");
+    assert.equal(told.length, 1);
+    assert.equal(told[0].title, "The hub can't sign in to laptop: it turns the hub's key away and takes no passwords, so the hub can't put its key back by itself. Put the hub's key back in that account's authorized keys by hand: Add machine shows it under The hub can already sign in to it.");
+    // Told once per spell.
+    assert.equal(await repairSignIn(t.hub, host, KEYS_ONLY, new Date("2026-12-24T10:10:00Z"), { setup }), "keys_only");
+    assert.equal(told.length, 1);
+
+    // A Windows computer: the Aeneas app's own button puts the key back with no password.
+    const info = { ...readMachineInfo(t.hub).laptop, os: "windows" };
+    assert.equal(signInTrouble("laptop", info, true), "The hub can't sign in to laptop: it turns the hub's key away and takes no passwords, so the hub can't put its key back by itself. On laptop, open Aeneas, Settings, This computer, and press Let the hub sign in to this computer. Without Aeneas there, put the hub's key back in that account's authorized keys by hand: Add machine shows it under The hub can already sign in to it.");
+    const line = readTroubleLine(info, "laptop");
+    assert.match(line, /takes keys only, so no password helps and add_machine cannot fix it/);
+    assert.match(line, /Let the hub sign in to this computer/);
+    assert.doesNotMatch(line, /This is the fix: add_machine/);
   } finally { t.cleanup(); }
 });

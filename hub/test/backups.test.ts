@@ -190,6 +190,28 @@ test("backups: a failed Windows run names the failing source and kopia's first e
   assert.match(backupOutcome("backup", parseJobOutput("windows", "backup", logOnly), 28, NOW).error!, /failed: Backup incomplete: 1 failed sources.* \(exit 1\); first error: Error when processing "viewer\/node_modules"/);
 });
 
+test("backups: links that lead outside the backup are a note on the job's line, never a failure", () => {
+  // 2026-12-26: each new junction or socket failed its whole source until that one path was excluded. Kopia now skips
+  // them, and the wrapper lists the links whose target is outside every source; the backup itself went well.
+  const withLinks = (links: string, extra = "") => WIN_OK.replace('"error":  null', `"linksOutsideBackup":  ${links},\n    "linkCheckError":  ${extra || "null"},\n    "error":  null`);
+  const one = backupOutcome("backup", parseJobOutput("windows", "backup", withLinks('[{ "path": "C:\\\\Users\\\\robin\\\\Documents\\\\garden\\\\data", "target": "E:\\\\Data" }]')), 28, NOW);
+  assert.equal(one.ok, true);
+  assert.equal(one.state.state, "ok");
+  assert.equal(one.state.note, "C:\\Users\\robin\\Documents\\garden\\data links to E:\\Data, outside the backup, so that folder is not backed up");
+  assert.match(one.detail!, /^last good backup .*; C:\\Users\\robin\\Documents\\garden\\data links to E:\\Data/);
+  const three = backupOutcome("backup", parseJobOutput("windows", "backup", withLinks('[{ "path": "A", "target": "X" }, { "path": "B", "target": "Y" }, { "path": "C", "target": "Z" }]')), 28, NOW);
+  assert.equal(three.state.note, "3 links lead outside the backup, so their folders are not backed up: A (to X), B (to Y), and 1 more");
+  const broken = backupOutcome("backup", parseJobOutput("windows", "backup", withLinks("[]", '"Unable to read the backup policies for the link check."')), 28, NOW);
+  assert.equal(broken.ok, true);
+  assert.equal(broken.state.note, "the check for links that lead outside the backup could not run: Unable to read the backup policies for the link check.");
+  // None found, or a status from before the check: no note.
+  assert.equal(backupOutcome("backup", parseJobOutput("windows", "backup", withLinks("[]")), 28, NOW).state.note, undefined);
+  assert.equal(backupOutcome("backup", parseJobOutput("windows", "backup", WIN_OK), 28, NOW).state.note, undefined);
+  // A run in progress has not looked yet.
+  const started = WIN_STARTED.replace('"error":  null', '"linksOutsideBackup":  [{ "path": "A", "target": "X" }],\n    "error":  null');
+  assert.equal(parseJobOutput("windows", "backup", started).note, undefined);
+});
+
 test("backups: the assistant is told what each check reads on the machine", () => {
   const w = backupWhere(parseBackupTarget("windows:robin@desk"));
   assert.match(w, /scheduled task "Project Backup Snapshot"/);

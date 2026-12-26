@@ -121,6 +121,9 @@ describe("backup job lines", () => {
     expect(jobLine({ job: "verify", state: "ok", running: true, last_good: "2026-11-12T09:18:00Z", max_hours: 200 }, now).text).toBe("running now; last good 34 h ago");
     expect(jobLine({ job: "verify", state: "stale", last_good: "2026-11-03T09:18:00Z", max_hours: 200 }, now)).toMatchObject({ label: "Verification", tone: "danger", text: "last good 10 days ago, over the 200 h limit" });
     expect(jobLine({ job: "backup", state: "failed", last_run: "2026-11-13T08:15:00Z", last_good: "2026-11-12T08:17:00Z", max_hours: 28 }, now)).toMatchObject({ tone: "danger", text: "failed 11 h ago; last good 35 h ago", at: "2026-11-13T08:15:00Z" });
+    // The hub's note on the latest run (links that lead outside the backup) goes under the line, which stays fine.
+    const note = "C:\\Users\\robin\\Documents\\garden\\data links to E:\\Data, outside the backup, so that folder is not backed up";
+    expect(jobLine({ job: "backup", state: "ok", last_good: "2026-11-13T09:00:00Z", max_hours: 28, note }, now)).toEqual({ label: "Backup", tone: "ok", text: "last good 10 h ago", at: "2026-11-13T09:00:00Z", note });
     expect(jobLine({ job: "restore", state: "never", max_hours: 900 }, now)).toMatchObject({ label: "Restore test", tone: "danger", text: "no good run on record" });
     expect(jobLine({ job: "backup", state: "missing", max_hours: 28 }, now).text).toBe("not set up on this machine");
     // A machine away keeps its last read: fine then, past its limit now.

@@ -311,7 +311,7 @@ public enum Tech {
         if t.sign_in_trouble != nil && !t.saved_sign_in { return nil }
         return t.saved_sign_in
             ? "The hub keeps the password you added \(t.label) with, sealed on the hub. If \(t.label) forgets the hub's key (some NAS boxes do after a restart), the hub signs in with it, puts the key back and tells you."
-            : "The hub keeps no password for \(t.label). If \(t.label) forgets the hub's key, the hub tells you, and adding it again in Add machine fixes it."
+            : "The hub keeps no password for \(t.label). If \(t.label) forgets the hub's key, the hub tells you what puts it back."
     }
 
     /// "3 checks", "1 of 3 checks down", "backup ok": a card's one line about its checks.

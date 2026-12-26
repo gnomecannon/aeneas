@@ -630,6 +630,13 @@ good.
   have no Remove.
 - **Checks** on a machine's page: swipe one left for Delete and Check now (right-click on a Mac), or tap Select, tick
   several and Delete them together.
+- **Things that come and go** bring no alert: a disk that was mounted for less than a day (a volume mounted for a
+  copy, a USB stick) loses its reading quietly once it is gone, and a virtual machine its Proxmox host no longer lists
+  (destroyed, or moved away) leaves Tech with its readings. A disk the machine had for longer that stops mounting still
+  reads "stale" and tells you.
+- **A backup's line** in Tech can carry a note under it, such as a folder in the backup that links to one outside it,
+  which is then not backed up. The backup itself went well; add that folder to the backup, or leave the link out of
+  it, if its files should be kept.
 - **A machine's page** (tap its card) has its checks, its readings with graphs and alert limits, its History, its fix
   notes and its snippets. At the top it says what kind of device it is (Computer, Network device, Printer, Camera or
   Device) and what it runs or its model when the device says. The hub works this out from what each device reports
@@ -641,7 +648,10 @@ good.
   the password it keeps (at most once an hour, and only to the machine whose identity it saw when you added it), puts
   its key back, writes a line in the machine's History and tells you. If it cannot (no password kept, the password
   changed, or the machine no longer looks like the one you added), the machine reads "can't sign in" in Tech and
-  Today, with one notification saying what fixes it. The machine's page says whether the hub keeps its password, and
+  Today, with one notification saying what fixes it. A machine set to take keys only (its SSH password sign in
+  turned off, as some people set Windows) can't be helped with a password at all: then the fix is the hub's key put
+  back, on a Windows computer with Aeneas by pressing Let the hub sign in to this computer in its Settings, This
+  computer. The machine's page says whether the hub keeps its password, and
   Forget password there takes it away; Remove forgets it too. The Machine sign-ins switch in Settings, Notifications
   turns those notifications off. The computer needs SSH on:
   on a Mac, System Settings, General, Sharing, Remote Login; on Windows, Settings, System, Optional features, OpenSSH

@@ -378,6 +378,7 @@ export function MonitorCard({ m, pct, open, onToggle, onEdit, onChanged }: { m: 
                     {l.text}
                     {l.at && <span className="muted"> ({fmtDateTime(l.at)})</span>}
                   </span>
+                  {l.note && <div className="muted small job-note" style={{ overflowWrap: "anywhere" }}>{l.note}</div>}
                 </li>
               );
             })}

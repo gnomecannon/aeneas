@@ -195,6 +195,8 @@ struct BackupJobLine: Identifiable, Equatable {
     var lastRun: Date?
     var maxHours: Int
     var error: String?
+    /// The hub's note on the latest run, no failure: links in the backed-up folders that lead outside the backup.
+    var note: String? = nil
     var id: String { job }
 
     /// The lines of a backup monitor read as a whole machine; empty for any other monitor.
@@ -206,7 +208,8 @@ struct BackupJobLine: Identifiable, Equatable {
             guard let o = v.objectValue, let job = o["job"]?.stringValue else { return nil }
             var line = BackupJobLine(job: job, state: o["state"]?.stringValue ?? "ok", running: o["running"]?.boolValue ?? false,
                                      lastGood: ISO.date(o["last_good"]?.stringValue), lastRun: ISO.date(o["last_run"]?.stringValue),
-                                     maxHours: Int(o["max_hours"]?.doubleValue ?? 0), error: o["error"]?.stringValue)
+                                     maxHours: Int(o["max_hours"]?.doubleValue ?? 0), error: o["error"]?.stringValue,
+                                     note: o["note"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 })
             if line.state == "ok", line.maxHours > 0, let good = line.lastGood, now.timeIntervalSince(good) > Double(line.maxHours) * 3600 {
                 line.state = "stale"
             }
@@ -255,6 +258,7 @@ struct BackupJobsList: View {
                         // Wraps instead of being cut off in a list row.
                         Text(l.text).foregroundStyle(l.ok ? AnyShapeStyle(.secondary) : AnyShapeStyle(.dangerText)).fixedSize(horizontal: false, vertical: true)
                         if showTimes, let at = l.at { Text(at.shortDateTime).foregroundStyle(.secondary) }
+                        if let note = l.note { Text(note).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
                     }
                 }
                 .font(.caption)
